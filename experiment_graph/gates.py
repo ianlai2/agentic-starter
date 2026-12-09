@@ -223,6 +223,13 @@ def parse_preregistration(text: str) -> Preregistration:
             f"preregistration alpha must be a number in (0, 1) (default {DEFAULT_ALPHA}),"
             f" got {alpha!r}"
         )
+    needed = seeds_needed(float(alpha))
+    if len(set(seeds)) < needed:
+        raise ValueError(
+            f"preregistration lists {len(set(seeds))} seeds, which can't reach alpha {alpha:g}:"
+            f" the smallest p a paired sign-flip test can give with n seeds is 2**-n, so"
+            f" list at least {needed} seeds or pre-register a larger alpha"
+        )
     confirmatory = data.get("confirmatory", False)
     if not isinstance(confirmatory, bool):
         raise ValueError(
@@ -239,6 +246,12 @@ def parse_preregistration(text: str) -> Preregistration:
         float(alpha),
         confirmatory=confirmatory,
     )
+
+
+def seeds_needed(alpha: float) -> int:
+    """The fewest paired seeds whose sign-flip test can reach `alpha` (2**-n <= alpha),
+    and never fewer than MIN_SEEDS (the user's seed amendment)."""
+    return max(MIN_SEEDS, math.ceil(math.log2(1 / alpha)))
 
 
 def _json(board: dict[str, str], key: str) -> dict[str, Any] | None:

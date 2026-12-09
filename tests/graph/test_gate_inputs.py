@@ -600,20 +600,55 @@ def test_a_protected_script_importing_an_unprotected_local_module_is_refused(
 
 @pytest.mark.scenario("Too few seeds reach the gate")
 def test_too_few_seeds_make_the_gate_inconclusive_never_a_pass(tmp_path: Path) -> None:
-    """Steering's batch 5, item 5: 3 seeds can't reach the default alpha 0.05, so the gate's
-    judge is inconclusive, and so is the gate, however large the improvement."""
-    text = LOSS.replace("[3, 4, 5, 6, 7]", "[3, 4, 5]") + "[budget]\nmax_calls = 9\n"
-    prereg = gates.parse_preregistration(text)
+    """Steering's batch 5, item 5: only non-zero differences count, so 5 seeds with 2 ties
+    can't reach the default alpha 0.05; the judge is inconclusive, and so is the gate,
+    however large the improvement. (Fewer than 5 seeds is refused when parsed.)"""
+    prereg = gates.parse_preregistration(LOSS + "[budget]\nmax_calls = 9\n")
     assert prereg.alpha == 0.05
-    rel = _evidence_file(tmp_path, 0.1, 0.6, seeds=[3, 4, 5])
+    rel = f"experiments/runs/{SHA}/evidence.json"
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    tied = {"3": 0.6, "4": 0.6}  # candidate == baseline: a difference of 0
+    (tmp_path / rel).write_text(
+        json.dumps(
+            {
+                "code_sha": SHA,
+                "seeds": FIVE,
+                "metrics": {"per_seed": {str(s): {"loss": tied.get(str(s), 0.1)} for s in FIVE}},
+                "baseline": {"per_seed": {str(s): {"loss": 0.6} for s in FIVE}},
+            }
+        )
+    )
     out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
     assert out["judge"] == "inconclusive", out
     assert "insufficient seeds" in out["judge_output"], out
     assert gates.overall(["pass", "pass", out["judge"]]) == "inconclusive"
     worse = gates.judge(
-        tmp_path, {"code_sha": SHA, "path": _evidence_file(tmp_path, 0.9, 0.5, [3, 4, 5])}, prereg
+        tmp_path, {"code_sha": SHA, "path": _evidence_file(tmp_path, 0.9, 0.5)}, prereg
     )
     assert worse["judge"] == "fail", worse
+
+
+@pytest.mark.scenario("A pre-registration with too few seeds for its alpha")
+@pytest.mark.parametrize(
+    ("alpha", "seeds", "ok"),
+    [
+        ("", FIVE, True),  # 2**-5 = 0.031 <= 0.05
+        ("alpha = 0.01\n", FIVE, False),  # 0.031 > 0.01: 7 seeds needed
+        ("alpha = 0.01\n", [*FIVE, 8, 9], True),  # 2**-7 = 0.0078 <= 0.01
+        ("alpha = 0.001\n", [*FIVE, 8, 9], False),  # 10 needed
+    ],
+)
+def test_the_gate_needs_enough_seeds_for_the_preregistered_alpha(
+    alpha: str, seeds: list[int], ok: bool
+) -> None:
+    """The user's seed amendment: at least as many paired seeds as the sign-flip test
+    needs to reach the pre-registered alpha, and never fewer than 5."""
+    text = LOSS.replace(str(FIVE), str(seeds)) + alpha + "[budget]\nmax_calls = 9\n"
+    if ok:
+        assert gates.parse_preregistration(text).seeds == tuple(seeds)
+    else:
+        with pytest.raises(ValueError, match="can't reach alpha"):
+            gates.parse_preregistration(text)
 
 
 @pytest.mark.parametrize(
@@ -622,7 +657,8 @@ def test_too_few_seeds_make_the_gate_inconclusive_never_a_pass(tmp_path: Path) -
      ('alpha = "0.05"\n', False), ("alpha = true\n", False), ("alpha = nan\n", False)],
 )  # fmt: skip
 def test_alpha_comes_from_the_preregistration(alpha: str, ok: bool) -> None:
-    text = LOSS + alpha + "[budget]\nmax_calls = 9\n"
+    seven = LOSS.replace(str(FIVE), str([*FIVE, 8, 9]))  # 0.01 needs 7 seeds
+    text = seven + alpha + "[budget]\nmax_calls = 9\n"
     if ok:
         assert gates.parse_preregistration(text).alpha == 0.01
     else:

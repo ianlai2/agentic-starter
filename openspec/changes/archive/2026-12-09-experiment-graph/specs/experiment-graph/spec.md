@@ -288,9 +288,14 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **THEN** the binding is inconclusive (exit 2), the gate's result is `inconclusive` and not `pass`, and a listed Markdown file without a ```toml block, or a file of another format, fails the binding instead
 
 #### Scenario: Too few seeds reach the gate
-- **GIVEN** an approved pre-registration with 3 seeds and no `alpha`, and evidence with a large improvement
+- **GIVEN** an approved pre-registration with 5 seeds and no `alpha`, and evidence with a large improvement on 3 seeds and no difference on 2
 - **WHEN** the gate's judge runs
 - **THEN** the judge is `inconclusive` ("insufficient seeds"), the gate's result is `inconclusive`, and a pre-registration whose `alpha` isn't a number in (0, 1) is refused
+
+#### Scenario: A pre-registration with too few seeds for its alpha
+- **GIVEN** a pre-registration with `alpha = 0.01` and 5 seeds (a sign-flip test needs 7: 2⁻⁷ ≤ 0.01)
+- **WHEN** the gate parses it
+- **THEN** it is refused, naming the 7 seeds needed; with 7 seeds it is accepted, and never with fewer than 5 whatever the alpha
 
 #### Scenario: A loss that got worse reaches the gate
 - **GIVEN** an approved pre-registration for a `loss` with `higher_is_better = false`, and evidence where the candidate's loss is 0.4 higher than the baseline's

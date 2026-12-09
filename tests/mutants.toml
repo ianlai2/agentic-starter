@@ -478,6 +478,34 @@ replace = "        pass"
 test = "tests/graph/test_gate_inputs.py::test_the_routing_config_is_protected_where_it_exists"
 
 [[mutant]]
+name = "verify lets a repeated seed through (PR 5 finding 6)"
+file = "kits/ml/ml_checks/verify.py"
+find = "    for seed in repeated_seeds(settings.seeds):"
+replace = "    for seed in []:"
+test = "tests/kit/test_verify.py::test_a_repeated_seed_is_refused"
+
+[[mutant]]
+name = "the toy judge lets a repeated seed through"
+file = "examples/toy-experiment/judge.py"
+find = "    for seed in sorted({k for k in keys if keys.count(k) > 1}):"
+replace = "    for seed in []:"
+test = "tests/test_toy_experiment.py::test_judge_fails_closed"
+
+[[mutant]]
+name = "the proposer gate lets a repeated seed through"
+file = "experiment_graph/gates.py"
+find = "    for seed in sorted({s for s in seeds if seeds.count(s) > 1}):"
+replace = "    for seed in []:"
+test = "tests/graph/test_experiment_graph.py::test_incomplete_preregistration_is_refused"
+
+[[mutant]]
+name = "the proposer gate ignores the seeds its alpha needs"
+file = "experiment_graph/gates.py"
+find = "    if len(set(seeds)) < needed:"
+replace = "    if False:"
+test = "tests/graph/test_gate_inputs.py::test_the_gate_needs_enough_seeds_for_the_preregistered_alpha"
+
+[[mutant]]
 name = "the approved [budget] is never applied (codex round 2)"
 file = "experiment_graph/gates.py"
 find = "        refused = self.spend(inp, ctx)\n        if refused is not None:  # over budget: the agent is not invoked"

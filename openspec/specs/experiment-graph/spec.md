@@ -41,7 +41,7 @@ The experiment graph SHALL have exactly these edges: coordinator → proposer; p
 - **THEN** it raises and builds nothing, while a `ScriptedRunner` and an instance of a class in `offline_runners` build, and a runner with a `command` is refused even when its class is listed
 
 ### Requirement: No implementation before an approved pre-registration
-The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold.
+The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget; it SHALL be refused with fewer than 5 distinct seeds or with a seed listed more than once. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold.
 
 #### Scenario: Implementer before approval
 - **GIVEN** a pre-registration that no human has approved
@@ -57,6 +57,11 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **GIVEN** an approval, then a new pre-registration with a lower `min_improvement`
 - **WHEN** the implementer is messaged
 - **THEN** it is refused, because the approval names a different pre-registration
+
+#### Scenario: A pre-registration that repeats a seed
+- **GIVEN** a pre-registration whose seeds are `[0, 1, 2, 3, 4, 4]`, or only `[0, 1, 2, 3]`
+- **WHEN** the gate parses it
+- **THEN** it is refused, naming the repeated seed or the floor of 5 distinct seeds
 
 ### Requirement: The implementer can't change the gate
 A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/`, `graph/`, or any path the project lists under `protected` in `experiments/verify.toml` as committed at the approved base, SHALL be refused (paths compared without regard to letter case, Unicode normalization form, or trailing dots and spaces), and the threshold the gate uses SHALL come from the approved pre-registration. `protected` names what scores the candidate (scoring code, eval config, data), and every `preregistration` file is protected too; when `protected` is missing or empty, names an entry that doesn't exist at the approved base, or a protected script imports a local module that isn't protected, the handoff SHALL be refused before the job runs. In the directory of a listed Python script a handoff SHALL add only data files: a module, a new directory, a symlink or a submodule there SHALL be refused, because the script could import it before the installed module. A symlink or submodule (by git tree mode) beside a protected file, under a protected directory, or on a protected path SHALL be refused by the implementer gate and fail the verifier gate, which also refuses a protected path that resolves outside its checkout.
@@ -105,9 +110,14 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **THEN** the binding is inconclusive (exit 2), the gate's result is `inconclusive` and not `pass`, and a listed Markdown file without a ```toml block, or a file of another format, fails the binding instead
 
 #### Scenario: Too few seeds reach the gate
-- **GIVEN** an approved pre-registration with 3 seeds and no `alpha`, and evidence with a large improvement
+- **GIVEN** an approved pre-registration with 5 seeds and no `alpha`, and evidence with a large improvement on 3 seeds and no difference on 2
 - **WHEN** the gate's judge runs
 - **THEN** the judge is `inconclusive` ("insufficient seeds"), the gate's result is `inconclusive`, and a pre-registration whose `alpha` isn't a number in (0, 1) is refused
+
+#### Scenario: A pre-registration with too few seeds for its alpha
+- **GIVEN** a pre-registration with `alpha = 0.01` and 5 seeds (a sign-flip test needs 7: 2⁻⁷ ≤ 0.01)
+- **WHEN** the gate parses it
+- **THEN** it is refused, naming the 7 seeds needed; with 7 seeds it is accepted, and never with fewer than 5 whatever the alpha
 
 #### Scenario: A loss that got worse reaches the gate
 - **GIVEN** an approved pre-registration for a `loss` with `higher_is_better = false`, and evidence where the candidate's loss is 0.4 higher than the baseline's
