@@ -67,4 +67,7 @@ reworded or unanswered item. -->
 - Each "this check fails on the mistake" claim is rerun in CI by a harness that fails when a patch doesn't apply. | Answer: | Evidence:
 - A flaky test is treated as a finding: fixed clock or event, not a sleep. | Answer: | Evidence:
 - Results state where they were verified (CI run, local, which OS). A red check with zero steps is "not run", not a failure. | Answer: | Evidence:
+- A pre-registered seed list has no repeated seed; a list with a repeat is refused. | Answer: | Evidence:
+- Host-side file operations on a handed-off tree (permission changes, cleanup, copies) never follow a symbolic link or junction out of that tree. | Answer: | Evidence:
+- A PR is called ready only when a full CI run, Windows job included, is green at its head SHA and is linked in the PR body. | Answer: | Evidence:
 

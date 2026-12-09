@@ -215,13 +215,17 @@ def test_a_fully_answered_pr_body_passes() -> None:
     assert g.check_pr_body(_answered("n/a", "no GPU backend in this change")) == []
 
 
-def test_the_checklist_has_the_27_items_word_for_word() -> None:
-    assert len(g.PR_CHECKLIST) == 27
-    assert len(set(g.PR_CHECKLIST)) == 27
+def test_the_checklist_has_the_30_items_word_for_word() -> None:
+    assert len(g.PR_CHECKLIST) == 30
+    assert len(set(g.PR_CHECKLIST)) == 30
     assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
-    assert g.PR_CHECKLIST[-1] == (
+    assert g.PR_CHECKLIST[26] == (
         "Results state where they were verified (CI run, local, which OS). A red check with"
         ' zero steps is "not run", not a failure.'
+    )
+    assert g.PR_CHECKLIST[-1] == (
+        "A PR is called ready only when a full CI run, Windows job included, is green at its"
+        " head SHA and is linked in the PR body."
     )
 
 
@@ -229,7 +233,7 @@ def test_the_template_as_written_fails() -> None:
     """The template itself, not filled in, must fail: every item is unanswered."""
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     problems = g.check_pr_body(text)
-    assert sum("not answered" in p for p in problems) == 27, problems
+    assert sum("not answered" in p for p in problems) == 30, problems
     assert any("Retro" in p for p in problems)
     assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
 

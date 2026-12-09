@@ -32,7 +32,8 @@ CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
 
-# The merge plan's checklist, word for word (both repos carry the same list). Every PR
+# The merge plan's checklist (section 5, with the three items the user approved on
+# 2026-12-09), word for word (both repos carry the same list). Every PR
 # body answers each item on its own line: `- <item> | Answer: <word> | Evidence: <text>`.
 PR_CHECKLIST = tuple(
     line[2:]
@@ -64,6 +65,9 @@ PR_CHECKLIST = tuple(
 - Each "this check fails on the mistake" claim is rerun in CI by a harness that fails when a patch doesn't apply.
 - A flaky test is treated as a finding: fixed clock or event, not a sleep.
 - Results state where they were verified (CI run, local, which OS). A red check with zero steps is "not run", not a failure.
+- A pre-registered seed list has no repeated seed; a list with a repeat is refused.
+- Host-side file operations on a handed-off tree (permission changes, cleanup, copies) never follow a symbolic link or junction out of that tree.
+- A PR is called ready only when a full CI run, Windows job included, is green at its head SHA and is linked in the PR body.
 """.splitlines()  # noqa: E501
     if line.startswith("- ")
 )

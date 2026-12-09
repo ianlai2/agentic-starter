@@ -127,7 +127,7 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 
 ### PR bodies answer the checklist (steering's order C)
 
-`python scripts/governance.py --pr-body` on PR 1's body as it stood (fetched before this change): exit 1, 32 problems: all 27 checklist items missing and the 5 per-phase metrics without a value (its Retro section existed). The template as committed, unfilled, fails with 27 unanswered items, no retro and 5 empty metrics (`test_the_template_as_written_fails`).
+`python scripts/governance.py --pr-body` on PR 1's body as it stood (fetched before this change): exit 1, 32 problems: all 27 checklist items missing and the 5 per-phase metrics without a value (its Retro section existed). The template as committed, unfilled, fails with 27 unanswered items, no retro and 5 empty metrics (`test_the_template_as_written_fails`). Both counts are for the 27-item list; with the three items the user approved later the same day the list has 30, and the template fails with 30 unanswered.
 
 ## Decisions made while user away
 
