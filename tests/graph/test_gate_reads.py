@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -150,6 +151,43 @@ class Audit:
 AUDIT = Audit()
 
 
+def _windows_argv(line: str) -> list[str]:
+    """Split a Windows command line the way the C runtime does (the inverse of
+    `subprocess.list2cmdline`): on Windows the audit event carries this string."""
+    out: list[str] = []
+    cur: list[str] = []
+    quoted = started = False
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\":
+            n = len(line[i:]) - len(line[i:].lstrip("\\"))
+            i += n
+            if i < len(line) and line[i] == '"':
+                cur.append("\\" * (n // 2))
+                if n % 2:
+                    cur.append('"')
+                    i += 1
+            else:
+                cur.append("\\" * n)
+            started = True
+        elif c == '"':
+            quoted, started = not quoted, True
+            i += 1
+        elif c in " \t" and not quoted:
+            if started:
+                out.append("".join(cur))
+                cur, started = [], False
+            i += 1
+        else:
+            cur.append(c)
+            started = True
+            i += 1
+    if started:
+        out.append("".join(cur))
+    return out
+
+
 def _hook(event: str, args: tuple[Any, ...]) -> None:
     if not AUDIT.on or getattr(AUDIT.agent, "inside", False):
         return
@@ -158,7 +196,8 @@ def _hook(event: str, args: tuple[Any, ...]) -> None:
         if not set(mode) & set("wax+") and os.path.isfile(args[0]):  # file content read
             AUDIT.opens.append(os.path.abspath(os.fspath(args[0])))
     elif event == "subprocess.Popen":
-        argv = [os.fspath(a) for a in (args[1] or [])]
+        raw = args[1] or []
+        argv = _windows_argv(raw) if isinstance(raw, str) else [os.fspath(a) for a in raw]
         AUDIT.procs.append((argv, os.fspath(args[2] or os.getcwd()), dict(args[3] or {})))
     elif event == "sqlite3.connect":
         AUDIT.dbs.append(str(args[0]))
@@ -221,6 +260,25 @@ def violations(project: Path, base: str, audit: Audit) -> list[str]:
     return found
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [["git", "-C", "C:\\p q", "show", "abc:experiments/verify.toml"],
+     ["python", "-P", "-m", "m", 'a "quoted" arg', "trailing\\", "", "x\\\\\"y"]],
+)  # fmt: skip
+def test_the_audit_reads_a_windows_command_line_as_its_argv(argv: list[str]) -> None:
+    """On Windows the `subprocess.Popen` audit event carries the command line joined into
+    one string (`list2cmdline`), not the argv list: the hook iterated its characters,
+    recognised no launch, and the run test passed with every mistake put back (CI on
+    Windows, graph-self-tuning `346e2a6`)."""
+    AUDIT.procs.clear()
+    AUDIT.on = True
+    try:
+        _hook("subprocess.Popen", ("x", subprocess.list2cmdline(argv), None, None))
+    finally:
+        AUDIT.on = False
+    assert AUDIT.procs[-1][0] == argv
+
+
 @pytest.fixture(scope="module")
 def toy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
     yield adopt_toy(tmp_path_factory.mktemp("reads-toy"))
@@ -253,4 +311,9 @@ def test_a_run_reads_nothing_an_implementer_wrote(
     assert run.result.startswith("PASS"), run.result
     base = json.loads(run.artifact("approval") or "{}")["base"]
     assert audited.procs and audited.opens and audited.dbs, "the audit saw nothing"
+    launched = [argv for argv, _, _ in audited.procs]
+    assert any("check-evidence" in a and "-P" in a for a in launched), (
+        f"the audit saw no gate start Python: {launched[:5]}"
+    )
+    assert any(a[:1] == ["git"] and "show" in a for a in launched), "the audit saw no git show"
     assert violations(project.root, base, audited) == []
