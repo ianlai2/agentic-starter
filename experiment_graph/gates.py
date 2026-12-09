@@ -209,7 +209,9 @@ class Gate:
         self.vendor: str = getattr(inner, "vendor", "local")
         self.permission: str | None = getattr(inner, "permission", None)
         # agentgraph never invokes a node, nor accepts a message to it, while an artifact
-        # or field it `requires` is missing (precondition_missing: no retry, no call spent).
+        # or field it `requires` is missing (dead-lettered, no retry, no call spent).
+        # `check_needs` repeats the check from the same declaration, so a gate fails
+        # closed even where that upstream check doesn't hold.
         self.requires: dict[str, list[str]] = {
             **(getattr(inner, "requires", None) or {}),
             **type(self).needs,
@@ -218,7 +220,22 @@ class Gate:
     def command(self, ctx: RunContext, scratch: str) -> Any:
         return self.inner.command(ctx, scratch)
 
+    def check_needs(self, artifacts: dict[str, str]) -> None:
+        """Raise PreconditionMissing unless every artifact and field in `needs` is there."""
+        for key, fields in type(self).needs.items():
+            if key not in artifacts:
+                raise PreconditionMissing(f"artifact {key!r} is missing")
+            try:
+                doc = json.loads(artifacts[key])
+            except ValueError:
+                doc = None
+            if not isinstance(doc, dict):
+                raise PreconditionMissing(f"artifact {key!r} is not a JSON object")
+            if absent := [f for f in fields if not (isinstance(doc.get(f), str) and doc[f])]:
+                raise PreconditionMissing(f"artifact {key!r} lacks {', '.join(absent)}")
+
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
+        self.check_needs(inp.artifacts)
         self.before(inp, ctx)
         res = self.inner.run(inp, ctx)
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
@@ -462,7 +479,7 @@ class VerifierGate(Gate):
         self.repo, self.python, self.timeout = repo, python, timeout
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
-        # `needs` makes agentgraph check the evidence and approval exist.
+        self.check_needs(inp.artifacts)
         evidence = _json(inp.artifacts, EVIDENCE) or {}
         prereg_text = inp.artifacts.get(PREREG)
         if prereg_text is None or approved(inp.artifacts) is None:

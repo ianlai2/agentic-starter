@@ -12,7 +12,7 @@
   - The job node runs `verify` doctor → launch → drive → evidence at the handoff SHA and commits the evidence on top.
   - The verifier's gate runs `check-evidence` and the project's judge. An agent's "pass" can't override a failing gate.
   - The finisher can finish with success only after a passing gate. It never merges, deploys or pushes.
-- **Experiment registry:** one row per finished run in `runs.db` (change, code SHA, evidence path, metric, mean improvement, threshold, gate, verdict).
+- **Experiment registry:** one row per successful finish in `runs.db` (a run that fails writes none; its run records still show it) (change, code SHA, evidence path, metric, mean improvement, threshold, gate, verdict).
 - **`reflect`:** reads run records and the registry, and writes a proposed OpenSpec change for a human to review. It never applies anything.
 - **`adopt.sh --with-graph`** copies `graph/` and `experiment_graph/`, as `graph-foundation` promised.
 

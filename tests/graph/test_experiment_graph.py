@@ -455,21 +455,59 @@ def test_gate_with_no_evidence_fails(tmp_path: Path) -> None:
     assert _missing(nodes["verifier"], {**board, "evidence": json.dumps(evidence)}) == ""
 
 
-def test_stale_approval_is_a_precondition_not_a_retry(toy: Project, tmp_path: Path) -> None:
-    approval = json.dumps({"digest": gates.digest("an older text"), "base": "0" * 40, "by": HUMAN})
-    gate = gates.VerifierGate(Agent(verifier("pass")), EDGES["verifier"], toy.root, sys.executable)
-    inp = AgentInput(
+def _verifier_input(artifacts: dict[str, str]) -> AgentInput:
+    return AgentInput(
         run_id="r",
         goal="g",
         agent="verifier",
         system="",
         inbox=[{"from": "job", "content": "evidence is committed"}],
-        artifacts={"preregistration": PREREG, "approval": approval, "evidence": "{}"},
+        artifacts=artifacts,
         can_message=EDGES["verifier"],
         can_finish=False,
     )
-    with pytest.raises(PreconditionMissing, match="current pre-registration"):
-        gate.run(inp, RunContext(run_id="r", agent="verifier"))
+
+
+def test_gate_refuses_a_stale_approval_or_incomplete_evidence(toy: Project) -> None:
+    """The gates re-check their own `needs` (and that the approval is for this text), so
+    they fail closed even if agentgraph's precondition check doesn't hold."""
+    gate = gates.VerifierGate(Agent(verifier("pass")), EDGES["verifier"], toy.root, sys.executable)
+    ctx = RunContext(run_id="r", agent="verifier")
+    current = json.dumps({"digest": gates.digest(PREREG), "base": "0" * 40, "by": HUMAN})
+    stale = json.dumps({"digest": gates.digest("an older text"), "base": "0" * 40, "by": HUMAN})
+    evidence = json.dumps(
+        {"code_sha": "a" * 40, "evidence_sha": "b" * 40, "path": "p", "branch": "b"}
+    )
+    for artifacts, why in [
+        ({"preregistration": PREREG, "approval": stale, "evidence": evidence}, "current pre-reg"),
+        ({"preregistration": PREREG, "approval": current, "evidence": "{}"}, "'evidence' lacks"),
+        ({"preregistration": PREREG, "approval": current}, "'evidence' is missing"),
+    ]:
+        with pytest.raises(PreconditionMissing, match=why):
+            gate.run(_verifier_input(artifacts), ctx)
+    assert gate.inner.calls == []
+
+
+def test_verifier_without_evidence_is_never_invoked(toy: Project, tmp_path: Path) -> None:
+    """A message reaching the verifier before any evidence (here from the console) is
+    dead-lettered as a missing precondition: the agent is never invoked, nothing
+    retries it, and no call is spent."""
+    project = copy_project(toy, tmp_path / "p")
+
+    async def ping_verifier(orc: Orchestrator, run_id: str) -> None:
+        orc.ping(run_id, "verifier", "please verify", sender=HUMAN)
+
+    idle = cooperative(coordinator=lambda i, c: act())
+    run = run_graph(project, tmp_path, idle, ping_verifier, timeout=60)
+    assert run.agents["verifier"].calls == []
+    q = "SELECT status, attempts, error FROM messages WHERE run_id=? AND recipient='verifier'"
+    rows = [dict(r) for r in run.orc.store.db.execute(q, (run.run_id,))]
+    assert len(rows) == 1 and rows[0]["status"] == "dead", rows
+    assert "PreconditionMissing: not invoked" in rows[0]["error"], rows
+    assert "'evidence' is missing" in rows[0]["error"], rows
+    assert [r["agent"] for r in run.records()] == ["coordinator"]
+    assert run.row["calls"] == 1, dict(run.row)
+    assert run.row["status"] != "done", run.result
 
 
 # --- gates upstream doesn't hold yet (ianlai2/agentgraph#1, runner-containment) ------
