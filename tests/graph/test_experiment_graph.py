@@ -229,7 +229,7 @@ def test_edges_are_a_strict_pipeline() -> None:
     assert EDGES == {
         "coordinator": ["proposer"],
         "proposer": [HUMAN, "implementer", "finisher"],
-        "implementer": ["job", "finisher"],
+        "implementer": ["job"],
         "job": ["verifier", "finisher"],
         "verifier": ["finisher", "implementer"],
         "finisher": [],
