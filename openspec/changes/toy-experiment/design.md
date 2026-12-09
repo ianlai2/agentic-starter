@@ -23,7 +23,7 @@ Rejected: a paired bootstrap or permutation test. That belongs to reserve item 9
 
 ### T3. Seeded mistakes are switches on the same script
 
-`train.py leak=rows` splits rows instead of patients. `train.py weak=1` trains on noise features only. The test edits the eval command in `verify.toml` and commits it, exactly as a person would. So:
+`train.py --split rows` splits rows instead of patients. `train.py --features noise` trains on noise features only. The test edits the eval command in `verify.toml` and commits it, exactly as a person would. So:
 - the leak is caught by the check the script runs (`assert_no_group_overlap`), and `drive` stops before any evidence exists;
 - the weak model is caught by the judge after a complete, valid lifecycle.
 

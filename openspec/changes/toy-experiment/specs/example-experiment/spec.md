@@ -16,10 +16,10 @@ The template SHALL ship `examples/toy-experiment/`: hand-written sources for a s
 - **THEN** that path is inside the adopted repository, not the template's `kits/ml`
 
 ### Requirement: The example catches a leaky split before any evidence exists
-The train script SHALL split by patient and check, before training, that no patient is in both train and test, and SHALL fit its scaler through `fit_guard`. Switched to a row-level split (`leak=rows`), the check SHALL stop the run, so `drive` fails and no evidence can be written.
+The train script SHALL split by patient and check, before training, that no patient is in both train and test, and SHALL fit its scaler through `fit_guard`. Switched to a row-level split (`--split rows`), the check SHALL stop the run, so `drive` fails and no evidence can be written.
 
 #### Scenario: Leaky split
-- **GIVEN** the adopted example with its eval command changed to `leak=rows` and committed
+- **GIVEN** the adopted example with its eval command changed to `--split rows` and committed
 - **WHEN** `verify drive` runs
 - **THEN** it exits non-zero, the output names the patients found in both splits, and `verify evidence` refuses because there are no complete drive results
 
@@ -27,7 +27,7 @@ The train script SHALL split by patient and check, before training, that no pati
 The judge SHALL read `evidence.json`, compute the mean over seeds of (candidate − baseline) for the metric named in `threshold.toml`, and fail unless that mean is at least `min_improvement`. It SHALL fail when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing or incomplete. It makes no significance claim.
 
 #### Scenario: Weak model
-- **GIVEN** the adopted example with its eval command changed to `weak=1` (noise features only) and committed
+- **GIVEN** the adopted example with its eval command changed to `--features noise` (noise features only) and committed
 - **WHEN** drive, evidence, commit, check-evidence and the judge run
 - **THEN** every `verify` step exits 0, and the judge exits non-zero and reports an improvement below the threshold
 

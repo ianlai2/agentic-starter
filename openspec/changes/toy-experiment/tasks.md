@@ -1,19 +1,19 @@
 ## 1. Example sources
 
-- [ ] 1.1 `examples/toy-experiment/make_data.py` and the committed `data/patients.csv` (grouped rows, a patient-level signal, noise features). Test first: `tests/test_toy_experiment.py::test_data_is_reproducible` regenerates the CSV and compares it byte for byte.
-- [ ] 1.2 `train.py` (smoke, eval, baseline; `leak=rows`, `weak=1` switches), `configs/run.toml`, `experiments/verify.toml`. Tests first: `test_clean_experiment_passes_end_to_end` (realistic use) and `test_leaky_split_stops_drive` (the mistake it catches).
-- [ ] 1.3 `experiment.md` (pre-registration), `threshold.toml` and `judge.py`. Tests first: `test_weak_model_fails_the_judge` (the mistake it catches) and `test_judge_fails_closed` (no baseline, a missing seed pair, unparseable evidence, an empty or missing threshold: each must fail).
-- [ ] 1.4 README with the exact commands. Test: `tests/test_docs.py` or a new test checks every command in the README appears in the end-to-end test.
+- [x] 1.1 `examples/toy-experiment/make_data.py` and the committed `data/patients.csv` (grouped rows, a patient-level signal, noise features). Test first: `tests/test_toy_experiment.py::test_data_is_reproducible` regenerates the CSV and compares it byte for byte.
+- [x] 1.2 `train.py` (smoke, eval, baseline; `--split rows`, `--features noise` switches), `configs/run.toml`, `experiments/verify.toml`. Tests first: `test_clean_experiment_passes_end_to_end` (realistic use) and `test_leaky_split_stops_drive` (the mistake it catches).
+- [x] 1.3 `experiment.md` (pre-registration), `threshold.toml` and `judge.py`. Tests first: `test_weak_model_fails_the_judge` (the mistake it catches) and `test_judge_fails_closed` (no baseline, a missing seed pair, unparseable evidence, an empty or missing threshold: each must fail).
+- [x] 1.4 README with the exact commands. Test: `test_readme_commands_match_the_lifecycle` checks the README's verify steps, judge command and switches match the lifecycle test and `train.py`.
 
 ## 2. Lifecycle test
 
-- [ ] 2.1 `tests/test_toy_experiment.py` adopts once per module and copies the adopted repo for each variant. No `PYTHONPATH` in any subprocess; `test_adopted_kit_is_the_one_that_runs` asserts the import path is in the scratch repo.
-- [ ] 2.2 `test_threshold_moved_after_runs_is_refused`: a commit that lowers `min_improvement` after the evidence makes check-evidence fail and list `threshold.toml`.
-- [ ] 2.3 Runtime: the module stays under about 60 seconds on the Linux CI leg; it runs on Windows too, where a skip would fail CI.
+- [x] 2.1 `tests/test_toy_experiment.py` adopts once per module and copies the adopted repo for each variant. No `PYTHONPATH` in any subprocess; `test_adopted_kit_is_the_one_that_runs` asserts the import path is in the scratch repo.
+- [x] 2.2 `test_threshold_moved_after_runs_is_refused`: a commit that lowers `min_improvement` after the evidence makes check-evidence fail and list `threshold.toml`.
+- [x] 2.3 Runtime: the module stays under about 60 seconds on the Linux CI leg; it runs on Windows too, where a skip would fail CI.
 
 ## 3. By hand
 
-- [ ] 3.1 Follow `skills/verify-experiment/SKILL.md` step by step on a fresh scratch copy, as an agent would, and record the commands and output in `notes.md`. Anything confusing or wrong in the skill or README is fixed with a test and logged as a correction.
+- [x] 3.1 Follow `skills/verify-experiment/SKILL.md` step by step on a fresh scratch copy, as an agent would, and record the commands and output in `notes.md`. Anything confusing or wrong in the skill or README is fixed with a test and logged as a correction.
 
 ## 4. Verification
 
