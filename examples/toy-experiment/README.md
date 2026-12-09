@@ -41,7 +41,10 @@ python judge.py experiments/runs/<code_sha>/evidence.json
 - `train.py`: candidate (`--seed`, `--out`), baseline (`--baseline`) and `--smoke`.
 - `judge.py`: passes only if the mean paired improvement meets `min_improvement`.
 - `make_data.py`: regenerates `data/patients.csv`.
-- `experiments/verify.toml`, `configs/run.toml`: settings for `verify` and the model.
+- `experiments/verify.toml`: settings for `verify`, and `protected`, the files that score
+  the candidate.
+- `configs/model.toml`: the model's settings, the only thing a candidate tunes.
+  `configs/eval.toml`: how it is scored (the split), protected.
 
 ## See the checks catch a mistake
 

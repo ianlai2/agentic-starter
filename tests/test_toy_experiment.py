@@ -233,7 +233,7 @@ def _threshold(tmp_path: Path, text: str) -> Path:
     return path
 
 
-GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\n'
+GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\n'
 
 
 @pytest.mark.parametrize(
@@ -256,7 +256,9 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\n'
         (_evidence(seeds=[0, 0, 0]), GOOD_THRESHOLD, "3 distinct seeds"),
         ("not an object", GOOD_THRESHOLD, "not an object"),
         (_evidence(), "", "metric"),
-        (_evidence(), 'metric = "accuracy"\nmin_improvement = nan\n', "nan"),
+        (_evidence(), GOOD_THRESHOLD.replace("0.15", "nan"), "nan"),
+        (_evidence(), 'metric = "accuracy"\nmin_improvement = 0.15\n', "higher_is_better"),
+        (_evidence(), GOOD_THRESHOLD.replace("true", '"yes"'), "higher_is_better"),
         (_evidence(), GOOD_THRESHOLD, "PASS"),
     ],
     ids=[
@@ -268,6 +270,8 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\n'
         "not-an-object",
         "empty-threshold",
         "nan-threshold",
+        "no-direction",
+        "direction-not-a-bool",
         "control-passes",
     ],
 )
@@ -278,6 +282,37 @@ def test_judge_fails_closed(tmp_path: Path, evidence: object, threshold: str, ex
         return
     with pytest.raises(JUDGE.CheckFailed, match=expect):  # type: ignore[attr-defined]
         JUDGE.decide(evidence, threshold_path)  # type: ignore[attr-defined]
+
+
+def _losses(candidate: float, baseline: float) -> dict:  # type: ignore[type-arg]
+    return _evidence(
+        metrics={"per_seed": {str(s): {"loss": candidate + s / 100} for s in range(3)}},
+        baseline={"per_seed": {str(s): {"loss": baseline} for s in range(3)}},
+    )
+
+
+LOSS_THRESHOLD = 'metric = "loss"\nmin_improvement = 0.15\nhigher_is_better = false\n'
+
+
+@pytest.mark.scenario("A loss that got worse")
+def test_a_loss_that_got_worse_fails_the_judge(tmp_path: Path) -> None:
+    """Batch 4/5: with no direction, a loss 0.4 higher than the baseline read as a gain."""
+    with pytest.raises(JUDGE.CheckFailed, match="below the pre-registered bar"):  # type: ignore[attr-defined]
+        JUDGE.decide(_losses(0.9, 0.5), _threshold(tmp_path, LOSS_THRESHOLD))  # type: ignore[attr-defined]
+    summary = JUDGE.decide(_losses(0.3, 0.6), _threshold(tmp_path, LOSS_THRESHOLD))  # type: ignore[attr-defined]
+    assert "+0.2900" in summary, summary  # baseline - candidate: the improvement, once
+
+
+def test_the_scoring_path_is_declared_protected() -> None:
+    """The candidate's knobs are in configs/model.toml; everything that scores it is in
+    `protected`, which the experiment graph's gate requires (batch 5, item 2)."""
+    settings = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))
+    protected = settings["verify"]["protected"]
+    assert {"train.py", "configs/eval.toml", "data/"} <= set(protected), protected
+    assert "configs/model.toml" not in protected
+    model = tomllib.loads((EXAMPLE / "configs" / "model.toml").read_text(encoding="utf-8"))
+    evals = tomllib.loads((EXAMPLE / "configs" / "eval.toml").read_text(encoding="utf-8"))
+    assert set(model) == {"model"} and set(evals) == {"split"}, (model, evals)
 
 
 @pytest.mark.parametrize("text", ["{not json", ""])

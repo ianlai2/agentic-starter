@@ -1,0 +1,4 @@
+# How the candidate is scored: protected (experiments/verify.toml), so an implementer
+# can tune configs/model.toml but not move the evaluation.
+[split]
+test_size = 0.25

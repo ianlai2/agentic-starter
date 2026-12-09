@@ -11,6 +11,8 @@
 - [masked-failure] The judge accepted seeds `[0]` ("over 1 seeds") and `[0, 0, 0]`, and read `evidence.json` directly without `check-evidence`, so hand-edited evidence passed (batch-2 items 9, 11) → at least 3 distinct seeds; the judge runs `check-evidence` and refuses on failure
 - [missing-test] `test_threshold_is_preregistered_in_experiment_md` checked `"0.1" in "…0.15…"`, which can't fail for a wrong threshold (batch-2 item 12) → parses the stated threshold and compares floats, and checks the seeds too
 - [missing-test] The by-hand run's numbers had no committed evidence behind them (batch-2 item 13) → the confirmatory run's evidence and the scratch project's commit log are in `evidence/`
+- [masked-failure] Steering's batch 4/5: the judge had no metric direction, so a loss 0.4 higher than the baseline passed as a 0.4 gain → `threshold.toml` must declare `higher_is_better`, the judge refuses one that doesn't, and flips the sign once for a lower-is-better metric; `test_a_loss_that_got_worse_fails_the_judge`, `test_judge_fails_closed[no-direction|direction-not-a-bool]`.
+- [config] Steering's batch 5, item 2: the toy's candidate knob and its evaluation (`test_size`) shared `configs/run.toml`, so nothing could protect the evaluation without freezing the candidate → split into `configs/model.toml` (tunable) and `configs/eval.toml` (protected), with `protected` in `verify.toml` listing `train.py`, `configs/eval.toml`, `data/` and `make_data.py`; `test_the_scoring_path_is_declared_protected`. The experiment graph enforces the list.
 
 ## Proofs that checks fail
 
@@ -20,6 +22,7 @@
 - README (1.4): with `launch` misspelt as `lunch` in the README, `test_readme_commands_match_the_lifecycle` failed (`1 failed`). Restored, it passes.
 
 - Batch-2 review: the old judge printed `PASS … over 1 seeds` for seeds `[0]` and `PASS … over 3 seeds` for `[0, 0, 0]`. With the old judge, `test_judge_runs_check_evidence` (edited metrics: `PASS … +0.4567`) and `test_threshold_committed_with_the_code_is_refused` (`PASS … min_improvement 0.14`) failed. With `experiment.md` stating 0.1 instead of 0.15, the new `test_threshold_is_preregistered_in_experiment_md` fails (`[0.1] == [0.15]`); the old substring test passed it. All pass after.
+- Direction, before the fix: `test_a_loss_that_got_worse_fails_the_judge` failed with `Failed: DID NOT RAISE CheckFailed` (candidate loss 0.9 against baseline 0.5 passed), and the two `fails_closed` direction cases passed a threshold with no `higher_is_better`.
 
 ## Confirmatory run (batch-2, item 13)
 
@@ -82,6 +85,8 @@ Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n 
 - Of steering's two options for item 10 (label it exploratory, or redo it properly), I did both: the history is stated, and the redo is the confirmatory run.
 - The lifecycle test adopts once per module and copies the adopted repo per variant, to keep the module near 30 seconds. It runs on Windows too: CI fails on skipped tests.
 - The judge prints ASCII `PASS:`/`FAIL:`, so it can't hit the cp1252 problem `verify` had on Windows.
+- **The toy runs 5 seeds (3–7), not 3** (batch 5). `ml_checks.stats` (#5) can't reach p ≤ 0.05 with fewer than 5 seeds. I computed the paired differences for seeds 3–12 before choosing (default config: all positive; `C = 0.5`: all positive; noise features: mostly negative), so seeds 6 and 7 are not fresh, and `experiment.md` says so. The confirmatory run above is the 3-seed one; the 5-seed run is the lifecycle test's. **Needs the user's call:** whether to redo a confirmatory run on new fresh seeds.
+- **`configs/run.toml` split into `model.toml` and `eval.toml`** (batch 5): the candidate tunes the model, the gate protects the evaluation.
 
 ## Handoffs
 

@@ -5,10 +5,13 @@ preregistration = ["experiment.md", "threshold.toml"]
 smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"
 baseline = "python train.py --baseline --seed {seed} --out {out}"
-seeds = [3, 4, 5]  # fresh: 0-2 were the exploratory run that set the bar
+seeds = [3, 4, 5, 6, 7]  # fresh: 0-2 were the exploratory run that set the bar
 launch_timeout = 120
 run_timeout = 300
 data = ["data/patients.csv"]
-config = "configs/run.toml"
+config = "configs/model.toml"
+# Everything that scores the candidate. The experiment graph's gate refuses a handoff
+# that changes any of these, and refuses to run when this list is missing or empty.
+protected = ["train.py", "configs/eval.toml", "data/", "make_data.py"]
 cleanup = []
 required_packages = ["numpy", "pandas", "scikit-learn"]

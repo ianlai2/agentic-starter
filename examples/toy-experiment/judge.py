@@ -4,9 +4,11 @@
 
 Runs ``verify check-evidence`` on the evidence first (it must match the code and
 data, and the pre-registration must have been committed before the code that
-produced it), then reads ``threshold.toml`` (``metric``, ``min_improvement``)
-and passes only if the mean over at least 3 distinct seeds of
-(candidate - baseline) for that metric is at least ``min_improvement``.
+produced it), then reads ``threshold.toml`` (``metric``, ``min_improvement``,
+``higher_is_better``) and passes only if the mean improvement over at least 3
+distinct seeds is at least ``min_improvement``. The improvement is candidate -
+baseline when higher is better, and baseline - candidate when lower is better
+(a loss); a threshold that doesn't declare the direction is refused.
 Fails closed: evidence check-evidence refuses, fewer than 3 distinct seeds, a
 missing baseline, seed pair or metric, unparseable evidence or an incomplete
 threshold are failures, never a pass. It makes no significance claim; three
@@ -31,7 +33,7 @@ THRESHOLD = Path("threshold.toml")
 MIN_SEEDS = 3
 
 
-def load_threshold(path: Path = THRESHOLD) -> tuple[str, float]:
+def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool]:
     if not path.is_file():
         raise CheckFailed(f"{path} not found: pre-register the threshold before judging")
     try:
@@ -43,7 +45,13 @@ def load_threshold(path: Path = THRESHOLD) -> tuple[str, float]:
         raise CheckFailed(f'{path} needs metric = "<name>"')
     if not isinstance(bar, int | float) or isinstance(bar, bool):
         raise CheckFailed(f"{path} needs min_improvement = <number>, got {bar!r}")
-    return metric, float(bar)
+    higher = data.get("higher_is_better")
+    if not isinstance(higher, bool):
+        raise CheckFailed(
+            f"{path} needs higher_is_better = true (accuracy, AUC) or false (a loss, an error"
+            f" rate), got {higher!r}: without it a worse loss reads as a gain"
+        )
+    return metric, float(bar), higher
 
 
 def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
@@ -75,14 +83,16 @@ def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
 
 def decide(evidence: object, threshold_path: Path = THRESHOLD) -> str:
     """The verdict on evidence already checked; raises CheckFailed below the bar."""
-    metric, bar = load_threshold(threshold_path)
+    metric, bar, higher_is_better = load_threshold(threshold_path)
     if not isinstance(evidence, dict):
         raise CheckFailed("evidence is not valid JSON evidence (not an object)")
-    diffs = paired_improvements(evidence, metric)
+    raw = paired_improvements(evidence, metric)  # candidate - baseline
+    diffs = raw if higher_is_better else [-d for d in raw]  # the direction, applied once
     mean = math.fsum(diffs) / len(diffs)
     summary = (
         f"mean paired improvement in {metric} over {len(diffs)} seeds: {mean:+.4f} "
-        f"(per seed {', '.join(f'{d:+.4f}' for d in diffs)}); min_improvement {bar}"
+        f"(per seed {', '.join(f'{d:+.4f}' for d in diffs)}); min_improvement {bar},"
+        f" {'higher' if higher_is_better else 'lower'} is better"
     )
     try:
         assert_golden_metric(mean, golden=bar, tolerance=0.0, name=f"{metric} improvement")

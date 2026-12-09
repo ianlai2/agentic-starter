@@ -30,6 +30,7 @@ from ml_checks.errors import CheckFailed
 from ml_checks.leakage import assert_fit_excludes, assert_no_group_overlap, fit_guard
 
 DATA = Path("data/patients.csv")
+EVAL = Path("configs/eval.toml")  # how the candidate is scored: protected, never tuned
 SIGNAL = ["x1", "x2", "x3"]
 NOISE = ["n1", "n2", "n3"]
 
@@ -44,7 +45,14 @@ class Split(RunConfig):
 
 
 class Run(RunConfig):
+    """The candidate's knobs (configs/model.toml): what an implementer may tune."""
+
     model: Model
+
+
+class Eval(RunConfig):
+    """How the candidate is scored (configs/eval.toml): protected."""
+
     split: Split
 
 
@@ -60,7 +68,8 @@ def split(df: pd.DataFrame, how: str, seed: int, test_size: float) -> tuple[pd.D
 
 def evaluate(args: argparse.Namespace, cfg: Run) -> dict[str, float]:
     df = pd.read_csv(DATA)
-    train, test = split(df, args.split, args.seed, cfg.split.test_size)
+    scoring = load_config(EVAL, Eval)
+    train, test = split(df, args.split, args.seed, scoring.split.test_size)
     # A patient's visits look alike, so one patient on both sides inflates accuracy.
     assert_no_group_overlap(train["patient"], test["patient"])
     if args.baseline:
@@ -86,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--split", choices=["patients", "rows"], default="patients")
     parser.add_argument("--features", choices=["signal", "noise"], default="signal")
-    parser.add_argument("--config", type=Path, default=Path("configs/run.toml"))
+    parser.add_argument("--config", type=Path, default=Path("configs/model.toml"))
     args = parser.parse_args(argv)
     cfg = load_config(args.config, Run)
     if args.smoke:

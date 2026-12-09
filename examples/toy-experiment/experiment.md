@@ -8,8 +8,10 @@ the runs.
 **History, stated plainly.** The bar below was not chosen blind. An exploratory
 run on seeds 0, 1 and 2 gave a mean paired improvement of +0.354 (the noise-only
 model gave about −0.03), and 0.15 was set after seeing that. Those seeds can't
-confirm anything, so the confirmatory run uses fresh seeds that had never been
-run when this file was committed.
+confirm anything, so the confirmatory run used fresh seeds 3, 4 and 5 that had
+never been run when this file was first committed. Seeds 6 and 7 were added later
+(so a significance test could reach p ≤ 0.05), after their differences had been
+computed while checking that five seeds were enough; they are not fresh.
 
 - **Question:** does a logistic regression on one visit's measurements (`x1`–`x3`)
   predict the patient's outcome `y` better than always guessing the majority class?
@@ -18,9 +20,10 @@ run when this file was committed.
   checks no patient is on both sides before training.
 - **Metric:** `accuracy` on the held-out visits.
 - **Baseline:** majority class from the training split, on the same seeds.
-- **Seeds:** 3, 4, 5. The candidate and baseline share each seed's split.
-- **Decision rule:** pass if the mean over seeds of (candidate − baseline) accuracy is
-  at least 0.15 (`threshold.toml`), over at least 3 distinct seeds. No significance
-  test: three seeds can't support one.
+- **Seeds:** 3, 4, 5, 6, 7. The candidate and baseline share each seed's split.
+- **Decision rule:** higher accuracy is better. Pass if the mean over seeds of
+  (candidate − baseline) accuracy is at least 0.15 (`threshold.toml`), over at least
+  3 distinct seeds. Five seeds are run so that an exact paired sign-flip test can
+  reach p ≤ 0.05 (the smallest p with n seeds is 2⁻ⁿ).
 - **Stop rule:** one attempt per configuration. A failed result is reported, not retried
   with new seeds.

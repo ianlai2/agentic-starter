@@ -24,12 +24,17 @@ The train script SHALL split by patient and check, before training, that no pati
 - **THEN** it exits non-zero, the output names the patients found in both splits, and `verify evidence` refuses because there are no complete drive results
 
 ### Requirement: The judge applies the pre-registered threshold and fails closed
-The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean over at least 3 distinct seeds of (candidate − baseline) for the metric named in `threshold.toml`, and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 3 distinct seeds, when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing or incomplete. It makes no significance claim.
+The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean improvement over at least 3 distinct seeds for the metric named in `threshold.toml` (candidate − baseline when `higher_is_better` is true, baseline − candidate when it is false), and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 3 distinct seeds, when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing, incomplete or doesn't declare `higher_is_better`. The example's `verify.toml` SHALL list everything that scores the candidate under `protected`, and the candidate's tunable settings SHALL live in a file outside that list.
 
 #### Scenario: Weak model
 - **GIVEN** the adopted example with its eval command changed to `--features noise` (noise features only) and committed
 - **WHEN** drive, evidence, commit, check-evidence and the judge run
 - **THEN** every `verify` step exits 0, and the judge exits non-zero and reports an improvement below the threshold
+
+#### Scenario: A loss that got worse
+- **GIVEN** a threshold for a `loss` with `higher_is_better = false`, and evidence where the candidate's loss is higher than the baseline's on every seed
+- **WHEN** the judge decides
+- **THEN** it fails below the bar, and the same threshold passes evidence where the candidate's loss is lower
 
 #### Scenario: Baseline missing
 - **GIVEN** evidence with no baseline
