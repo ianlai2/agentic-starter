@@ -1,19 +1,17 @@
 name: CI
 
-# Draft PRs get the fast Linux jobs only. The full set (the Windows test leg, and the graph
-# job where there is one) runs when a PR is marked ready, when it carries the `full-ci`
-# label, and on pushes to main. Commits that change only docs (openspec/**, *.md) skip the
-# code jobs but keep openspec validation and governance.
+# Every PR push runs the whole set, Windows included, drafts too: a result seen on Linux
+# only isn't a result. Pushes run CI only on main (a PR branch is covered by its PR). A PR
+# whose changes are all Markdown (*.md) skips the code jobs but keeps openspec validation
+# and governance.
 on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
 
-# One run per workflow and ref: a new push cancels the run it replaces. Adding a label other
-# than full-ci gets a group of its own, so it can't cancel a real run and then do nothing.
+# One run per workflow and ref: a new push cancels the run it replaces.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -25,14 +23,10 @@ env:
 
 jobs:
   changes:
-    # A label other than full-ci starts no work at all.
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 5  # measured: under 10 s
     outputs:
       code: ${{ steps.decide.outputs.code }}
-      full: ${{ steps.decide.outputs.full }}
-      os: ${{ steps.decide.outputs.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -40,49 +34,38 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
           BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.event.after }}
           SHA: ${{ github.sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          DRAFT: ${{ github.event.pull_request.draft }}
-          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          DOCS: '\.md$'
+          SHIPPED: '^(\.agents|\.claude|\.github|kits|skills|examples|graph)/|(^|/)(AGENTS|CLAUDE)\.md$'
         run: |
+          # A PR is judged by everything it changes against its base, on every event, so a
+          # docs-only push on top of code changes still runs the code jobs.
           if [ "$EVENT" = push ]; then
             range="$BEFORE..$SHA"
-          elif [ "$ACTION" = synchronize ]; then
-            range="$BEFORE..$AFTER"
           else
             range="$PR_BASE...$PR_HEAD"
           fi
-          # Code jobs run unless every changed file is docs. A diff git can't compute (a
-          # new branch, a force-push whose old head is gone) counts as code.
+          # Code jobs run unless every changed file is a doc: Markdown by extension (so
+          # .openspec.yaml, which tests read, is code), and not Markdown the template ships
+          # or tests read (skills, kits, examples, the vendored graph, the PR template,
+          # AGENTS.md, CLAUDE.md). A diff git can't compute (a new branch, a force-push
+          # whose old head is gone) counts as code.
           code=true
           if files=$(git diff --name-only "$range") && [ -n "$files" ] \
-            && ! printf '%s\n' "$files" | grep -Ev '^openspec/|\.md$' >/dev/null; then
+            && ! printf '%s\n' "$files" | grep -Ev "$DOCS" >/dev/null \
+            && ! printf '%s\n' "$files" | grep -E "$SHIPPED" >/dev/null; then
             code=false
           fi
-          full=false
-          if [ "$EVENT" = push ] || [ "$DRAFT" = false ] || [ "$FULL_CI_LABEL" = true ]; then
-            full=true
-          fi
-          if [ "$full" = true ]; then
-            os='["ubuntu-latest","windows-latest"]'
-          else
-            os='["ubuntu-latest"]'
-          fi
-          echo "range=$range code=$code full=$full os=$os"
-          {
-            echo "code=$code"
-            echo "full=$full"
-            echo "os=$os"
-          } >> "$GITHUB_OUTPUT"
+          echo "range=$range code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
   openspec:
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 10  # measured: under 30 s
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
@@ -94,7 +77,7 @@ jobs:
   lint:
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 15  # measured: under 1 min
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -125,11 +108,11 @@ jobs:
       fail-fast: false
       matrix:
         # scenario: Adopt on Windows in CI
-        # Both legs (ubuntu-latest, windows-latest) on a ready PR, a full-ci label and main;
-        # a draft PR gets ubuntu-latest only. The list comes from the changes job.
-        os: ${{ fromJSON(needs.changes.outputs.os) }}
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Measured on the stack's top: windows-latest 17.3 min (run 48395131090), ubuntu-latest
+    # 9.5 min. About twice the slowest leg, since the suite grows with each change.
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash  # Git Bash on Windows, matching how adopt.sh is run there

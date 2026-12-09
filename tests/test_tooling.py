@@ -3,6 +3,7 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -73,64 +74,134 @@ def test_build_outputs_are_gitignored(path: str) -> None:
     assert ignored.returncode == 0, f"{path} is not gitignored: add its pattern to .gitignore"
 
 
-# What keeps CI from burning runner minutes. Each entry: what it is, and a pattern that
-# must match in ci.yml. Removing any of them makes every push of a stack of draft PRs
-# run the whole matrix again.
-CI_COST_CONTROLS = (
-    (
-        "concurrency keyed on workflow and ref",
-        r"^concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}",
-    ),
-    ("cancel-in-progress: true", r"^\s+cancel-in-progress: true$"),
-    (
-        "ready_for_review and labeled in the pull_request types",
-        r"types: \[[^\]]*ready_for_review[^\]]*labeled[^\]]*\]",
-    ),
-    (
-        "the draft gate (the changes job reads pull_request.draft)",
-        r"DRAFT: \$\{\{ github\.event\.pull_request\.draft \}\}",
-    ),
-    ("the full-ci label", r"contains\(github\.event\.pull_request\.labels\.\*\.name, 'full-ci'\)"),
-    (
-        "the test matrix from the changes job",
-        r"os: \$\{\{ fromJSON\(needs\.changes\.outputs\.os\) \}\}",
-    ),
-    ("the docs-only filter", r"grep -Ev '\^openspec/\|\\\.md\$'"),
-)
+# How CI is allowed to spend runner minutes, read from the parsed workflow: one run per ref
+# (a new push cancels the old), pushes only on main, every PR push runs both OSes (no draft
+# or label gate), a PR's changed files are always its whole diff against its base, only
+# docs skip the code jobs, and every job has a time limit.
+CI_GROUP = "${{ github.workflow }}-${{ github.ref }}"
+OSES = {"ubuntu-latest", "windows-latest"}
+# changed files -> whether the code jobs must run
+DOCS_CASES = {
+    ("README.md",): False,
+    ("openspec/changes/c/notes.md", "openspec/changes/c/tasks.md"): False,
+    ("openspec/changes/c/.openspec.yaml",): True,
+    ("README.md", "scripts/adopt.sh"): True,
+    (".agents/skills/verify-experiment/SKILL.md",): True,
+    ("kits/ml/templates/experiment.md",): True,
+    ("AGENTS.md",): True,
+    ("graph/README.md",): True,
+    (".github/pull_request_template.md",): True,
+    (): True,  # an empty or failed diff counts as code
+}
 
 
-def ci_cost_gaps(ci: str) -> list[str]:
-    """The cost controls `ci` lacks, plus each job without `timeout-minutes`."""
-    import re
+def _strings(node: object, where: str = "") -> list[tuple[str, str]]:
+    if isinstance(node, dict):
+        return [s for k, v in node.items() for s in _strings(v, f"{where}.{k}")]
+    if isinstance(node, list):
+        return [s for i, v in enumerate(node) for s in _strings(v, f"{where}[{i}]")]
+    return [(where, node)] if isinstance(node, str) else []
 
-    gaps = [what for what, pattern in CI_COST_CONTROLS if not re.search(pattern, ci, re.M)]
-    jobs = ci.split("\njobs:\n", 1)[-1]
-    for block in re.split(r"\n(?=  [A-Za-z][\w-]*:\n)", "\n" + jobs):
-        name = re.match(r"\n?  ([A-Za-z][\w-]*):\n", block)
-        if name and "timeout-minutes:" not in block:
-            gaps.append(f"timeout-minutes on job {name.group(1)}")
+
+def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path) -> tuple[str, str]:
+    """Run the changes job's script under bash with `git` stubbed: (git's argv, code)."""
+    log, out, listing = tmp / "git.log", tmp / "out", tmp / "files"
+    for f in (log, out):
+        f.write_text("")
+    listing.write_text("".join(f"{f}\n" for f in files))
+    env = {k: str(v) for k, v in (step.get("env") or {}).items() if "${{" not in str(v)}
+    env.update(
+        EVENT=event, ACTION="synchronize", BEFORE="before0", AFTER="after0", SHA="sha0",
+        PR_BASE="base0", PR_HEAD="head0",
+        GITHUB_OUTPUT=out.as_posix(), LOG=log.as_posix(), FILES=listing.as_posix(),
+    )  # fmt: skip
+    stub = 'git() { printf "%s\\n" "$*" >> "$LOG"; cat "$FILES"; [ -s "$FILES" ]; }\n'
+    subprocess.run(
+        ["bash", "-c", stub + str(step["run"])], env={**os.environ, **env}, check=True,
+        capture_output=True,
+    )  # fmt: skip
+    code = dict(line.split("=", 1) for line in out.read_text().split())
+    return log.read_text().strip(), code.get("code", "")
+
+
+def ci_cost_gaps(ci: str, tmp: Path) -> list[str]:
+    """How `ci` (the text of ci.yml) breaks the rules above."""
+    import yaml
+
+    try:
+        doc = yaml.safe_load(ci)
+    except yaml.YAMLError as exc:
+        return [f"ci.yml doesn't parse: {exc}"]
+    if not isinstance(doc, dict):
+        return ["ci.yml isn't a mapping"]
+    gaps = []
+    raw_on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` key as true
+    on: dict[Any, Any] = raw_on if isinstance(raw_on, dict) else {}
+    if not isinstance(on.get("push"), dict) or on["push"].get("branches") != ["main"]:
+        gaps.append("push runs CI on main only")
+    pr = on.get("pull_request", "missing")
+    types = pr.get("types") if isinstance(pr, dict) else None
+    if pr == "missing" or (types is not None and not {"opened", "synchronize"} <= set(types)):
+        gaps.append("every PR push runs CI (pull_request, default types)")
+    conc: dict[str, Any] = doc["concurrency"] if isinstance(doc.get("concurrency"), dict) else {}
+    if conc.get("group") != CI_GROUP:
+        gaps.append(f"concurrency group is {CI_GROUP}")
+    if conc.get("cancel-in-progress") is not True:
+        gaps.append("cancel-in-progress: true")
+    jobs: dict[str, Any] = doc["jobs"] if isinstance(doc.get("jobs"), dict) else {}
+    for name, job in jobs.items():
+        if not isinstance(job, dict) or not isinstance(job.get("timeout-minutes"), int):
+            gaps.append(f"timeout-minutes on job {name}")
+    matrix = ((jobs.get("test") or {}).get("strategy") or {}).get("matrix") or {}
+    if not (isinstance(matrix.get("os"), list) and set(matrix["os"]) >= OSES):
+        gaps.append("the test job lists ubuntu-latest and windows-latest in its matrix")
+    for where, value in _strings(doc):
+        if "draft" in value or "labels" in value or "full-ci" in value:
+            gaps.append(f"no draft or label gate (jobs run on every PR push): {where}")
+    steps = (jobs.get("changes") or {}).get("steps") or []
+    decide = next((s for s in steps if isinstance(s, dict) and s.get("id") == "decide"), None)
+    if decide is None:
+        return [*gaps, "the changes job has a `decide` step"]
+    for event in ("pull_request", "push"):
+        want = "diff --name-only " + (
+            "base0...head0" if event == "pull_request" else "before0..sha0"
+        )
+        argv, _ = _decide(decide, event, ("x.py",), tmp)
+        if argv != want:
+            gaps.append(f"on {event}, changed files come from `git {want}`, not `git {argv}`")
+    for files, code in DOCS_CASES.items():
+        _, said = _decide(decide, "pull_request", files, tmp)
+        if said != str(code).lower():
+            gaps.append(f"changes {list(files)} should {'' if code else 'not '}run the code jobs")
     return gaps
 
 
-def test_ci_keeps_its_cost_controls() -> None:
-    """[ci-cost] Five stacked draft PRs ran the full matrix, Windows included, on every
-    push. ci.yml now gates the expensive jobs; this fails if a control is dropped."""
+def test_ci_keeps_its_cost_controls(tmp_path: Path) -> None:
+    """[ci-cost] Five stacked draft PRs ran the full matrix on every push; then a draft
+    gate kept Windows off PR pushes and a Linux-only fix went red on Windows. This fails
+    if ci.yml drifts from the rules above."""
     from paths import REPO_ROOT
 
-    gaps = ci_cost_gaps((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
-    assert not gaps, f"ci.yml lost cost controls: {gaps}; restore them (see the comment at its top)"
+    gaps = ci_cost_gaps((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(), tmp_path)
+    assert not gaps, f"ci.yml breaks its rules: {gaps}; see the comment above CI_GROUP"
 
 
-def test_the_cost_check_catches_the_old_ci() -> None:
-    """The check fails on the workflow that burned the minutes (its shape before the fix)."""
-    old = (
+def test_the_cost_check_catches_the_old_ci(tmp_path: Path) -> None:
+    """The check fails on the workflow that burned the minutes and on the draft-gated one
+    that kept Windows off PR pushes (both as they were committed)."""
+    burning = (
         "on:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n"
         "  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ruff check .\n"
         "  test:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n"
         "    runs-on: ${{ matrix.os }}\n    timeout-minutes: 30\n"
     )
-    gaps = ci_cost_gaps(old)
+    gaps = ci_cost_gaps(burning, tmp_path)
     assert "cancel-in-progress: true" in gaps
-    assert "the draft gate (the changes job reads pull_request.draft)" in gaps
     assert "timeout-minutes on job lint" in gaps
     assert "timeout-minutes on job test" not in gaps
+    gated = ci_cost_gaps((Path(__file__).parent / "fixtures" / "ci_draft_gated.yml").read_text(),
+                         tmp_path)  # fmt: skip
+    assert "the test job lists ubuntu-latest and windows-latest in its matrix" in gated
+    assert any(g.startswith("no draft or label gate") for g in gated), gated
+    assert any(g.startswith("on pull_request, changed files come from") for g in gated), gated
+    assert "changes ['openspec/changes/c/.openspec.yaml'] should run the code jobs" in gated
