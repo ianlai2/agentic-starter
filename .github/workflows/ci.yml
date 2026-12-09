@@ -104,6 +104,8 @@ jobs:
   graph:
     # graph/ is vendored from ianlai2/agentgraph (vendor/graph.json) with its own lint, types and
     # tests; run them as upstream's `vendored` job does, in a copy with its own git.
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -111,6 +113,8 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: graph/uv.lock
       - name: graph/'s own checks, in a copy
         run: |
           dest="$RUNNER_TEMP/vendored"
