@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import governance as g
 from paths import REPO_ROOT
 
@@ -34,6 +36,7 @@ def test_repo_table_is_valid() -> None:
     assert g.check_table(REPO_ROOT) == []
 
 
+@pytest.mark.scenario("Dangling enforcement reference")
 def test_table_paths_exist(tmp_path: Path) -> None:
     assert g.check_table(_repo(tmp_path, GOOD_ROW)) == []
     bad = "| Rule B | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
@@ -42,6 +45,7 @@ def test_table_paths_exist(tmp_path: Path) -> None:
     assert "Rule B" in problems[0] and "scripts/gone.sh" in problems[0]
 
 
+@pytest.mark.scenario("Dangling enforcement reference")
 def test_table_tests_exist(tmp_path: Path) -> None:
     bad = "| Rule C | — | test | `scripts/check.sh` | `tests/test_x.py::test_missing` |\n"
     problems = g.check_table(_repo(tmp_path, bad))
@@ -54,6 +58,8 @@ def test_table_must_exist(tmp_path: Path) -> None:
     assert "no rule → enforcement table" in g.check_table(tmp_path)[0]
 
 
+@pytest.mark.scenario("First occurrence is allowed")
+@pytest.mark.scenario("Second occurrence without a check")
 def test_repeated_class_needs_row(tmp_path: Path) -> None:
     twice = "## Corrections\n- [shape] one → fixed\n- [shape] two → fixed\n"
     problems = g.check_repeated(_repo(tmp_path, GOOD_ROW, twice))
@@ -71,7 +77,67 @@ def test_repo_has_no_uncovered_repeated_class() -> None:
     assert g.check_repeated(REPO_ROOT) == []
 
 
+@pytest.mark.scenario("PR template asks for the verdict")
 def test_pr_template_has_review_fields() -> None:
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     for field in ["Reviewing vendor:", "Verdict (PASS/FAIL):", "Head SHA:"]:
         assert field in text, f"PR template is missing '{field}'"
+
+
+# --- every spec scenario names its test ---------------------------------------------
+
+SPEC = (
+    "## ADDED Requirements\n\n### Requirement: R\nText SHALL hold.\n\n"
+    "#### Scenario: Evidence at a later commit\n- **GIVEN** a\n- **WHEN** b\n- **THEN** c\n"
+)
+
+
+def _spec_repo(tmp_path: Path, test_body: str, tasks: str = "- [x] 1.1 done\n") -> Path:
+    change = tmp_path / "openspec" / "changes" / "c"
+    (change / "specs" / "cap").mkdir(parents=True)
+    (change / "specs" / "cap" / "spec.md").write_text(SPEC, encoding="utf-8")
+    (change / "tasks.md").write_text(tasks, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_y.py").write_text(test_body, encoding="utf-8")
+    return tmp_path
+
+
+MARKED = '@pytest.mark.scenario("Evidence at a later commit")\ndef test_y() -> None:\n    pass\n'
+
+
+@pytest.mark.scenario("Scenario with no test")
+def test_scenario_without_a_test_is_reported(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n")
+    problems = g.check_scenarios(root)
+    assert len(problems) == 1
+    assert "Evidence at a later commit" in problems[0]
+    assert '@pytest.mark.scenario("Evidence at a later commit")' in problems[0]
+
+
+def test_marked_scenario_passes(tmp_path: Path) -> None:
+    assert g.check_scenarios(_spec_repo(tmp_path, MARKED)) == []
+
+
+def test_marker_for_a_scenario_that_no_longer_exists(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, MARKED.replace("later commit", "renamed thing"))
+    problems = g.check_scenarios(root)
+    assert any("renamed thing" in p and "no scenario" in p for p in problems)
+
+
+def test_unfinished_change_is_not_checked_yet(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n", tasks="- [ ] 1.1 todo\n")
+    assert g.check_scenarios(root) == []
+    assert len(g.check_scenarios(root, include_unfinished=True)) == 1
+
+
+def test_ci_workflow_comment_counts(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n")
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "workflows" / "ci.yml").write_text(
+        "jobs: {}  # scenario: Evidence at a later commit\n", encoding="utf-8"
+    )
+    assert g.check_scenarios(root) == []
+
+
+def test_repo_scenarios_all_name_a_test() -> None:
+    assert g.check_scenarios(REPO_ROOT, include_unfinished=True) == []

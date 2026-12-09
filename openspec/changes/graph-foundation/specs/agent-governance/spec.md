@@ -26,6 +26,14 @@ Corrections SHALL be logged in each change's `notes.md` under `## Corrections` a
 - **WHEN** CI runs
 - **THEN** the governance test passes
 
+### Requirement: Every spec scenario names its test
+Each scenario in `openspec/specs/` and in the spec deltas of a change whose tasks are all ticked SHALL be named by at least one test marker (`@pytest.mark.scenario("<name>")` under `tests/`, or `# scenario: <name>` in a CI workflow), and CI SHALL fail on a scenario with no marker or a marker that names no scenario.
+
+#### Scenario: Scenario with no test
+- **GIVEN** a finished change whose spec has the scenario "Evidence at a later commit" and no test marked with it
+- **WHEN** CI runs
+- **THEN** governance fails, names the scenario and shows the marker to add
+
 ### Requirement: Correction classes come from a fixed list
 Every correction class SHALL appear in `scripts/correction-classes.txt`, and CI SHALL fail on an unknown class with a message telling the agent to reuse an existing class or add the new one to that file.
 

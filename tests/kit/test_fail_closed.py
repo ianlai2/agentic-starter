@@ -118,6 +118,8 @@ CASES = [(check, label, call) for check, cases in FAIL_CLOSED.items() for label,
 
 
 @pytest.mark.parametrize(("check", "label", "call"), CASES, ids=[f"{c}:{x}" for c, x, _ in CASES])
+@pytest.mark.scenario("Diverged run")
+@pytest.mark.scenario("Guard never used")
 def test_fail_closed(check: str, label: str, call: Callable[[], Any]) -> None:
     with pytest.raises(CheckFailed):
         call()

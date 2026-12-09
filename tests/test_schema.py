@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 import build_ml_schema
 from paths import REPO_ROOT
 
@@ -35,6 +37,7 @@ def _tasks_status(repo: Path) -> dict[str, Any]:
     return tasks
 
 
+@pytest.mark.scenario("Tasks blocked without pre-registration")
 def test_tasks_blocked_without_preregistration(scratch_repo: Path) -> None:
     _openspec(scratch_repo, "init", "--tools", "none")
     shutil.copytree(SCHEMA, scratch_repo / "openspec" / "schemas" / "ml-experiment")

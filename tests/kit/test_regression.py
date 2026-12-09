@@ -10,6 +10,7 @@ from ml_checks.regression import assert_deterministic, assert_golden_metric
 
 
 @pytest.mark.proves("assert_golden_metric")
+@pytest.mark.scenario("Metric regression")
 def test_metric_regression_reports_values() -> None:
     with pytest.raises(CheckFailed, match=r"0\.88.*0\.91.*0\.005"):
         assert_golden_metric(0.880, golden=0.910, tolerance=0.005, name="accuracy")
@@ -43,6 +44,7 @@ def _seeded(seed: int) -> dict[str, object]:
 
 
 @pytest.mark.proves("assert_deterministic")
+@pytest.mark.scenario("Unseeded randomness")
 def test_unseeded_randomness_is_caught() -> None:
     with pytest.raises(CheckFailed, match=r"differ at \$"):
         assert_deterministic(_unseeded, seed=0)
@@ -59,6 +61,7 @@ def test_seeded_function_passes() -> None:
     assert_deterministic(_seeded, seed=7, runs=3)
 
 
+@pytest.mark.scenario("Non-bit-exact but within tolerance")
 def test_tolerance_allows_tiny_float_noise() -> None:
     calls = iter([np.array([1.0]), np.array([1.0 + 1e-7])])
     assert_deterministic(lambda seed: next(calls), seed=0, atol=1e-6)

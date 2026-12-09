@@ -56,6 +56,7 @@ def test_clean_rows_pass(frame: pd.DataFrame) -> None:
 
 
 @pytest.mark.proves("assert_no_group_overlap")
+@pytest.mark.scenario("Patient appears in train and test")
 def test_patient_in_train_and_test(frame: pd.DataFrame) -> None:
     train, test = frame.iloc[:52], frame.iloc[52:]  # patient 10 straddles the split
     with pytest.raises(CheckFailed, match=r"\[10\]"):
@@ -91,6 +92,7 @@ def test_time_ordered_split_passes(frame: pd.DataFrame) -> None:
 
 
 @pytest.mark.proves("fit_guard")
+@pytest.mark.scenario("Scaler fitted before the split")
 def test_scaler_fitted_before_split(frame: pd.DataFrame) -> None:
     X = frame[["x1", "x2"]]
     _, X_test = train_test_split(X, test_size=0.2, random_state=0)

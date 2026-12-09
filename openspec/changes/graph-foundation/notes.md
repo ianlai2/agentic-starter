@@ -23,6 +23,8 @@
 - [masked-failure] `check-evidence` accepted a commit that renamed training code into `experiments/runs/` (git diff lists only a rename's destination), ignored uncommitted edits, took any string as `code_sha`, and `evidence` accepted NaN metrics and an empty `data` list (review at d3ee6dd) → `--no-renames`, dirty-tree refusal, commit-id and directory check, finite-metric check, `data` required; a test for each in `tests/kit/test_verify.py`
 - [missing-test] `_dirty_outside_runs` stripped the whole `git status` output, so the first entry lost its leading status column and its path lost a character (`train.py` reported as `rain.py`); no test had a modified tracked file listed first (found while fixing the review) → parse `git status -z`; `test_uncommitted_code_change_is_refused`
 - [config] `cleanup` could be configured to delete `.git` or tracked source (review at d3ee6dd) → cleanup refuses `.git` and any path holding tracked files
+- [spec-contradiction] The spec said adopt never modifies an existing file, but the test exempted the `openspec-*` skill folders that `openspec init` regenerates (review at d3ee6dd) → spec names the exemption
+- [masked-failure] If `openspec init` failed, `set -e` exited before the saved `openspec/config.yaml` was restored, and an interrupted symlink probe left a folder in the user's repo (review at d3ee6dd) → one EXIT trap restores the config and removes the probe; `test_failed_init_restores_config_and_leaves_no_probe`
 
 ## Proofs that checks fail
 
@@ -42,6 +44,8 @@
 
 - Fail-closed check (8.2): before the fix, `pytest tests/kit/test_fail_closed.py` gave `15 failed, 3 passed`, one failure per seeded input (NaN metric, NaN golden, one run, empty test set ×3, missing group id ×2, missing time ×2, `fit_predict`, `partial_fit`, `fit_resample`, never fitted). After: all pass. The meta-test `test_meta_reports_a_check_with_no_fail_closed_case` shows an uncovered check is reported.
 - Evidence and cleanup (8.3, 8.4): before the fixes, `pytest tests/kit/test_verify.py` gave `11 failed, 16 passed` (rename into runs, uncommitted edit, `code_sha="HEAD"`, evidence in the wrong directory, NaN metric, empty `data`, missing data path as a traceback, and cleanup of `.git`, `data`, `train.py`, `experiments`). The symlink-escape test passed before and after: `resolve()` already caught it.
+- adopt.sh failure path (8.5): before the trap, `test_failed_init_restores_config_and_leaves_no_probe` failed with `AssertionError: assert 'schema: clobbered\n' == 'schema: spec...ntext: mine\n'` (a fake `openspec` that rewrites the config and exits 1). Passes after.
+- Scenario markers (8.5, `spec-contradiction` twice): with the marker removed from `test_committed_evidence_is_accepted`, `check_scenarios` returned `scenario 'Evidence committed on top of the code' (openspec/changes/graph-foundation/specs/experiment-verification/spec.md) names no test: mark the test that checks it with @pytest.mark.scenario("Evidence committed on top of the code") …`. Restored, it passes. Limit: the check makes the spec↔test link explicit, so writing the marked test is where a contradiction shows up (as it did for evidence at `HEAD`); it would not by itself have flagged the test's exemption list. That one is fixed by naming the exemption in the spec.
 
 ## Decisions made while user away
 
@@ -55,6 +59,8 @@
 - `assert_golden_metric` is one-sided by default; `two_sided=True` also flags suspicious jumps in the good direction (often leakage).
 - jaxtyping gotcha found while testing: in modules using `from __future__ import annotations`, `@shapecheck` on functions defined inside other functions checks nothing. Documented in `shapes.py`; the shape tests use module-level functions.
 - `check-evidence` now also refuses a dirty working tree outside `experiments/runs/`. The spec only required the commit diff; the reviewer and I both judged accepting uncommitted code edits a hole, so the spec delta now says so.
+- **Loosened guarantee, named in the spec:** "adopt never modifies an existing file" now explicitly excludes the OpenSpec-managed `openspec-*` skill folders, which `openspec init` regenerates. This was already the behaviour and the test already exempted them; the spec now says so. If you'd rather adopt refuse to run over existing `openspec-*` skills, that's your call.
+- New governance rule from the twice rule: every spec scenario names its test (`@pytest.mark.scenario`). It only checks changes whose tasks are all ticked, so a proposal PR doesn't fail CI before its tests exist; the template's own test checks graph-foundation now.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Verification against the spec deltas (7.2)

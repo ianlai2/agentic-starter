@@ -48,6 +48,12 @@ Two tools, two jobs:
 
 How to invoke these differs by agent. See the table in `README.md`.
 
+**Each spec scenario names the test that checks it.** In Python, mark the test
+with `@pytest.mark.scenario("<scenario name>")`; for a check that only runs in
+CI, put `# scenario: <scenario name>` next to the CI step. Projects adopted with
+`--with-graph` get a CI check that fails on a finished change whose scenarios
+aren't all named, so the spec and its tests can't silently disagree.
+
 ### Superpowers overrides for this repo
 
 These override the Superpowers skill defaults:
@@ -127,8 +133,9 @@ review comments, the user's edits, CI failures, and your own failed attempts.
 <!-- template-only:start -->
 In this template, `scripts/governance.py` runs in CI and fails when a class has
 two or more corrections and no row, when a row points at a path or test that
-doesn't exist, or when a class is unknown. `adopt.sh --with-graph` installs the
-same check into a project.
+doesn't exist, when a class is unknown, or when a spec scenario of a finished
+change names no test. `adopt.sh --with-graph` installs the same check into a
+project.
 <!-- template-only:end -->
 
 ## Rule → enforcement
@@ -143,6 +150,7 @@ same check into a project.
 | A class seen twice gets a check and a row here | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_repeated_class_needs_row` |
 | This table only points at real files and tests | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_table_paths_exist`, `tests/test_governance.py::test_table_tests_exist` |
 | Checks fail closed: input a check can't judge (NaN, empty, never fitted, renamed or uncommitted code) is an error, not a pass | masked-failure | test | `kits/ml/ml_checks/leakage.py`, `kits/ml/ml_checks/regression.py`, `kits/ml/ml_checks/verify.py` | `tests/kit/test_fail_closed.py::test_fail_closed`, `tests/kit/test_fail_closed.py::test_every_check_has_a_fail_closed_case`, `tests/kit/test_verify.py::test_rename_into_runs_is_refused`, `tests/kit/test_verify.py::test_non_finite_metric_is_refused` |
+| Every spec scenario names the test that checks it, so a spec and its tests can't silently disagree | spec-contradiction | CI test | `scripts/governance.py` | `tests/test_governance.py::test_scenario_without_a_test_is_reported`, `tests/test_governance.py::test_repo_scenarios_all_name_a_test` |
 | PRs record the reviewer's vendor, verdict and head SHA | — | template, CI test | `.github/pull_request_template.md` | `tests/test_governance.py::test_pr_template_has_review_fields` |
 
 ## Orchestrated mode

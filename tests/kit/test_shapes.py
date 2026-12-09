@@ -26,6 +26,7 @@ def predict(
 
 
 @pytest.mark.proves("shapecheck")
+@pytest.mark.scenario("Wrong tensor shape")
 def test_wrong_rank_names_the_parameter() -> None:
     with pytest.raises(TypeCheckError, match="parameter 'x'"):
         standardize(np.ones(5))

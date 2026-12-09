@@ -3,6 +3,10 @@
 * Every ``Enforced by`` path in the table must exist.
 * Every ``Proven by`` test (``path::test_name``) must exist.
 * A correction class seen two or more times needs a table row with that class.
+* Every spec scenario names the test that checks it, with
+  ``@pytest.mark.scenario("<name>")`` under ``tests/`` or a ``# scenario: <name>``
+  comment in a CI workflow, and every such marker names a real scenario. Changes
+  with unticked tasks are skipped until they claim to be done.
 
 Usage: ``python scripts/governance.py [repo-root]``; exits 1 on problems.
 """
@@ -18,6 +22,10 @@ import corrections
 
 TABLE_HEADING = "## Rule → enforcement"
 CODE = re.compile(r"`([^`]+)`")
+SCENARIO = re.compile(r"^#### Scenario:\s*(.+?)\s*$", re.M)
+PY_MARKER = re.compile(r"""^\s*@pytest\.mark\.scenario\(\s*["']([^"']+)["']\s*\)""", re.M)
+CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
+UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
 
 @dataclass(frozen=True)
@@ -101,9 +109,57 @@ def check_repeated(root: Path) -> list[str]:
     ]
 
 
+def _spec_files(root: Path, include_unfinished: bool) -> list[Path]:
+    files = sorted((root / "openspec" / "specs").glob("**/spec.md"))
+    changes = root / "openspec" / "changes"
+    for change in sorted(p for p in changes.glob("*") if p.is_dir() and p.name != "archive"):
+        tasks = change / "tasks.md"
+        unfinished = not tasks.is_file() or bool(UNTICKED.search(tasks.read_text(encoding="utf-8")))
+        if include_unfinished or not unfinished:
+            files += sorted(change.glob("specs/**/spec.md"))
+    return files
+
+
+def _markers(root: Path) -> set[str]:
+    found: set[str] = set()
+    for path in sorted((root / "tests").glob("**/*.py")):
+        found |= set(PY_MARKER.findall(path.read_text(encoding="utf-8")))
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        found |= set(CI_MARKER.findall(path.read_text(encoding="utf-8")))
+    return found
+
+
+def check_scenarios(root: Path, *, include_unfinished: bool = False) -> list[str]:
+    scenarios: dict[str, Path] = {}
+    for path in _spec_files(root, include_unfinished):
+        for name in SCENARIO.findall(path.read_text(encoding="utf-8")):
+            scenarios.setdefault(name, path)
+    every = {
+        name
+        for path in _spec_files(root, include_unfinished=True)
+        for name in SCENARIO.findall(path.read_text(encoding="utf-8"))
+    }
+    markers = _markers(root)
+    problems = [
+        f"scenario '{name}' ({path.relative_to(root).as_posix()}) names no test: mark the test "
+        f'that checks it with @pytest.mark.scenario("{name}"), or add '
+        f"'# scenario: {name}' next to the CI step that checks it"
+        for name, path in sorted(scenarios.items())
+        if name not in markers
+    ]
+    problems += [
+        f"marker scenario '{name}' matches no scenario in any spec: rename it to match the "
+        "spec, or remove it"
+        for name in sorted(markers - every)
+    ]
+    return problems
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1]) if len(argv) > 1 else Path.cwd()
-    problems = check_table(root) + check_repeated(root) + corrections.check(root)
+    problems = (
+        check_table(root) + check_repeated(root) + check_scenarios(root) + corrections.check(root)
+    )
     for problem in problems:
         print(problem, file=sys.stderr)
     return 1 if problems else 0

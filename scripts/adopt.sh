@@ -12,6 +12,21 @@
 set -euo pipefail
 
 TEMPLATE="$(cd "$(dirname "$0")/.." && pwd)"
+
+# One EXIT trap for everything that must be undone if the script stops early:
+# a second `trap ... EXIT` would replace the first.
+PROBE_DIR=""
+SAVED_CONFIG=""
+on_exit() {
+  local status=$?
+  [[ -n "$PROBE_DIR" ]] && rm -rf "$PROBE_DIR"
+  if [[ -n "$SAVED_CONFIG" ]]; then
+    cp "$SAVED_CONFIG" "$TARGET/openspec/config.yaml"
+    rm -f "$SAVED_CONFIG"
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
 USAGE="usage: adopt.sh [--with-graph] /path/to/project"
 WITH_GRAPH=0
 TARGET=""
@@ -49,11 +64,13 @@ symlinks_supported() {
   [[ "${AGENTIC_STARTER_NO_SYMLINKS:-0}" == "1" ]] && return 1
   local probe ok=1
   probe="$(mktemp -d "$TARGET/.adopt-symlink-probe.XXXXXX")"
+  PROBE_DIR="$probe"
   mkdir "$probe/dir" && echo ok > "$probe/dir/file"
   if ln -s dir "$probe/link" 2>/dev/null && [[ -L "$probe/link" && -f "$probe/link/file" ]]; then
     ok=0
   fi
   rm -rf "$probe"
+  PROBE_DIR=""
   return $ok
 }
 
@@ -188,15 +205,16 @@ openspec config set workflows '["propose","explore","apply","update","verify","s
 echo "Running openspec init"
 had_config=0; [[ -e "$TARGET/openspec/config.yaml" ]] && had_config=1
 # openspec init rewrites an existing config.yaml; keep the project's own copy.
-saved_config=""
+# The EXIT trap restores it even if init fails.
 if [[ $had_config -eq 1 ]]; then
-  saved_config="$(mktemp)"
-  cp "$TARGET/openspec/config.yaml" "$saved_config"
+  SAVED_CONFIG="$(mktemp)"
+  cp "$TARGET/openspec/config.yaml" "$SAVED_CONFIG"
 fi
 openspec init "$TARGET" --tools "$TOOLS" --profile custom --no-copilot-cloud --scope project
-if [[ -n "$saved_config" ]]; then
-  cp "$saved_config" "$TARGET/openspec/config.yaml"
-  rm -f "$saved_config"
+if [[ -n "$SAVED_CONFIG" ]]; then
+  cp "$SAVED_CONFIG" "$TARGET/openspec/config.yaml"
+  rm -f "$SAVED_CONFIG"
+  SAVED_CONFIG=""
 fi
 materialize_claude_skills
 

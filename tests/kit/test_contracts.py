@@ -69,6 +69,7 @@ def config_cls():  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.proves("load_config")
+@pytest.mark.scenario("Typo in a config key")
 def test_typo_in_config_key(config_cls, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     from ml_checks.config import load_config
 

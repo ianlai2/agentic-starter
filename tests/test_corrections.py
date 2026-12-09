@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import corrections as c
 
 CLASSES = "platform — OS or filesystem differences\nleakage — train/test leakage\n"
@@ -53,6 +55,7 @@ def test_malformed_lines_are_reported(tmp_path: Path) -> None:
     assert "notes.md:2" in found.malformed[0]
 
 
+@pytest.mark.scenario("Unknown class")
 def test_unknown_class_message_names_the_fix(tmp_path: Path) -> None:
     _change(tmp_path, "a", "## Corrections\n- [leak] synonym of leakage → fixed\n")
     problems = c.check(tmp_path, _classes(tmp_path))

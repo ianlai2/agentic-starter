@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from adopt_helpers import GRAPH_ONLY_PATHS, PYTHON_SUFFIXES, run_adopt, tracked_files
 
 
+@pytest.mark.scenario("Adopt without the flag")
 def test_plain_adopt_adds_no_python_or_graph(scratch_repo: Path) -> None:
     result = run_adopt(scratch_repo)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -77,6 +80,7 @@ def test_skills_are_readable_files(scratch_repo: Path) -> None:
     _assert_claude_skills_readable(scratch_repo)
 
 
+@pytest.mark.scenario("Adopt on a filesystem without symlinks")
 def test_copies_when_symlinks_unsupported(scratch_repo: Path) -> None:
     result = run_adopt(scratch_repo, env={"AGENTIC_STARTER_NO_SYMLINKS": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
@@ -85,6 +89,7 @@ def test_copies_when_symlinks_unsupported(scratch_repo: Path) -> None:
     assert linked == [], f"symlinks were left in place without symlink support: {linked}"
 
 
+@pytest.mark.scenario("Fresh project table")
 def test_adopted_agents_md_has_empty_enforcement_table(scratch_repo: Path) -> None:
     import governance
     from paths import REPO_ROOT
@@ -117,6 +122,7 @@ WITH_GRAPH_FILES = [
 ]
 
 
+@pytest.mark.scenario("Adopt with the flag")
 def test_with_graph_installs_kit(scratch_repo: Path) -> None:
     result = run_adopt(scratch_repo, "--with-graph")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -137,6 +143,7 @@ def test_with_graph_copies_skill_without_symlinks(scratch_repo: Path) -> None:
     assert _frontmatter(skill / "SKILL.md")["name"] == "verify-experiment"
 
 
+@pytest.mark.scenario("Existing files are preserved")
 def test_with_graph_never_overwrites(scratch_repo: Path) -> None:
     from adopt_helpers import file_hashes
 
@@ -174,6 +181,7 @@ def test_with_graph_project_validates(scratch_repo: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Graph not yet available")
 def test_with_graph_notice_without_graph(scratch_repo: Path) -> None:
     result = run_adopt(scratch_repo, "--with-graph")
     assert result.returncode == 0
@@ -224,3 +232,32 @@ def test_adopt_never_overwrites_any_file_it_writes(scratch_repo: Path) -> None:
     after = file_hashes(scratch_repo)
     changed = sorted(p.as_posix() for p, h in before.items() if after.get(p) != h)
     assert changed == [], f"adopt.sh overwrote files that already existed: {changed}"
+
+
+@pytest.mark.scenario("openspec init fails")
+def test_failed_init_restores_config_and_leaves_no_probe(
+    scratch_repo: Path, tmp_path: Path
+) -> None:
+    import os
+    import stat
+
+    original = "schema: spec-driven\ncontext: mine\n"
+    (scratch_repo / "openspec").mkdir()
+    (scratch_repo / "openspec" / "config.yaml").write_text(original)
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    fake = fake_bin / "openspec"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == init ]]; then\n'
+        '  echo "schema: clobbered" > "$2/openspec/config.yaml"\n'
+        "  exit 1\n"
+        "fi\n"
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    result = run_adopt(
+        scratch_repo, env={"PATH": f"{fake_bin.as_posix()}{os.pathsep}{os.environ['PATH']}"}
+    )
+    assert result.returncode != 0, "a failed openspec init must fail adopt.sh"
+    assert (scratch_repo / "openspec" / "config.yaml").read_text() == original
+    assert not list(scratch_repo.glob(".adopt-symlink-probe*"))

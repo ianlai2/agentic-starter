@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
+
 from paths import REPO_ROOT
 
 BLOCKER = """
@@ -29,6 +31,7 @@ def _run(code: str, blocked: set[str]) -> subprocess.CompletedProcess[str]:
 OPTIONAL = {"pandera", "jaxtyping", "beartype", "pydantic", "sklearn"}
 
 
+@pytest.mark.scenario("Leakage checks without the optional libraries")
 def test_leakage_and_regression_work_without_optional_libraries() -> None:
     result = _run(
         "import pandas as pd\n"

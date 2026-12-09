@@ -93,6 +93,7 @@ def test_doctor_passes_on_a_clean_project(project: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Doctor names the fix")
 def test_doctor_names_the_fix_for_a_dirty_tree(project: Path) -> None:
     (project / "train.py").write_text(TRAIN + "\n# edit\n")
     result = verify(project, "doctor")
@@ -125,6 +126,7 @@ def test_launch_runs_the_smoke_command(project: Path) -> None:
     assert "smoke ok" in result.stdout
 
 
+@pytest.mark.scenario("Smoke run hangs")
 def test_launch_times_out(project: Path) -> None:
     (project / "experiments" / "verify.toml").write_text(_toml([0, 1, 2], timeout=1, smoke="hang"))
     _git(project, "commit", "-qam", "hang")
@@ -136,6 +138,7 @@ def test_launch_times_out(project: Path) -> None:
 # --- drive + evidence ----------------------------------------------------------
 
 
+@pytest.mark.scenario("Drive needs at least three seeds")
 def test_drive_rejects_two_seeds(project: Path) -> None:
     (project / "experiments" / "verify.toml").write_text(_toml([0, 1]))
     _git(project, "commit", "-qam", "two seeds")
@@ -144,6 +147,7 @@ def test_drive_rejects_two_seeds(project: Path) -> None:
     assert "at least 3 seeds" in result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Complete evidence")
 def test_full_run_writes_complete_evidence(project: Path) -> None:
     for step in ["doctor", "launch", "drive", "evidence"]:
         result = verify(project, step)
@@ -164,6 +168,7 @@ def test_full_run_writes_complete_evidence(project: Path) -> None:
     assert ev["versions"]["python"]
 
 
+@pytest.mark.scenario("Baseline recorded on the same seeds")
 def test_baseline_is_paired_by_seed(project: Path) -> None:
     for step in ["drive", "evidence"]:
         assert verify(project, step).returncode == 0
@@ -200,6 +205,7 @@ def _commit_evidence(project: Path) -> str:
     return code_sha
 
 
+@pytest.mark.scenario("Evidence committed on top of the code")
 def test_committed_evidence_is_accepted(project: Path) -> None:
     code_sha = _commit_evidence(project)
     assert _git(project, "rev-parse", "HEAD") != code_sha
@@ -207,6 +213,7 @@ def test_committed_evidence_is_accepted(project: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Code changed after the runs")
 def test_code_change_after_runs_is_refused(project: Path) -> None:
     code_sha = _commit_evidence(project)
     (project / "train.py").write_text(TRAIN + "\n# tweak\n")
@@ -251,6 +258,7 @@ def _check(repo: Path, code_sha: str) -> subprocess.CompletedProcess[str]:
     return verify(repo, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
 
 
+@pytest.mark.scenario("Code moved into the runs folder")
 def test_rename_into_runs_is_refused(project: Path) -> None:
     code_sha = _commit_evidence(project)
     _git(project, "mv", "train.py", "experiments/runs/train_moved.py")
@@ -260,6 +268,7 @@ def test_rename_into_runs_is_refused(project: Path) -> None:
     assert "train.py" in result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Uncommitted code change")
 def test_uncommitted_code_change_is_refused(project: Path) -> None:
     code_sha = _commit_evidence(project)
     (project / "train.py").write_text(TRAIN + "\n# not committed\n")

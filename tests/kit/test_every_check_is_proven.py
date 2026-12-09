@@ -6,6 +6,8 @@ import ast
 import importlib
 from pathlib import Path
 
+import pytest
+
 KIT_TESTS = Path(__file__).parent
 CHECK_MODULES = [
     "ml_checks.leakage",
@@ -41,6 +43,7 @@ def test_meta_test_reports_an_unproven_check() -> None:
     assert _unproven({"fake": ("assert_new_thing",)}, {"other"}) == ["fake.assert_new_thing"]
 
 
+@pytest.mark.scenario("A check that cannot fail is rejected")
 def test_every_public_check_has_a_failing_test() -> None:
     modules = {}
     for module_name in CHECK_MODULES:

@@ -10,6 +10,12 @@ import pytest
 from paths import REPO_ROOT  # noqa: F401  (re-exported)
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers", "scenario(name): this test checks the named spec scenario (see governance.py)"
+    )
+
+
 @pytest.fixture
 def scratch_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An empty git repo, with HOME and XDG_CONFIG_HOME isolated.
