@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -293,6 +294,32 @@ def test_a_plan_is_recorded(tmp_path: Path) -> None:
     assert all(r[0] == "run42" and r[4] == "no-skill-x" and r[5] for r in rows), rows
     with pytest.raises(routing.RoutingError, match="run_id"):
         routing.record(db, "", plan)
+
+
+@pytest.mark.scenario("A registry inside a work tree")
+@pytest.mark.parametrize("git", ["dir", "file"], ids=["main checkout", "linked worktree"])
+def test_a_registry_inside_a_git_work_tree_is_refused(tmp_path: Path, git: str) -> None:
+    """An implementer works in a git worktree; a runs.db anywhere under a work tree is a
+    file an agent could reach and write its own reward into (batch-4 defect 3)."""
+    repo = tmp_path / "repo"
+    (repo / "data").mkdir(parents=True)
+    if git == "dir":
+        (repo / ".git").mkdir()
+    else:
+        (repo / ".git").write_text("gitdir: /elsewhere/.git/worktrees/repo\n")
+    db = repo / "data" / "runs.db"
+    write_planned(tmp_path / "seed.db", [FakeRun(implementer=("A", "a1"))])
+    shutil.copy(tmp_path / "seed.db", db)  # history an agent could have written
+    for call in (
+        lambda: routing.rewards(db),
+        lambda: routing.plan(config(tmp_path), db, seed=1),
+        lambda: routing.record(db, "r2", routing.plan(config(tmp_path), tmp_path / "ok.db", 1)),
+    ):
+        with pytest.raises(routing.RoutingError, match="outside any git work tree"):
+            call()
+    outside = tmp_path / "state" / "runs.db"
+    routing.record(outside, "r2", routing.plan(config(tmp_path), outside, seed=1))
+    assert routing.rewards(outside)
 
 
 def test_routed_graph_runs_end_to_end(toy: Project, tmp_path: Path) -> None:  # noqa: F811

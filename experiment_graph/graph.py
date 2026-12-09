@@ -1,7 +1,9 @@
 """The experiment lifecycle graph: a strict pipeline (design G3).
 
     from experiment_graph.graph import build
-    nodes = build(make, repo=".", change="my-change", registry=Registry("data/runs.db"))
+    nodes = build(make, repo=".", change="my-change", registry=Registry(state / "runs.db"))
+
+``state`` is a directory outside any git work tree (routing refuses a registry inside one).
 
 ``make(agent, permission) -> runner`` builds each agent's runner (for real CLIs, use
 ``agentgraph.runners.specs.make_runner``). The job node is code, not an agent.

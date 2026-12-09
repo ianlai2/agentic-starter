@@ -27,7 +27,8 @@
 
 ## 6. Open from steering's batch-4 review (not started; each needs a test seen failing first)
 
-- [ ] 6.1 Defect 3: move the run registry out of any implementer worktree's reach, and have routing read only integrity-checked rows that the gate wrote.
+- [x] 6.1 Defect 3, location: routing refuses a registry inside any git work tree (`test_a_registry_inside_a_git_work_tree_is_refused`).
+- [ ] 6.1b Defect 3, integrity: routing reads only rows the gate wrote, with an integrity check an agent can't forge.
 - [ ] 6.2 Risk 6: give routing the bounds and proposal step the design implies (a change of implementer is proposed, not applied), or say in the design that it has none.
 - [ ] 6.3 Risk 7: attribute an unfinished run to the stage it stopped at.
 - [ ] 6.4 Risk 8: record the routing table's seed and SHA with each plan, and have `record()` refuse a run that doesn't exist.

@@ -38,6 +38,11 @@ Routing SHALL choose the implementer from the configured candidates using the ga
 - **WHEN** routing picks an implementer with any of 20 seeds
 - **THEN** it picks the first candidate every time
 
+#### Scenario: A registry inside a work tree
+- **GIVEN** a routing registry under a directory that holds a `.git` directory or file (a checkout or a linked worktree)
+- **WHEN** routing reads rewards, plans or records a plan
+- **THEN** it refuses, naming the work tree, so no implementer worktree can reach the file its reward comes from
+
 ### Requirement: The verifier is never the implementer's vendor
 Routing SHALL choose the first configured verifier whose vendor differs from the chosen implementer's, comparing vendors without regard to case or surrounding spaces, and SHALL fail with an error naming `allow_same_vendor` if none does. A config that lists the same candidate twice SHALL be refused.
 

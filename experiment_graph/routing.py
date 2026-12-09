@@ -137,6 +137,24 @@ def load_config(path: Path) -> Config:
     return Config(_candidates(data, "implementer"), _candidates(data, "verifier"), fixed, allow)
 
 
+def outside_work_trees(runs_db: Path) -> Path:
+    """Refuse a routing registry inside any git work tree.
+
+    Implementers work in git worktrees. A runs.db under a work tree (`data/runs.db` in
+    the checkout, or anywhere in a worktree) is a file an agent could reach and write
+    its own reward into, so routing reads and writes only a registry outside them.
+    """
+    path = runs_db.resolve()
+    for parent in path.parents:
+        if (parent / ".git").exists():
+            raise RoutingError(
+                f"{runs_db}: the routing registry is inside the git work tree {parent}, where"
+                " an implementer's worktree could reach it and write its own reward. Keep it"
+                " outside any git work tree, e.g. ~/.local/state/<project>/runs.db"
+            )
+    return path
+
+
 def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
     """(passes, failures) per implementer (vendor, model), over the runs routing planned.
 
@@ -145,8 +163,10 @@ def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
     Ablation runs are left out: a component was switched off, so they don't say how
     good the implementer is. A plan recorded before any run record lands still counts
     (as unfinished). No history yet (no file, no routing table) gives no rewards rather
-    than an error; an unreadable file is an error.
+    than an error; an unreadable file is an error. A registry inside a git work tree is
+    refused (`outside_work_trees`).
     """
+    outside_work_trees(runs_db)
     if not runs_db.exists():
         return {}
     try:
@@ -215,6 +235,7 @@ def record(runs_db: Path, run_id: str, plan: Plan) -> None:
     """Write one routing row per role for this run."""
     if not run_id:
         raise RoutingError("record needs the run_id the plan was used for")
+    outside_work_trees(runs_db)
     runs_db.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(runs_db, timeout=30) as db:
         db.executescript(SCHEMA)

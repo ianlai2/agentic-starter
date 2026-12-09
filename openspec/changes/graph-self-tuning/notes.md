@@ -12,9 +12,11 @@
 - [unstated-mechanism] Review: the design didn't say whether ablation runs feed the routing reward → they don't (a component was off), stated in `rewards` and the spec; `test_ablation_runs_earn_no_reward`. And a gate pass with an agent "fail" is a pass for routing, now tested: `test_gate_pass_with_an_agent_fail_is_a_pass`.
 - [platform] Windows CI failed at `0c260dc` and `8bf432e`: the conflict-marker lint opened every path `git ls-files` lists, and the tracked symlink `.claude/skills/openspec` is a directory in the Windows checkout, so it raised `PermissionError` → the lint reads only regular tracked files (index mode 100644 or 100755); `test_the_conflict_lint_reads_only_regular_files` (with every tracked name selected: `assert ['link', 'skills/a.md'] == ['skills/a.md']`).
 - [masked-failure] Review at `efe2e5a` (fresh reviewer, same vendor), FAIL with one blocker: `rewards` returned nothing while `run_records` was empty or missing, even with plans in the routing table. The orchestrator writes a record only after a call returns, so a run planned while the first run's first call was still going (or killed during it) was ignored, and the same implementer was picked again as "untried". This is the same hole as blocker 2, one step earlier → `rewards` reads the routing table whether or not any run record exists (`metrics.connect(require_records=False)`, and `finished_runs` treats a missing table as none finished); `test_a_plan_counts_before_any_run_record_lands` (empty table, and no table).
-- [gate-trusts-agent] Steering's batch-4 review (11:28), defect 3, **open**: `data/runs.db` is reachable from an implementer worktree, so an agent can write its own routing reward → not fixed yet: task 6.1, plus experiment-graph's task 7.2 (the inventory check).
+- [gate-trusts-agent] Steering's batch-4 review (11:28), defect 3: `data/runs.db` is reachable from an implementer worktree, so an agent can write its own routing reward → **half fixed** (steering's 11:52 heartbeat): `routing.rewards`, `plan` and `record` refuse a registry under any directory holding `.git` (a checkout or a linked worktree), so the reward file can't sit where an implementer works; `test_a_registry_inside_a_git_work_tree_is_refused[main checkout|linked worktree]` (before: `Failed: DID NOT RAISE`), plus a mutant. **Still open (task 6.1b):** rows carry no integrity check, so a process that can write outside the repo (an agent CLI that isn't contained) can still forge them. The reward rows are written by the vendored orchestrator from the gate node's output, and a MAC would need either an upstream change or a gate-written table, which didn't fit.
 
 ## Proofs that checks fail
+
+- Defect 3: with the old `routing.py`, `test_a_registry_inside_a_git_work_tree_is_refused` fails for both a checkout and a linked worktree (`Failed: DID NOT RAISE`); the location check is a mutant.
 
 - Twice rule, [wrong-command] (the first was experiment-graph's job running the system `python`): `test_no_conflict_markers_are_committed` scans every tracked file for conflict-marker lines and names the fix. On the commit with the markers in `tests/mutants.toml` (seen before the fix by `git grep`: lines 63 and 103), it fails: `AssertionError: merge-conflict markers at ['tests/mutants.toml:63', 'tests/mutants.toml:103']: finish the merge or rebase (git status says which), resolve each file, and check it parses before committing`; `test_the_conflict_lint_catches_the_committed_mistake` keeps that mistake as a fixture. Row added to AGENTS.md.
 
@@ -68,6 +70,6 @@
 - Watch out: the open risks above.
 
 ## 2026-12-09 — Claude Code (Anthropic), after steering's batch-4 review
-- Done: nothing new in code. Defect 3 and risks 6–9 are recorded as tasks 6.1–6.6; tasks 1–5 stay ticked.
-- Next: task 6.1 (registry out of agent reach), after experiment-graph's 7.2. This change is not ready to merge until 6.1 is done.
+- Done: defect 3's location half (task 6.1), test-first, after steering's 11:52 heartbeat. Risks 6–9 are recorded as tasks 6.2–6.6.
+- Next: task 6.1b (integrity-checked, gate-written reward rows), after experiment-graph's 7.2. This change is not ready to merge until 6.1b is done.
 - Watch out: `routing.plan()` has no caller outside tests, so nothing routes real runs yet.

@@ -291,6 +291,13 @@ replace = "connect(runs_db)"
 test = "tests/graph/test_routing.py::test_a_plan_counts_before_any_run_record_lands"
 
 [[mutant]]
+name = "routing reads a registry an implementer worktree can reach"
+file = "experiment_graph/routing.py"
+find = "        if (parent / \".git\").exists():\n"
+replace = "        if False:\n"
+test = "tests/graph/test_routing.py::test_a_registry_inside_a_git_work_tree_is_refused"
+
+[[mutant]]
 name = "a test waits for time instead of for a state"
 file = "tests/graph/test_experiment_graph.py"
 find = '        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))'

@@ -219,7 +219,10 @@ preflight (`live_child --doctor`, which also imports the kit and runs `verify do
 the clone as the job does) and refuses to start, with the reason, if anything is in the
 way. Only on a human's yes.
 
-The graph tunes itself from `data/runs.db`, and never by loosening a gate:
+The graph tunes itself from its run registry, and never by loosening a gate. Keep that
+registry outside any git work tree (for example `~/.local/state/<project>/runs.db`):
+routing refuses one inside a work tree, where an implementer's worktree could write
+its own reward. The commands below take it with `--runs`.
 
 - `python -m experiment_graph.metrics --runs data/runs.db [--json]`: calls,
   refusals, tokens, wall time and gate pass rate per role and runner.
