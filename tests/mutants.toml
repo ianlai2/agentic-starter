@@ -480,7 +480,7 @@ test = "tests/graph/test_gate_inputs.py::test_the_routing_config_is_protected_wh
 [[mutant]]
 name = "verify lets a repeated seed through (PR 5 finding 6)"
 file = "kits/ml/ml_checks/verify.py"
-find = "    for seed in repeated_seeds(settings.seeds):"
+find = "    for seed in _repeated_seeds(settings.seeds):"
 replace = "    for seed in []:"
 test = "tests/kit/test_verify.py::test_a_repeated_seed_is_refused"
 
