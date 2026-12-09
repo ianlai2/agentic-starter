@@ -142,7 +142,7 @@ same check into a project.
 | Corrections use a known class | — | CI test | `scripts/corrections.py`, `scripts/correction-classes.txt` | `tests/test_corrections.py::test_unknown_class_message_names_the_fix` |
 | A class seen twice gets a check and a row here | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_repeated_class_needs_row` |
 | This table only points at real files and tests | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_table_paths_exist`, `tests/test_governance.py::test_table_tests_exist` |
-| Checks fail closed: input a check can't judge (NaN, empty, never fitted) is an error, not a pass | masked-failure | test | `kits/ml/ml_checks/leakage.py`, `kits/ml/ml_checks/regression.py` | `tests/kit/test_fail_closed.py::test_fail_closed`, `tests/kit/test_fail_closed.py::test_every_check_has_a_fail_closed_case` |
+| Checks fail closed: input a check can't judge (NaN, empty, never fitted, renamed or uncommitted code) is an error, not a pass | masked-failure | test | `kits/ml/ml_checks/leakage.py`, `kits/ml/ml_checks/regression.py`, `kits/ml/ml_checks/verify.py` | `tests/kit/test_fail_closed.py::test_fail_closed`, `tests/kit/test_fail_closed.py::test_every_check_has_a_fail_closed_case`, `tests/kit/test_verify.py::test_rename_into_runs_is_refused`, `tests/kit/test_verify.py::test_non_finite_metric_is_refused` |
 | PRs record the reviewer's vendor, verdict and head SHA | — | template, CI test | `.github/pull_request_template.md` | `tests/test_governance.py::test_pr_template_has_review_fields` |
 
 ## Orchestrated mode

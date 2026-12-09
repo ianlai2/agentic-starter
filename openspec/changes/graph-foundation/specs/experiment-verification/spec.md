@@ -19,7 +19,7 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** it exits non-zero and says at least 3 seeds are required
 
 ### Requirement: Evidence record
-`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. It SHALL refuse to write if any field is missing.
+`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. It SHALL refuse to write if any field is missing, if `data` lists nothing, or if any metric is not a finite number.
 
 #### Scenario: Complete evidence
 - **GIVEN** a clean tree at commit `abc123` and a successful `drive` over 3 seeds
@@ -32,7 +32,7 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** the evidence holds baseline metrics for seeds 0, 1 and 2, paired with the candidate's
 
 ### Requirement: Evidence stays valid only while the code is unchanged
-Evidence SHALL be accepted at a later `HEAD` only if `git diff --name-only <code_sha>..HEAD` lists nothing outside `experiments/runs/`, and `verify check-evidence` SHALL apply this rule.
+Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing outside `experiments/runs/` and the working tree has no uncommitted changes outside it. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules.
 
 #### Scenario: Evidence committed on top of the code
 - **GIVEN** runs made at `abc123` and a later commit that adds only `experiments/runs/abc123/evidence.json`
@@ -59,3 +59,14 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **GIVEN** a change with proposal, specs and design but no `experiment.md`
 - **WHEN** `openspec status --change <id>` runs
 - **THEN** the tasks artifact is shown as blocked by `preregistration`
+
+#### Scenario: Code moved into the runs folder
+- **GIVEN** runs made at `abc123` and a later commit that renames `src/train.py` into `experiments/runs/`
+- **WHEN** `verify check-evidence` runs at the new `HEAD`
+- **THEN** it refuses and lists `src/train.py`
+
+#### Scenario: Uncommitted code change
+- **GIVEN** committed evidence for `abc123` and an uncommitted edit to `src/train.py`
+- **WHEN** `verify check-evidence` runs
+- **THEN** it refuses and lists `src/train.py`
+

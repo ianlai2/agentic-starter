@@ -30,7 +30,9 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import math
 import platform
+import re
 import shlex
 import shutil
 import statistics
@@ -45,6 +47,7 @@ SCHEMA_VERSION = 1
 MIN_SEEDS = 3
 STEPS = ("doctor", "launch", "drive", "evidence", "check-evidence", "cleanup")
 RUNS_DIR = "experiments/runs"
+COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 CONFIG_PATH = "experiments/verify.toml"
 EVIDENCE_FIELDS = (
     "schema_version",
@@ -79,11 +82,11 @@ class Settings:
 # --- helpers -------------------------------------------------------------------
 
 
-def _git(root: Path, *args: str) -> str:
+def _git(root: Path, *args: str, strip: bool = True) -> str:
     result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise VerifyError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout.strip()
+    return result.stdout.strip() if strip else result.stdout
 
 
 def _head(root: Path) -> str:
@@ -91,13 +94,18 @@ def _head(root: Path) -> str:
 
 
 def _dirty_outside_runs(root: Path) -> list[str]:
-    lines = _git(root, "status", "--porcelain", "--untracked-files=all").splitlines()
-    paths = [line[3:].strip().strip('"') for line in lines if line.strip()]
+    # -z keeps the two status columns intact and paths unquoted; --no-renames lists
+    # a renamed file under its old path as well as its new one.
+    out = _git(
+        root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", strip=False
+    )
+    paths = [entry[3:] for entry in out.split("\0") if entry]
     return [p for p in paths if not p.startswith(RUNS_DIR + "/")]
 
 
 def _changed_since(root: Path, code_sha: str) -> list[str]:
-    changed = _git(root, "diff", "--name-only", f"{code_sha}..HEAD").splitlines()
+    # --no-renames: a rename into runs/ must still list the file it removed.
+    changed = _git(root, "diff", "--no-renames", "--name-only", f"{code_sha}..HEAD").splitlines()
     return [p for p in changed if p and not p.startswith(RUNS_DIR + "/")]
 
 
@@ -152,6 +160,8 @@ def _hash_paths(root: Path, paths: list[str]) -> str:
     digest = hashlib.sha256()
     for rel in sorted(paths):
         base = root / rel
+        if not base.exists():
+            raise VerifyError(f"data path {rel} does not exist, so it can't be hashed")
         files = sorted(p for p in base.rglob("*") if p.is_file()) if base.is_dir() else [base]
         for file in files:
             digest.update(file.relative_to(root).as_posix().encode())
@@ -219,6 +229,10 @@ def doctor(root: Path) -> list[str]:
         _require_seeds(settings)
     except VerifyError as err:
         problems.append(str(err))
+    if not settings.data:
+        problems.append(
+            f"{CONFIG_PATH}: list the data files or folders in 'data' so they are hashed"
+        )
     for rel in settings.data:
         if not (root / rel).exists():
             problems.append(f"data path {rel} does not exist, so it can't be hashed")
@@ -294,7 +308,16 @@ def _latest_drive(root: Path) -> dict[str, Any]:
 
 def evidence(root: Path) -> Path:
     settings = load_settings(root)
+    if not settings.data:
+        raise VerifyError(
+            f"{CONFIG_PATH}: 'data' is empty, so the evidence can't say what data it used"
+        )
     record = _latest_drive(root)
+    bad = _non_finite(record["per_seed"], "metric") + _non_finite(
+        record.get("baseline", {}), "baseline"
+    )
+    if bad:
+        raise VerifyError("evidence refused: " + "; ".join(bad))
     code_sha = str(record["code_sha"])
     changed = _changed_since(root, code_sha) + _dirty_outside_runs(root)
     if changed:
@@ -325,8 +348,23 @@ def evidence(root: Path) -> Path:
     return path
 
 
+def _non_finite(per_seed: dict[str, Any], what: str) -> list[str]:
+    bad = []
+    for seed, metrics in per_seed.items():
+        for name, value in (metrics or {}).items():
+            number = (
+                value if isinstance(value, int | float) and not isinstance(value, bool) else None
+            )
+            if number is None or not math.isfinite(number):
+                bad.append(f"{what} {name} for seed {seed} is {value!r}, not a finite number")
+    return bad
+
+
 def validate_evidence(data: dict[str, Any]) -> list[str]:
     problems = [f"missing field {f}" for f in EVIDENCE_FIELDS if data.get(f) in (None, "", [], {})]
+    code_sha = data.get("code_sha")
+    if code_sha and not COMMIT_ID.fullmatch(str(code_sha)):
+        problems.append(f"code_sha {code_sha!r} is not a full commit id")
     if data.get("schema_version") not in (None, SCHEMA_VERSION):
         problems.append(f"unknown schema_version {data.get('schema_version')}")
     seeds = data.get("seeds") or []
@@ -336,11 +374,13 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     missing = [str(s) for s in seeds if str(s) not in per_seed]
     if missing:
         problems.append(f"metrics missing for seeds {missing}")
+    problems += _non_finite(per_seed, "metric")
     if "baseline" in data:
         base = data["baseline"].get("per_seed", {})
         unpaired = [str(s) for s in seeds if str(s) not in base]
         if unpaired:
             problems.append(f"baseline missing for seeds {unpaired}")
+        problems += _non_finite(base, "baseline")
     return problems
 
 
@@ -351,11 +391,16 @@ def check_evidence(root: Path, path: Path) -> dict[str, Any]:
     problems = validate_evidence(data)
     if problems:
         raise VerifyError(f"{path}: " + "; ".join(problems))
-    changed = _changed_since(root, data["code_sha"])
+    if path.resolve().parent.name != data["code_sha"]:
+        raise VerifyError(
+            f"{path} records code_sha {data['code_sha'][:12]}, but its directory is "
+            f"{path.resolve().parent.name[:12]}. Evidence lives in {RUNS_DIR}/<code_sha>/"
+        )
+    changed = _changed_since(root, data["code_sha"]) + _dirty_outside_runs(root)
     if changed:
         raise VerifyError(
             f"evidence is from {data['code_sha'][:12]}, and these files changed since: "
-            f"{changed[:10]}. repeat the runs at the current commit"
+            f"{sorted(set(changed))[:10]}. repeat the runs at the current commit"
         )
     return data
 
@@ -368,6 +413,15 @@ def cleanup(root: Path) -> list[str]:
         target = (root / rel).resolve()
         if target == resolved_root or resolved_root not in target.parents:
             raise VerifyError(f"cleanup path {rel} is outside the repository; refusing to delete")
+        git_dir = resolved_root / ".git"
+        if target == git_dir or git_dir in target.parents:
+            raise VerifyError(f"cleanup path {rel} is inside .git; refusing to delete")
+        tracked = _git(root, "ls-files", "--", target.relative_to(resolved_root).as_posix())
+        if tracked:
+            raise VerifyError(
+                f"cleanup path {rel} holds files tracked by git ({tracked.splitlines()[0]}…); "
+                "refusing to delete. List only generated outputs in 'cleanup'"
+            )
         if target.is_dir():
             shutil.rmtree(target)
             removed.append(rel)

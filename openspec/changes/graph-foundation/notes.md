@@ -20,6 +20,9 @@
 - [masked-failure] `assert_golden_metric` passed on a NaN metric, because every comparison with NaN is False (review at d3ee6dd, blocker) → non-finite value or golden fails; fail-closed case in `tests/kit/test_fail_closed.py`
 - [masked-failure] `assert_fit_excludes` passed on a guard that was never fitted, and `fit_guard` let `fit_predict`/`partial_fit`/`fit_resample` through unrecorded (review at d3ee6dd) → `fitted` flag; all five fitting methods recorded, `partial_fit` accumulating
 - [masked-failure] `assert_deterministic(runs=1)` compared nothing; leakage checks passed on an empty test set and on missing group ids or times (review at d3ee6dd) → each is a `CheckFailed`; the meta-test requires a fail-closed case (or a stated reason) for every check
+- [masked-failure] `check-evidence` accepted a commit that renamed training code into `experiments/runs/` (git diff lists only a rename's destination), ignored uncommitted edits, took any string as `code_sha`, and `evidence` accepted NaN metrics and an empty `data` list (review at d3ee6dd) → `--no-renames`, dirty-tree refusal, commit-id and directory check, finite-metric check, `data` required; a test for each in `tests/kit/test_verify.py`
+- [missing-test] `_dirty_outside_runs` stripped the whole `git status` output, so the first entry lost its leading status column and its path lost a character (`train.py` reported as `rain.py`); no test had a modified tracked file listed first (found while fixing the review) → parse `git status -z`; `test_uncommitted_code_change_is_refused`
+- [config] `cleanup` could be configured to delete `.git` or tracked source (review at d3ee6dd) → cleanup refuses `.git` and any path holding tracked files
 
 ## Proofs that checks fail
 
@@ -38,6 +41,7 @@
 - **Twice rule, live:** after logging the second `[missing-test]` correction, `python scripts/governance.py` exited 1 with `correction class [missing-test] has happened 2 times with no check: add a check for [missing-test] ...`. The generic never-overwrite test failed on the real mistake (`adopt.sh overwrote files that already existed: ['openspec/config.yaml']`) before the fix. Row added; governance passes.
 
 - Fail-closed check (8.2): before the fix, `pytest tests/kit/test_fail_closed.py` gave `15 failed, 3 passed`, one failure per seeded input (NaN metric, NaN golden, one run, empty test set ×3, missing group id ×2, missing time ×2, `fit_predict`, `partial_fit`, `fit_resample`, never fitted). After: all pass. The meta-test `test_meta_reports_a_check_with_no_fail_closed_case` shows an uncovered check is reported.
+- Evidence and cleanup (8.3, 8.4): before the fixes, `pytest tests/kit/test_verify.py` gave `11 failed, 16 passed` (rename into runs, uncommitted edit, `code_sha="HEAD"`, evidence in the wrong directory, NaN metric, empty `data`, missing data path as a traceback, and cleanup of `.git`, `data`, `train.py`, `experiments`). The symlink-escape test passed before and after: `resolve()` already caught it.
 
 ## Decisions made while user away
 
@@ -50,6 +54,7 @@
 - `fit_guard` tracks only the latest fit, because a refit replaces the estimator's state. With no pandas index and no `ids=`, it raises a ValueError instead of passing silently.
 - `assert_golden_metric` is one-sided by default; `two_sided=True` also flags suspicious jumps in the good direction (often leakage).
 - jaxtyping gotcha found while testing: in modules using `from __future__ import annotations`, `@shapecheck` on functions defined inside other functions checks nothing. Documented in `shapes.py`; the shape tests use module-level functions.
+- `check-evidence` now also refuses a dirty working tree outside `experiments/runs/`. The spec only required the commit diff; the reviewer and I both judged accepting uncommitted code edits a hole, so the spec delta now says so.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Verification against the spec deltas (7.2)

@@ -242,3 +242,121 @@ def test_cleanup_removes_listed_outputs_only_inside_repo(project: Path) -> None:
     result = verify(project, "cleanup")
     assert result.returncode == 1
     assert "outside the repository" in result.stdout + result.stderr
+
+
+# --- evidence validity (review at d3ee6dd) ---------------------------------------
+
+
+def _check(repo: Path, code_sha: str) -> subprocess.CompletedProcess[str]:
+    return verify(repo, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+
+
+def test_rename_into_runs_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    _git(project, "mv", "train.py", "experiments/runs/train_moved.py")
+    _git(project, "commit", "-qm", "hide the training code under runs/")
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "train.py" in result.stdout + result.stderr
+
+
+def test_uncommitted_code_change_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    (project / "train.py").write_text(TRAIN + "\n# not committed\n")
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "train.py" in result.stdout + result.stderr
+
+
+def test_code_sha_must_be_a_full_commit_id(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    path = project / "experiments" / "runs" / code_sha / "evidence.json"
+    data = json.loads(path.read_text())
+    data["code_sha"] = "HEAD"
+    path.write_text(json.dumps(data))
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "code_sha" in result.stdout + result.stderr
+
+
+def test_evidence_must_live_under_its_code_sha(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    other = project / "experiments" / "runs" / ("0" * 40)
+    other.mkdir()
+    (other / "evidence.json").write_text(
+        (project / "experiments" / "runs" / code_sha / "evidence.json").read_text()
+    )
+    result = _check(project, "0" * 40)
+    assert result.returncode == 1
+    assert "directory" in result.stdout + result.stderr
+
+
+def test_non_finite_metric_is_refused(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    nan_eval = toml.replace('out={out}"\nseeds', 'out={out} bonus=nan"\nseeds')
+    assert nan_eval != toml
+    (project / "experiments" / "verify.toml").write_text(nan_eval)
+    _git(project, "commit", "-qam", "eval diverges")
+    assert verify(project, "drive").returncode == 0
+    result = verify(project, "evidence")
+    assert result.returncode == 1
+    assert "not a finite number" in result.stdout + result.stderr
+
+
+def test_doctor_flags_empty_data(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace('data = ["data/train.csv"]', "data = []")
+    )
+    _git(project, "commit", "-qam", "no data listed")
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "data" in result.stdout + result.stderr
+
+
+def test_missing_data_path_is_reported_not_a_traceback(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace('data = ["data/train.csv"]', 'data = ["data/missing.csv"]')
+    )
+    _git(project, "commit", "-qam", "data path typo")
+    assert verify(project, "drive").returncode == 0
+    result = verify(project, "evidence")
+    assert result.returncode == 1
+    assert "data/missing.csv" in result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+
+
+# --- cleanup safety (review at d3ee6dd) -------------------------------------------
+
+
+def _set_cleanup(repo: Path, paths: str) -> None:
+    toml = (repo / "experiments" / "verify.toml").read_text()
+    (repo / "experiments" / "verify.toml").write_text(
+        toml.replace('cleanup = ["outputs/tmp"]', f"cleanup = {paths}")
+    )
+
+
+@pytest.mark.parametrize("target", [".git", "data", "train.py", "experiments"])
+def test_cleanup_refuses_git_and_tracked_paths(project: Path, target: str) -> None:
+    _set_cleanup(project, f'["{target}"]')
+    result = verify(project, "cleanup")
+    assert result.returncode == 1
+    assert (project / target).exists()
+    assert "refusing" in result.stdout + result.stderr
+
+
+def test_cleanup_refuses_symlink_escape(project: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    try:
+        (project / "outputs").mkdir()
+        (project / "outputs" / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not available")
+    _set_cleanup(project, '["outputs/link"]')
+    result = verify(project, "cleanup")
+    assert result.returncode == 1
+    assert (outside / "keep.txt").exists()
+    assert "outside the repository" in result.stdout + result.stderr
