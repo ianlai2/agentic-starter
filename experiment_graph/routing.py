@@ -1,8 +1,9 @@
 """routing: pick who plays each role in the next graph run.
 
 Only the implementer is chosen from results, and the only result it learns from is
-the gate's code-made ``gate_result`` for each finished run (``metrics.finished_runs``);
-an agent's verdict never counts. Candidates with no finished runs are tried first, in
+the gate's code-made ``gate_result`` over the runs it planned (``metrics.planned_runs``):
+a planned run that never finished is a failure, ablation runs are left out, and an
+agent's verdict never counts. Candidates with no planned runs are tried first, in
 config order; after that, a seeded Thompson-sampling draw from Beta(1 + passes,
 1 + failures) picks one, so the same records and seed give the same plan.
 
@@ -26,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .metrics import MetricsError, NoRunRecords, connect, planned_runs
+from .metrics import MetricsError, connect, planned_runs
 
 ROLES = ("coordinator", "proposer", "implementer", "verifier", "finisher")
 FIXED = ("coordinator", "proposer", "finisher")
@@ -142,15 +143,14 @@ def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
     The implementer is the one the plan chose, not what a runner reported. A planned
     run that never finished (budget spent, a dead letter, the watchdog) is a failure.
     Ablation runs are left out: a component was switched off, so they don't say how
-    good the implementer is. No history yet (no file, no run records, no routing
-    table) gives no rewards rather than an error; an unreadable file is an error.
+    good the implementer is. A plan recorded before any run record lands still counts
+    (as unfinished). No history yet (no file, no routing table) gives no rewards rather
+    than an error; an unreadable file is an error.
     """
     if not runs_db.exists():
         return {}
     try:
-        db = connect(runs_db)
-    except NoRunRecords:
-        return {}
+        db = connect(runs_db, require_records=False)
     except MetricsError as err:
         raise RoutingError(str(err)) from err
     try:
@@ -172,7 +172,7 @@ def _implementer(config: Config, runs_db: Path, rng: random.Random, seed: int) -
     history = rewards(runs_db)
     for c in config.implementers:
         if (c.vendor, c.model) not in history:
-            return Choice(c.vendor, c.model, "untried: no finished runs yet")
+            return Choice(c.vendor, c.model, "untried: no planned runs yet")
     draws = []
     for c in config.implementers:
         passes, fails = history[(c.vendor, c.model)]

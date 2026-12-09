@@ -11,6 +11,7 @@
 - [config] Review: one run could get two plans (two arms), a candidate could be listed twice, and `"Anthropic "` and `"anthropic"` were different vendors → `routing.record` refuses a second plan and `planned_runs` fails closed on one; `load_config` refuses duplicates; `same_vendor` compares case- and space-insensitively; `test_a_run_planned_twice_is_refused`, `test_duplicate_candidates_are_refused`, `test_vendor_spelling_doesnt_make_a_verifier_independent`.
 - [unstated-mechanism] Review: the design didn't say whether ablation runs feed the routing reward → they don't (a component was off), stated in `rewards` and the spec; `test_ablation_runs_earn_no_reward`. And a gate pass with an agent "fail" is a pass for routing, now tested: `test_gate_pass_with_an_agent_fail_is_a_pass`.
 - [platform] Windows CI failed at `0c260dc` and `8bf432e`: the conflict-marker lint opened every path `git ls-files` lists, and the tracked symlink `.claude/skills/openspec` is a directory in the Windows checkout, so it raised `PermissionError` → the lint reads only regular tracked files (index mode 100644 or 100755); `test_the_conflict_lint_reads_only_regular_files` (with every tracked name selected: `assert ['link', 'skills/a.md'] == ['skills/a.md']`).
+- [masked-failure] Review at `efe2e5a` (fresh reviewer, same vendor), FAIL with one blocker: `rewards` returned nothing while `run_records` was empty or missing, even with plans in the routing table. The orchestrator writes a record only after a call returns, so a run planned while the first run's first call was still going (or killed during it) was ignored, and the same implementer was picked again as "untried". This is the same hole as blocker 2, one step earlier → `rewards` reads the routing table whether or not any run record exists (`metrics.connect(require_records=False)`, and `finished_runs` treats a missing table as none finished); `test_a_plan_counts_before_any_run_record_lands` (empty table, and no table).
 
 ## Proofs that checks fail
 
@@ -19,6 +20,7 @@
 - Each review fix has a mutant in `tests/mutants.toml`, re-proven in CI by `tests/test_mutants.py`: counting only finished runs, rewarding ablation runs, dropping the always-present normal arm, allowing a second plan, and comparing vendors verbatim. Each mutant makes its named test fail (`14 passed` for the harness, 5 of them this change's).
 
 - `test_a_verifier_call_that_did_not_end_ok_gives_no_gate_result`, with the `outcome == "ok"` condition removed from `metrics.finished_runs`: `AssertionError: assert {('A', 'a1'): (1, 0)} == {('A', 'a1'): (0, 1)}` (a rejected verifier call's `pass` became a reward). It is a mutant in `tests/mutants.toml` too.
+- `test_a_plan_counts_before_any_run_record_lands`, before the fix: `assert {} == {('A', 'a1'): (0, 1)}` in both cases (an empty `run_records` table, and none).
 - `test_unreached_verifier_is_a_failed_gate`, with a finished run counted as passed unless its gate said `fail`: `FAILED tests/graph/test_metrics.py::test_unreached_verifier_is_a_failed_gate` (a leaky run that never reached the verifier would count as a pass).
 - `test_metrics_from_run_records` first asserted 2 verifier calls; the unfinished run reaches the verifier too, so 3 is right. That was a test mistake, not a code mistake.
 
@@ -42,3 +44,25 @@
 - `model = "default"` in the routing config is the plan's identity for the CLI's default model. Since rewards no longer read the runner's reported model, a runner reporting `None` for it can't split one candidate in two.
 - `routing` stays a library (`plan`, `record`, `factory`), called from your launcher; it has no CLI. The docs now say so.
 - `metrics` and `routing` count differently, on purpose. `metrics` describes what happened: the pass rate over *finished* runs, per implementer *as its runner reported it*, including runs nobody planned. `routing` learns only from runs it planned: unfinished ones count as failures, the implementer is the one the plan chose, and ablation runs are left out. So the two numbers can differ for the same implementer. `metrics` is the report; the routing reward is the one that decides.
+
+## Review risks left open (non-blocking, from the review at `efe2e5a`)
+
+- **With a rework loop, the last `ok` verifier row's gate result counts.** If a gate passes, the verifier agent asks for rework, and the reworked job fails before reaching the verifier again, routing still credits the earlier pass. It is always a real, code-made gate pass, not gaming. But a verifier can give an implementer a second attempt, and the docstring "can't lower it any more than raise it" holds only for single-round runs. A verifier or finisher that times out also makes the run unfinished, which is a failure (as the spec requires).
+- **"Reward ignores agent verdicts" never stores an agent "pass".** The fixture folds the agent's word into `verdict`, so the guarantee really rests on `VerifierGate` overriding the runner's `gate_result` (experiment-graph).
+- **`record` checks, then inserts, without a UNIQUE constraint.** Two concurrent plans for one run can both go in; `planned_runs` then fails closed.
+- **A candidate whose only runs were ablation runs** is treated as untried.
+- Fixed at wrap-up from the same review:
+  - the stale "finished runs" wording in `routing`'s docstring and design T2, T3 and T6;
+  - the `routing.toml` header, which named a CLI that doesn't exist;
+  - "No normal runs to compare with" now asserts the repo is unchanged.
+
+## 2026-12-09 — Claude Code (Anthropic)
+- Done:
+  - all tasks;
+  - the review blockers on the first implementation;
+  - the review blocker at `efe2e5a` (plans before any run record);
+  - the Windows fix for the conflict lint;
+  - the missing test for `ok`-only verifier calls.
+- Next: a cross-vendor review against the spec deltas; the user's call on scheduling `ablate`.
+- Watch out: the open risks above.
+

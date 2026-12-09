@@ -24,18 +24,18 @@ A missing file, a database without `run_records`, or no rows raises an error tha
 
 ### T2. Only the implementer is routed by outcome
 
-The reward is the code-made gate result of a finished run:
+The reward is the code-made gate result of each run routing planned (revised after review; `metrics.planned_runs`):
 
-- 1 if the verifier's row says `gate_result = pass`;
-- 0 if it says `fail`, or if the run finished without reaching the verifier (for example a leaky split).
+- 1 if the run finished and an `ok` verifier row says `gate_result = pass`;
+- 0 if it says `fail`, if the run finished without reaching the verifier (for example a leaky split), or if the run never finished (budget, dead letter, watchdog, or still in progress), including before any run record has landed.
 
-The implementer's vendor and model come from its own row in that run.
+The implementer is the one the plan chose, not what its runner reported. Ablation runs earn no reward.
 - Rejected: **routing the verifier by its agreement with the gate.** That would learn to pick lenient verifiers.
 - Rejected: **routing other roles by run outcome.** Their effect on the outcome isn't separable with the few runs a project has.
 
 ### T3. Thompson sampling, seeded, with untried candidates first
 
-Each candidate gets Beta(1 + passes, 1 + failures). The router draws from each with `random.Random(seed)` and picks the highest draw. Candidates with no finished runs are tried first, in config order, so every candidate gets data. The same records and seed give the same choice.
+Each candidate gets Beta(1 + passes, 1 + failures). The router draws from each with `random.Random(seed)` and picks the highest draw. Candidates with no planned runs are tried first, in config order, so every candidate gets data. The same records and seed give the same choice.
 - Rejected: **epsilon-greedy.** It needs a tuned epsilon, and it keeps exploring a candidate that is clearly worse.
 - Rejected: **UCB.** It is fine, but it is deterministic, so with many runs in flight every run would make the same pick.
 
@@ -49,7 +49,7 @@ The verifier is the first candidate in `[roles.verifier]` whose vendor differs f
 
 ### T6. Ablation compares arms, and proposes only
 
-`ablate.compare(runs_db)` groups finished runs by the arm in their routing rows. For each arm it reports passes, failures (from the verifier's `gate_result`, as in T2) and the mean improvement of passing runs (from the registry). With fewer than `MIN_RUNS = 5` finished runs in any arm, it reports "not enough runs" and writes nothing. Otherwise it writes `openspec/changes/ablate-<date>/` (`proposal.md` and `.openspec.yaml` with `skip_specs: true`), using `reflect`'s folder rule.
+`ablate.compare(runs_db)` groups planned runs by the arm in their routing rows; the normal arm is always listed (revised after review). For each arm it reports planned and finished counts, passes, failures (from the verifier's `gate_result`, as in T2) and the mean improvement of passing runs (from the registry). With fewer than `MIN_RUNS = 5` finished runs in any arm, the normal one included, it reports "not enough runs" and writes nothing. Otherwise it writes `openspec/changes/ablate-<date>/` (`proposal.md` and `.openspec.yaml` with `skip_specs: true`), using `reflect`'s folder rule.
 - Rejected: **an `arm` column on the registry.** The registry holds only passing runs, so it can't count an arm's failures.
 - Rejected: **removing a component automatically when its arm does as well.** That decision is the human's.
 - Rejected: **a significance test.** That is `stats-verdict`. The report says it makes no significance claim.

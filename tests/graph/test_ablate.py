@@ -85,6 +85,7 @@ def test_an_ablation_without_normal_runs_proposes_nothing(tmp_path: Path) -> Non
     assert result.proposal is None, result.message
     assert "(normal) has 0 finished run(s)" in result.message
     assert result.comparison.arms[0].arm == "" and result.comparison.arms[0].planned == 0
+    assert _status(repo) == []
 
 
 def test_planned_runs_that_never_finished_are_shown_and_count_as_failed(tmp_path: Path) -> None:

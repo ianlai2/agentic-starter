@@ -1,4 +1,4 @@
-# Who plays each role in the experiment graph (python -m experiment_graph.routing).
+# Who plays each role in the experiment graph (read by experiment_graph.routing, a library).
 #
 # Only the implementer is chosen from results: from the gate's code-made result of
 # each finished run, never from an agent's verdict. Untried candidates go first.

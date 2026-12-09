@@ -42,8 +42,12 @@ class Finished:
     implementer: tuple[str, str] | None  # (vendor, model) of its last ok implementer call
 
 
-def connect(runs_db: Path) -> sqlite3.Connection:
-    """Open runs.db read-only, refusing a missing file or one without run records."""
+def connect(runs_db: Path, require_records: bool = True) -> sqlite3.Connection:
+    """Open runs.db read-only, refusing a missing file or one without run records.
+
+    `require_records=False` (routing) accepts a database with no run records yet: a
+    run can be planned before its first call returns and writes one.
+    """
     if not runs_db.is_file():
         raise MetricsError(f"{runs_db} not found: pass the graph's runs.db (--runs)")
     try:
@@ -52,6 +56,8 @@ def connect(runs_db: Path) -> sqlite3.Connection:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.DatabaseError as err:
         raise MetricsError(f"{runs_db} can't be read as a database: {err}") from err
+    if not require_records:
+        return db
     if "run_records" not in tables:
         db.close()
         raise NoRunRecords(f"{runs_db} has no run_records table: is it the graph's runs.db?")
@@ -63,6 +69,9 @@ def connect(runs_db: Path) -> sqlite3.Connection:
 
 def finished_runs(db: sqlite3.Connection) -> list[Finished]:
     """Every finished run, in order of its first record."""
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "run_records" not in tables:
+        return []
     rows = db.execute(
         "SELECT run_id, agent, outcome, vendor, model, gate_result FROM run_records ORDER BY id"
     ).fetchall()

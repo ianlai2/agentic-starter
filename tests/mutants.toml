@@ -284,6 +284,13 @@ replace = 'elif r["agent"] == "verifier" and r["gate_result"] is not None:'
 test = "tests/graph/test_routing.py::test_a_verifier_call_that_did_not_end_ok_gives_no_gate_result"
 
 [[mutant]]
+name = "plans are ignored until a run record lands"
+file = "experiment_graph/routing.py"
+find = "connect(runs_db, require_records=False)"
+replace = "connect(runs_db)"
+test = "tests/graph/test_routing.py::test_a_plan_counts_before_any_run_record_lands"
+
+[[mutant]]
 name = "a test waits for time instead of for a state"
 file = "tests/graph/test_experiment_graph.py"
 find = '        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))'

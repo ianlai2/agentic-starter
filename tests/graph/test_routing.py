@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from agentgraph.core.records import RunRecords
 from runs_fixture import FakeRun, write_planned, write_runs
 from test_experiment_graph import (
     Agent,
@@ -179,6 +180,22 @@ def test_duplicate_candidates_are_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(routing.RoutingError, match="more than once"):
         config(tmp_path, text)
+
+
+@pytest.mark.parametrize("records", ["empty table", "no table"])
+def test_a_plan_counts_before_any_run_record_lands(tmp_path: Path, records: str) -> None:
+    """Review of efe2e5a: the orchestrator writes a run record only after a call returns,
+    so a run planned while the first one's first call is running (or killed during it)
+    left run_records empty, and its plan was ignored: A was picked again as untried."""
+    db = tmp_path / "runs.db"
+    if records == "empty table":
+        RunRecords(str(db)).close()  # type: ignore[no-untyped-call]
+    roles = {r: routing.Choice("fixed", "m", "fixed by config") for r in routing.ROLES}
+    roles["implementer"] = routing.Choice("A", "a1", "test")
+    routing.record(db, "run1", routing.Plan(roles, 0))
+    assert routing.rewards(db) == {("A", "a1"): (0, 1)}
+    chosen = routing.plan(config(tmp_path), db, seed=0).roles["implementer"]
+    assert (chosen.vendor, chosen.model) == ("B", "b1"), chosen
 
 
 def test_no_history_is_no_reward(tmp_path: Path) -> None:

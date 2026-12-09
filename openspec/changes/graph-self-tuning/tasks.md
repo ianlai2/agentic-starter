@@ -23,4 +23,4 @@
 ## 5. Docs and verification
 
 - [x] 5.1 `AGENTS.md` "Orchestrated mode" and the README: metrics, routing and ablation commands. The scripted-only warning stays. Test: `tests/test_tooling.py` still passes, and governance's table check passes.
-- [ ] 5.2 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR.
+- [x] 5.2 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR. (Review: steering's FAIL on the first implementation, fixed; a fresh same-vendor reviewer's FAIL at `efe2e5a`, one blocker, fixed at wrap-up. A cross-vendor review is still pending before merge.)
