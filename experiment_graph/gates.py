@@ -716,7 +716,7 @@ class VerifierGate(Gate):
             cancelled=ctx.cancelled,
             cap=64 * 1024,
         )
-        gate["check_evidence"] = "pass" if r.returncode == 0 and not r.timed_out else "fail"
+        gate["check_evidence"] = state(r.returncode, r.timed_out, inconclusive=False)
         gate["check_evidence_output"] = (r.stdout + r.stderr).strip()[-1500:]
         # The data, the baseline and the committed pre-registration are the approved
         # base commit's: re-run the baseline there, from the trusted tree (bind.py).
@@ -732,12 +732,30 @@ class VerifierGate(Gate):
             argv, cwd=str(self.repo), env=env, timeout=self.timeout, cancelled=ctx.cancelled,
             cap=64 * 1024,
         )  # fmt: skip
-        gate["bound_to_base"] = "pass" if r.returncode == 0 and not r.timed_out else "fail"
+        gate["bound_to_base"] = state(r.returncode, r.timed_out)  # bind exits 2: inconclusive
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         gate.update(judge(checkout, evidence, prereg))
         parts = ("check_evidence", "bound_to_base", "judge")
-        gate["result"] = "pass" if all(gate[k] == "pass" for k in parts) else "fail"
+        gate["result"] = overall([gate[k] for k in parts])
         return gate
+
+
+def state(returncode: int | None, timed_out: bool = False, *, inconclusive: bool = True) -> str:
+    """A check's exit as a gate state. Exit 2 is inconclusive for checks that use it."""
+    if timed_out:
+        return "fail"
+    if returncode == 0:
+        return "pass"
+    return "inconclusive" if inconclusive and returncode == 2 else "fail"
+
+
+def overall(states: Iterable[str]) -> str:
+    """Three-valued: any fail fails, else anything inconclusive is inconclusive; only all
+    passing passes. An inconclusive gate is never a pass."""
+    seen = list(states)
+    if seen and all(s == "pass" for s in seen):
+        return "pass"
+    return "inconclusive" if "fail" not in seen and seen else "fail"
 
 
 def judge(checkout: Path, record: dict[str, Any], prereg: Preregistration) -> dict[str, Any]:

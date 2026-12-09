@@ -48,7 +48,7 @@ test = "tests/graph/test_experiment_graph.py::test_gates_launch_python_only_from
 [[mutant]]
 name = "bind passes whatever it finds"
 file = "experiment_graph/bind.py"
-find = "    return 1 if found else 0"
+find = "    return exit_code(found)"
 replace = "    return 0"
 test = "tests/graph/test_bind.py::test_cli_fails_on_empty_or_unparseable_evidence"
 
@@ -100,6 +100,27 @@ file = "experiment_graph/gates.py"
 find = "            if module or package:\n"
 replace = "            if False:\n"
 test = "tests/graph/test_experiment_graph.py::test_a_module_shadowing_a_scoring_import_is_refused"
+
+[[mutant]]
+name = "bind skips a Markdown pre-registration"
+file = "experiment_graph/bind.py"
+find = "        elif rel.endswith(\".md\"):\n"
+replace = "        elif False:\n"
+test = "tests/graph/test_bind.py::test_a_markdown_preregistration_is_compared_through_its_toml_block"
+
+[[mutant]]
+name = "bind that compared nothing passes"
+file = "experiment_graph/bind.py"
+find = "    if not found and compared == 0:\n"
+replace = "    if False:\n"
+test = "tests/graph/test_bind.py::test_comparing_nothing_is_inconclusive_never_a_pass"
+
+[[mutant]]
+name = "an inconclusive gate passes"
+file = "experiment_graph/gates.py"
+find = "    return \"inconclusive\" if \"fail\" not in seen and seen else \"fail\"\n"
+replace = "    return \"pass\" if \"fail\" not in seen and seen else \"fail\"\n"
+test = "tests/graph/test_bind.py::test_the_gate_result_has_three_values"
 
 [[mutant]]
 name = "the gate judges a loss as if higher were better"

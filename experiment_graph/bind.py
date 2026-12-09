@@ -12,8 +12,13 @@ against a read-only checkout of the commit the human approved (`--base`):
 - the baseline command from the base's ``verify.toml``, run at the base, must give
   the evidence's baseline value of the metric for every seed.
 
-Exit 0 when both hold; otherwise exit 1 with one problem per line. It fails closed:
-evidence it can't read, or a base without a baseline, is a problem, not a pass.
+- the approved metric, bar and direction must match every pre-registration file the
+  base's ``verify.toml`` lists: a TOML file directly, a Markdown file through its
+  fenced ```toml block.
+
+Exit 0 when all hold; exit 1 with one problem per line; exit 2 when nothing could be
+compared (inconclusive, never a pass). It fails closed: evidence it can't read, a
+listed file it can't compare, or a base without a baseline, is a problem, not a pass.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import argparse
 import io
 import json
 import math
+import re
 import sys
 import tempfile
 import tomllib
@@ -31,6 +37,8 @@ from typing import Any, TypeGuard
 from ml_checks import verify
 
 TOLERANCE = 1e-9  # the same seed at the same commit must give the same baseline
+INCONCLUSIVE = "inconclusive: "  # a problem that says nothing was checked, not that it failed
+TOML_BLOCK = re.compile(r"^```toml[ \t]*\r?\n(.*?)^```", re.M | re.S)
 
 
 def _finite(v: object) -> TypeGuard[float]:
@@ -40,15 +48,34 @@ def _finite(v: object) -> TypeGuard[float]:
 def _committed_preregistration(
     base: Path, prereg: list[str], metric: str, bar: float, higher: bool
 ) -> list[str]:
-    """The approved text's metric, bar and direction must match the TOML pre-registration
-    files committed at the base (e.g. threshold.toml, which the project's judge reads)."""
-    found = []
+    """The approved text's metric, bar and direction must match every pre-registration
+    file committed at the base: threshold.toml (which the project's judge reads) and the
+    fenced ```toml block of experiment.md. A file it can't compare is a problem; comparing
+    none at all is inconclusive."""
+    found, compared = [], 0
     for rel in prereg:
-        if not rel.endswith(".toml"):
+        try:
+            text = (base / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as err:
+            found.append(f"pre-registration {rel} at the approved base can't be read: {err}")
+            continue
+        if rel.endswith(".toml"):
+            source: str | None = text
+        elif rel.endswith(".md"):
+            block = TOML_BLOCK.search(text)
+            source = block.group(1) if block else None
+        else:
+            source = None
+        if source is None:
+            found.append(
+                f"bind can't compare pre-registration {rel}: list a .toml file, or a .md file"
+                " with a fenced ```toml block stating metric, min_improvement and"
+                " higher_is_better"
+            )
             continue
         try:
-            committed = tomllib.loads((base / rel).read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError) as err:
+            committed = tomllib.loads(source)
+        except tomllib.TOMLDecodeError as err:
             found.append(f"pre-registration {rel} at the approved base can't be read: {err}")
             continue
         missing = [
@@ -61,6 +88,7 @@ def _committed_preregistration(
                 " higher_is_better it fixes"
             )
             continue
+        compared += 1
         if committed["metric"] != metric:
             found.append(
                 f"{rel} at the approved base says metric {committed['metric']!r},"
@@ -76,7 +104,17 @@ def _committed_preregistration(
                 f"{rel} at the approved base says higher_is_better"
                 f" {committed['higher_is_better']!r}, the approved text {higher!r}"
             )
+    if not found and compared == 0:
+        found.append(INCONCLUSIVE + "no pre-registration file was compared with the approved text")
     return found
+
+
+def exit_code(found: list[str]) -> int:
+    """0 when nothing was found, 1 on any real problem, 2 when the only problem is that
+    nothing was compared."""
+    if not found:
+        return 0
+    return 2 if all(f.startswith(INCONCLUSIVE) for f in found) else 1
 
 
 def problems(
@@ -96,7 +134,7 @@ def problems(
     except verify.VerifyError as err:
         return [f"can't read the approved base's settings or data: {err}"]
     found = (
-        []
+        [INCONCLUSIVE + "no approved threshold and direction to compare the pre-registration with"]
         if bar is None or higher is None
         else _committed_preregistration(base, settings.preregistration, metric, bar, higher)
     )
@@ -145,7 +183,10 @@ def main(argv: list[str] | None = None) -> int:
         choices=["true", "false"],
         help="the approved direction (with --min-improvement)",
     )
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as err:  # argparse exits 2 on bad arguments: a failure, not inconclusive
+        return 1 if err.code == 2 else int(err.code or 0)
     if isinstance(sys.stdout, io.TextIOWrapper):  # a console that can't show ✓ still gets the text
         sys.stdout.reconfigure(errors="replace")
     try:
@@ -167,8 +208,8 @@ def main(argv: list[str] | None = None) -> int:
     for problem in found:
         print(f"✗ {problem}")
     if not found:
-        print("✓ the evidence used the approved base's data and baseline")
-    return 1 if found else 0
+        print("✓ the evidence used the approved base's data, baseline and pre-registration")
+    return exit_code(found)
 
 
 if __name__ == "__main__":

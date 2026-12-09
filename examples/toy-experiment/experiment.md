@@ -30,3 +30,12 @@ and 7. A confirmatory result needs a seed list that has never been run.
   smallest p with n seeds is 2⁻ⁿ).
 - **Stop rule:** one attempt per configuration. A failed result is reported, not retried
   with new seeds.
+
+The decision rule, as the experiment graph's gate reads it (it must agree with
+`threshold.toml` and with the text the human approves):
+
+```toml
+metric = "accuracy"
+min_improvement = 0.15
+higher_is_better = true
+```

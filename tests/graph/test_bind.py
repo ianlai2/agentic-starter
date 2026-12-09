@@ -92,3 +92,56 @@ def test_children_of_the_graph_write_utf8(tmp_path: Path) -> None:
     assert env["PYTHONIOENCODING"] == "utf-8"
     res = _run_bind(tmp_path, env)
     assert "✗ the evidence is not a JSON object" in res.stdout.decode("utf-8"), res
+
+
+MARKDOWN = (
+    "# Pre-registration\n\nProse the human reads.\n\n```toml\n" + THRESHOLD + "```\n\nMore prose.\n"
+)
+
+
+def test_a_markdown_preregistration_is_compared_through_its_toml_block(tmp_path: Path) -> None:
+    (tmp_path / "experiment.md").write_text(MARKDOWN, encoding="utf-8")
+    check = bind._committed_preregistration
+    assert check(tmp_path, ["experiment.md"], "accuracy", 0.01, True) == []
+    found = check(tmp_path, ["experiment.md"], "accuracy", 0.05, True)
+    assert len(found) == 1 and "experiment.md" in found[0] and "0.01" in found[0], found
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [("experiment.md", "# Pre-registration\n\nNo machine-readable block.\n"), ("notes.txt", "x")],
+    ids=["markdown-without-a-block", "unknown-format"],
+)
+def test_a_listed_file_bind_cannot_compare_is_a_problem(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """Skipping a file it can't read was how bind compared nothing for a template adopter."""
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    found = bind._committed_preregistration(tmp_path, [name], "accuracy", 0.01, True)
+    assert len(found) == 1 and "can't compare" in found[0], found
+    assert not found[0].startswith(bind.INCONCLUSIVE), found
+
+
+@pytest.mark.scenario("The binding compares no pre-registration file")
+def test_comparing_nothing_is_inconclusive_never_a_pass(tmp_path: Path) -> None:
+    found = bind._committed_preregistration(tmp_path, [], "accuracy", 0.01, True)
+    assert len(found) == 1 and found[0].startswith(bind.INCONCLUSIVE), found
+    assert bind.exit_code(found) == 2
+    assert bind.exit_code(["the data was changed"]) == 1
+    assert bind.exit_code([*found, "the data was changed"]) == 1
+    assert bind.exit_code([]) == 0
+
+
+@pytest.mark.parametrize(
+    ("states", "result"),
+    [
+        (["pass", "pass", "pass"], "pass"),
+        (["pass", "inconclusive", "pass"], "inconclusive"),
+        (["fail", "inconclusive", "pass"], "fail"),
+        (["pass", "fail", "pass"], "fail"),
+    ],
+)
+def test_the_gate_result_has_three_values(states: list[str], result: str) -> None:
+    assert gates.overall(states) == result
+    assert gates.state(2) == "inconclusive" and gates.state(0) == "pass"
+    assert gates.state(1) == "fail" and gates.state(0, timed_out=True) == "fail"
