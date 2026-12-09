@@ -48,6 +48,13 @@ from ml_checks.leakage import (
 from ml_checks.regression import assert_deterministic, assert_golden_metric
 from ml_checks.schema import assert_schema
 from ml_checks.shapes import Float, shapecheck
+from ml_checks.stats import (
+    assert_significant_improvement,
+    paired_bootstrap_ci,
+    paired_differences,
+    paired_permutation_test,
+    verdict,
+)
 
 KINDS = ("empty", "unparseable")
 CHECK_MODULES = [
@@ -56,6 +63,7 @@ CHECK_MODULES = [
     "ml_checks.shapes",
     "ml_checks.config",
     "ml_checks.regression",
+    "ml_checks.stats",
 ]
 PARSER_MODULES = {
     "verify": verify,
@@ -545,6 +553,63 @@ CASES: dict[str, dict[str, Case]] = {
     "notes_evidence.check_repo": {
         "empty": reports(lambda t: notes_evidence.check_repo(t)[0]),
         "unparseable": reports(lambda t: _repo_notes(t, "## A run\n\x00 |\n")),
+    },
+    "assert_significant_improvement": {
+        "empty": raises(
+            CheckFailed,
+            "no paired differences",
+            lambda t: assert_significant_improvement([], min_improvement=0),
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: assert_significant_improvement(["0.1", 0.2], min_improvement=0),  # type: ignore[list-item]
+        ),
+    },
+    "verdict": {
+        "empty": raises(
+            CheckFailed, "no paired differences", lambda t: verdict([], min_improvement=0)
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: verdict([None, 0.2], min_improvement=0),  # type: ignore[list-item]
+        ),
+    },
+    "paired_differences": {
+        "empty": raises(
+            CheckFailed, "lists no seeds", lambda t: paired_differences({}, "accuracy")
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a finite number",
+            lambda t: paired_differences(
+                {
+                    "seeds": [0],
+                    "metrics": {"per_seed": {"0": {"accuracy": "high"}}},
+                    "baseline": {"per_seed": {"0": {"accuracy": 0.5}}},
+                },
+                "accuracy",
+            ),
+        ),
+    },
+    "paired_permutation_test": {
+        "empty": raises(
+            CheckFailed, "no paired differences", lambda t: paired_permutation_test([])
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: paired_permutation_test(["x", 0.1]),  # type: ignore[list-item]
+        ),
+    },
+    "paired_bootstrap_ci": {
+        "empty": raises(CheckFailed, "no paired differences", lambda t: paired_bootstrap_ci([])),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: paired_bootstrap_ci([0.1, {}]),  # type: ignore[list-item]
+        ),
     },
     "metrics.connect": {
         "empty": raises(

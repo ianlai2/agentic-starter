@@ -25,6 +25,13 @@ from ml_checks.leakage import (
     fit_guard,
 )
 from ml_checks.regression import assert_deterministic, assert_golden_metric
+from ml_checks.stats import (
+    assert_significant_improvement,
+    paired_bootstrap_ci,
+    paired_differences,
+    paired_permutation_test,
+    verdict,
+)
 
 CHECK_MODULES = [
     "ml_checks.leakage",
@@ -32,6 +39,7 @@ CHECK_MODULES = [
     "ml_checks.shapes",
     "ml_checks.config",
     "ml_checks.regression",
+    "ml_checks.stats",
 ]
 
 NOT_APPLICABLE = {
@@ -40,6 +48,11 @@ NOT_APPLICABLE = {
     "load_config": "pydantic rejects missing and unknown keys; there is no input it skips",
 }
 
+_PAIRED_NAN = {
+    "seeds": [0, 1],
+    "metrics": {"per_seed": {"0": {"accuracy": math.nan}, "1": {"accuracy": 0.7}}},
+    "baseline": {"per_seed": {"0": {"accuracy": 0.5}, "1": {"accuracy": 0.5}}},
+}
 TRAIN = pd.DataFrame({"g": [1, 2, 3], "t": [1, 2, 3], "x": [0.1, 0.2, 0.3]})
 EMPTY = TRAIN.iloc[:0]
 
@@ -114,6 +127,25 @@ FAIL_CLOSED: dict[str, list[tuple[str, Callable[[], Any]]]] = {
     "assert_fit_excludes": [
         ("never fitted", _never_fitted),
     ],
+    "assert_significant_improvement": [
+        (
+            "NaN difference",
+            lambda: assert_significant_improvement([0.1, math.nan] * 3, min_improvement=0),
+        ),
+        (
+            "too few seeds to reach alpha",
+            lambda: assert_significant_improvement([0.5] * 3, min_improvement=0),
+        ),
+    ],
+    "verdict": [("no differences", lambda: verdict([], min_improvement=0))],
+    "paired_differences": [
+        ("NaN metric", lambda: paired_differences(_PAIRED_NAN, "accuracy")),
+        ("no baseline", lambda: paired_differences({"seeds": [0], "metrics": {}}, "accuracy")),
+    ],
+    "paired_permutation_test": [
+        ("infinite difference", lambda: paired_permutation_test([0.1, math.inf]))
+    ],
+    "paired_bootstrap_ci": [("one seed", lambda: paired_bootstrap_ci([0.1]))],
 }
 
 CASES = [(check, label, call) for check, cases in FAIL_CLOSED.items() for label, call in cases]

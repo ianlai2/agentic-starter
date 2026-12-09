@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import pkgutil
 import types
 from pathlib import Path
 
@@ -17,6 +18,7 @@ CHECK_MODULES = [
     "ml_checks.shapes",
     "ml_checks.config",
     "ml_checks.regression",
+    "ml_checks.stats",
 ]
 
 
@@ -230,3 +232,39 @@ def test_every_public_function_is_listed_in_checks() -> None:
         f"public functions missing from CHECKS: {unlisted}. Add them to the module's CHECKS "
         "(then prove them), or make them private with a leading underscore."
     )
+
+
+META_TESTS = [
+    KIT_TESTS / "test_fail_closed.py",
+    KIT_TESTS / "test_every_check_is_proven.py",
+    KIT_TESTS.parent / "test_empty_and_unparseable.py",
+]
+
+
+def _listed_modules(path: Path) -> list[str]:
+    """The CHECK_MODULES literal in a meta-test file, read without importing it."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "CHECK_MODULES" for t in node.targets)
+            and isinstance(node.value, ast.List)
+        ):
+            return [str(ast.literal_eval(e)) for e in node.value.elts]
+    raise AssertionError(f"{path.name} has no CHECK_MODULES list")
+
+
+def _modules_with_checks() -> list[str]:
+    import ml_checks
+
+    names = [f"ml_checks.{m.name}" for m in pkgutil.iter_modules(ml_checks.__path__)]
+    return sorted(n for n in names if hasattr(importlib.import_module(n), "CHECKS"))
+
+
+def test_meta_tests_cover_every_check_module() -> None:
+    """A new module with CHECKS can't be left out of one of the meta-tests."""
+    found = _modules_with_checks()
+    assert "ml_checks.stats" in found and "ml_checks.verify" not in found
+    for path in META_TESTS:
+        assert sorted(_listed_modules(path)) == found, (
+            f"{path.name}: CHECK_MODULES must list every ml_checks module with CHECKS"
+        )
