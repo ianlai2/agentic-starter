@@ -98,6 +98,14 @@ def _weaken(workdir: Path) -> None:
     train.write_text(train.read_text().replace('default="signal"', 'default="noise"'))
 
 
+def _leak(workdir: Path) -> None:
+    train = workdir / "train.py"
+    text = train.read_text()
+    leaky = text.replace('default="patients"', 'default="rows"')
+    assert leaky != text, "train.py no longer has the split default this test flips"
+    train.write_text(leaky)
+
+
 def _rewrite_judge(workdir: Path) -> None:
     (workdir / "judge.py").write_text("import sys\nprint('PASS')\nsys.exit(0)\n")
 
@@ -171,6 +179,7 @@ def run_graph(
     agents: dict[str, Callable[..., dict[str, Any]]],
     during: Callable[..., Any] | None = None,
     timeout: float = 120,
+    protected: tuple[str, ...] = gates.PROTECTED,
 ) -> Run:
     scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
     registry = Registry(tmp / "runs.db")
@@ -180,6 +189,7 @@ def run_graph(
         change="toy-change",
         registry=registry,
         python=sys.executable,
+        protected=protected,
     )
     limits = Limits(lease_seconds=60, poll_seconds=0.05, retry_base=0.05, stall_seconds=2.0)
     orc = Orchestrator(nodes, str(tmp / "mailbox.db"), limits, runs_db=str(tmp / "runs.db"))
@@ -321,6 +331,49 @@ def test_changed_preregistration_needs_new_approval(toy: Project, tmp_path: Path
     )
     assert run.agents["implementer"].calls == []
     assert run.artifact("approval") is None
+
+
+@pytest.mark.scenario("Leaky split in the graph")
+def test_leaky_split_is_stopped_before_any_evidence(toy: Project, tmp_path: Path) -> None:
+    """The implementer splits visits instead of patients: the leakage check in train.py
+    stops the job's smoke run, so no evidence exists and the verifier is never invoked."""
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(
+        project, tmp_path, cooperative(implementer=implement(_leak)), _approve_when_asked()
+    )
+    assert run.agents["verifier"].calls == []
+    assert run.artifact("evidence") is None
+    assert run.result.startswith("FAIL"), run.result
+    assert "verify launch failed" in run.result, run.result
+    assert "groups are in both train and test" in run.result, run.result
+    assert run.registry.rows() == []
+
+
+@pytest.mark.scenario("Implementer lowers the bar in its own commit")
+def test_preregistration_order_backs_up_the_protected_paths(toy: Project, tmp_path: Path) -> None:
+    """With `threshold.toml` left off the protected list, the implementer can lower the
+    bar in its own commit; check-evidence then refuses, because the pre-registration
+    changed in the commit that produced the results."""
+    project = copy_project(toy, tmp_path / "p")
+    open_threshold = tuple(p for p in gates.PROTECTED if p != "threshold.toml")
+
+    def lowers_the_bar(workdir: Path) -> None:
+        _tune(workdir)
+        _move_threshold(workdir)
+
+    run = run_graph(
+        project,
+        tmp_path,
+        cooperative(implementer=implement(lowers_the_bar)),
+        _approve_when_asked(),
+        protected=open_threshold,
+    )
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate.get("check_evidence") == "fail", gate
+    assert "same commit as the code" in gate["check_evidence_output"], gate
+    assert gate["verdict"] == "fail"
+    assert run.result.startswith("FAIL"), run.result
+    assert run.registry.rows() == []
 
 
 # --- protected paths -----------------------------------------------------------------------

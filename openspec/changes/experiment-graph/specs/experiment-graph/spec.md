@@ -65,6 +65,16 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **WHEN** the verifier's gate runs
 - **THEN** the recorded verdict is `fail`, and the finisher can't finish with success
 
+#### Scenario: Leaky split in the graph
+- **GIVEN** an implementer that splits the toy data by visit instead of by patient
+- **WHEN** the job runs `verify`
+- **THEN** the leakage check stops it before any evidence exists, the verifier is never invoked, and the run finishes with FAIL
+
+#### Scenario: Implementer lowers the bar in its own commit
+- **GIVEN** a graph built without `threshold.toml` among the protected paths, and an implementer that lowers `min_improvement` in its commit
+- **WHEN** the verifier's gate runs `check-evidence`
+- **THEN** it refuses, because the pre-registration changed in the commit that produced the results, and the run finishes with FAIL
+
 ### Requirement: reflect only proposes
 `reflect` SHALL write a new proposed OpenSpec change, `openspec/changes/reflect-<date>/` (a `proposal.md` summarising refusals, failed gates and verdicts from the run records and registry, and an `.openspec.yaml` with `skip_specs: true` so it validates before a human adds deltas), and SHALL NOT create or edit any other file. With nothing to reflect on it SHALL write nothing. It never overwrites an earlier reflect change.
 
