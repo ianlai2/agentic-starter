@@ -163,12 +163,16 @@ def load_settings(root: Path) -> Settings:
         if key not in raw:
             raise VerifyError(f"{CONFIG_PATH}: [verify] needs '{key}'")
     prereg = raw.get("preregistration")
-    if not isinstance(prereg, list) or not all(isinstance(p, str) and p for p in prereg):
+    if (
+        not isinstance(prereg, list)
+        or not prereg
+        or not all(isinstance(p, str) and p for p in prereg)
+    ):
         raise VerifyError(
-            f"{CONFIG_PATH}: [verify] needs 'preregistration', the files that fix the metric "
-            'and threshold before any run (e.g. ["openspec/changes/<id>/experiment.md"]). '
-            "check-evidence refuses results run in the same commit that wrote them. "
-            "Use [] only if the experiment has no pre-registration"
+            f"{CONFIG_PATH}: [verify] needs 'preregistration' with at least one file, the files "
+            'that fix the metric and threshold before any run (e.g. ["openspec/changes/<id>/'
+            'experiment.md"]). check-evidence refuses results run in the same commit that wrote '
+            "them, and an empty list would switch that check off"
         )
     for key in ("eval", "baseline"):
         if raw.get(key) and not _uses_seed(str(raw[key])):
@@ -668,7 +672,10 @@ def _require_preregistered_first(root: Path, code_sha: str, files: list[str]) ->
     results looked at before the pre-registration was committed, but never committed.
     """
     if not files:
-        return
+        raise VerifyError(
+            "the pre-registration lists no files: name at least one file that fixed the metric"
+            " and threshold before the runs, or the order check has nothing to check"
+        )
     missing = [f for f in files if not _git_ok(root, "cat-file", "-e", f"{code_sha}:{f}")]
     if missing:
         raise VerifyError(

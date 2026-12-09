@@ -57,6 +57,7 @@
 - [config] `{seed}` was a substring test, so `--seed 1  # {seed}` passed (batch-2 review) → `{seed}` must be in an argument after `shlex.split(comments=True)`
 - [config] `adopt.sh` borrowed the user's global OpenSpec config and restored it in an EXIT trap, so a kill left it changed (batch-2 review) → OpenSpec's config commands and `init` run with a throwaway `XDG_CONFIG_HOME` (which OpenSpec prefers on every platform); the real file is never written
 - [prereg-order] `check-evidence` never looked at when the pre-registration was committed, so the toy example's threshold, chosen after the results and committed with them, passed every check (batch-2 review) → `verify.toml` requires `preregistration`; `check-evidence` refuses unless those files are in `code_sha` and last changed in a strict ancestor of it; `doctor` reports uncommitted ones
+- [masked-failure] Steering's batch-5 ledger: `preregistration = []` was accepted, and `_require_preregistered_first` returned early on an empty list, so one line in `verify.toml` switched the order check off → `load_settings` and the order check both refuse an empty list; `test_an_empty_preregistration_is_refused`, `test_the_order_check_refuses_an_empty_list` (mutant in experiment-graph's `tests/mutants.toml`, where the harness lives).
 
 ## Proofs that checks fail
 
@@ -98,6 +99,7 @@
 - Delta review at 2046de4: before the fixes, `test_extra_seed_without_a_seed_file_is_refused`, `test_evidence_with_no_metrics_is_refused`, `test_null_packages_are_refused`, `test_redaction_catches_secret_spellings`, `test_main_turns_termination_into_cleanup`, `test_sigterm_kills_the_running_command` and `test_shuffled_renumbered_rows_need_ids` failed (`7 failed`). Pass after. With `check_evidence`'s `JSONDecodeError` handler removed, the stricter meta-test now fails both `verify.check_evidence` cases (`2 failed, 28 passed`); before, it passed.
 
 - Batch-2 review: before the fixes, `test_renumbered_then_sliced_rows_need_ids` (`DID NOT RAISE ValueError`), `test_row_without_leading_pipe_is_an_error` and `test_row_of_empty_cells_is_an_error_not_a_separator` (`AssertionError: []`), the two `test_seed_in_a_comment_is_not_a_seed` cases, `test_evidence_outside_the_repo_is_a_clear_error`, `test_preregistration_in_the_same_commit_as_the_code_is_refused`, `test_preregistration_must_be_committed_at_code_sha`, `test_preregistration_setting_is_required` (6 failed) and `test_global_openspec_config_is_never_changed` (`the global config was changed while init ran`) failed. The rewritten meta-test, run against the old `leakage.py`, `regression.py`, `config.py`, `governance.py` and `corrections.py`, failed 10 cases (the five crashes, `parse_table` empty and broken, `load_classes` empty and malformed). All pass after. `test_preregistration_changed_after_the_runs_is_refused` passed before: the changed-since check already covers it, and the test guards that.
+- Empty pre-registration list, before the fix: `doctor` exited 0 (`assert 0 == 1`), and `_require_preregistered_first(root, sha, [])` didn't raise (`Failed: DID NOT RAISE VerifyError`).
 
 ## Decisions made while user away
 
@@ -136,6 +138,7 @@
   - `fit_guard` now needs `ids=` for any integer index, not only a fresh 0..n-1 one. Nothing in integer labels says whether they were renumbered, so this is the only rule that closes the hole; the cost is `ids=X.index` at call sites, which also makes the claim explicit.
   - `preregistration` is required in `verify.toml`. The template ships a placeholder path (`openspec/changes/<change-id>/experiment.md`), so a new project fails closed until it names its pre-registration; `[]` opts out explicitly. What it can't see: results looked at but never committed before the pre-registration.
   - New correction class `prereg-order`, with a row, as steering asked, though this is its first occurrence here.
+- **An empty `preregistration` list is refused (batch 5).** The spec allowed `[]` for an experiment without a pre-registration. That made the order check optional, so it now requires at least one file. Fail-closed; **needs the user's call** if an experiment without a pre-registration must be supported.
 
 ## Verification against the spec deltas (7.2, revised after the review)
 

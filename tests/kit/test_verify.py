@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from ml_checks import verify as verify_mod
 from paths import REPO_ROOT
 
 KIT = REPO_ROOT / "kits" / "ml"
@@ -919,6 +920,24 @@ def test_preregistration_setting_is_required(project: Path) -> None:
     result = verify(project, "doctor")
     assert result.returncode == 1
     assert "preregistration" in result.stdout + result.stderr
+
+
+def test_an_empty_preregistration_is_refused(project: Path) -> None:
+    """`preregistration = []` would switch the order check off (steering's batch 5)."""
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace('preregistration = ["experiment.md"]', "preregistration = []")
+    )
+    _git(project, "commit", "-qam", "switch the pre-registration off")
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "at least one file" in result.stdout + result.stderr
+
+
+def test_the_order_check_refuses_an_empty_list(project: Path) -> None:
+    code_sha = _git(project, "rev-parse", "HEAD")
+    with pytest.raises(verify_mod.VerifyError, match="at least one file"):
+        verify_mod._require_preregistered_first(project, code_sha, [])
 
 
 def test_preregistered_project_passes(project: Path) -> None:

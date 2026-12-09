@@ -71,7 +71,7 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **THEN** the tasks artifact is shown as blocked by `preregistration`
 
 ### Requirement: Pre-registration committed before the runs
-`verify.toml` SHALL name the pre-registration files in `preregistration` (`[]` only for an experiment without one). `check-evidence` SHALL refuse evidence unless every listed file is in the `code_sha` commit, the last commit that changed them is a strict ancestor of `code_sha`, and they are unchanged since. `doctor` SHALL report a listed file that isn't committed.
+`verify.toml` SHALL name at least one pre-registration file in `preregistration`; an empty list SHALL be refused. `check-evidence` SHALL refuse evidence unless every listed file is in the `code_sha` commit, the last commit that changed them is a strict ancestor of `code_sha`, and they are unchanged since. `doctor` SHALL report a listed file that isn't committed.
 
 #### Scenario: Threshold committed with the results
 - **GIVEN** a pre-registration committed in the same commit as the code that produced the results
