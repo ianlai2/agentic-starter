@@ -105,9 +105,9 @@ jobs:
     # graph/ is vendored from ianlai2/agentgraph (vendor/graph.json) with its own lint, types and
     # tests; run them as upstream's `vendored` job does, in a copy with its own git.
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10  # measured: 3.4 min (run 48395131090)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
