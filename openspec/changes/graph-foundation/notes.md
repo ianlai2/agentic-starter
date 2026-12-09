@@ -125,7 +125,13 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 
 `bare_bash_calls` on `tests/test_tooling.py` as it was committed at `41ab338`: `[120]`, the guard test's `["bash", "-c", ...]`. `test_the_bash_rule_catches_the_windows_mistake` keeps that call as a fixture.
 
+### PR bodies answer the checklist (steering's order C)
+
+`python scripts/governance.py --pr-body` on PR 1's body as it stood (fetched before this change): exit 1, 32 problems: all 27 checklist items missing and the 5 per-phase metrics without a value (its Retro section existed). The template as committed, unfilled, fails with 27 unanswered items, no retro and 5 empty metrics (`test_the_template_as_written_fails`).
+
 ## Decisions made while user away
+
+- The PR checklist check runs in its own workflow (`pr-body.yml`, on opened, edited, reopened and synchronize), not in `ci.yml`: editing a PR body must re-check it, and in `ci.yml` an `edited` event would cancel the running code jobs. The checklist lives once, word for word, in `governance.PR_CHECKLIST`; the template carries it (a test keeps them equal), and an answer goes on the item's own line: `| Answer: pass|fail|inconclusive|n/a | Evidence: ...`.
 
 - Docs-only PRs (steering's order B: match docs by extension): `*.md` by extension, but Markdown the template ships or tests read (`.agents/`, `.claude/`, `.github/`, `kits/`, `skills/`, `examples/`, `graph/`, `AGENTS.md`, `CLAUDE.md`) counts as code, since tests read it; the more conservative reading. Pushes to a PR branch don't start a second run (push runs on main only).
 

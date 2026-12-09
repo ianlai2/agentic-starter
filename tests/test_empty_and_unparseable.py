@@ -323,6 +323,10 @@ CASES: dict[str, dict[str, Case]] = {
         f"verify.{step}": _settings_cases(step)
         for step in ("launch", "drive", "evidence", "cleanup")
     },
+    "governance.check_pr_body": {
+        "empty": reports(lambda t: governance.check_pr_body("")),
+        "unparseable": reports(lambda t: governance.check_pr_body("\x00 | Answer: | ##\n")),
+    },
     "governance.check_table": {
         "empty": reports(lambda t: _agents(t, "")),
         "unparseable": reports(lambda t: _agents(t, BROKEN_TABLE)),

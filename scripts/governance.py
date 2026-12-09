@@ -8,7 +8,11 @@
   comment in a CI workflow, and every such marker names a real scenario. Changes
   with unticked tasks are skipped until they claim to be done.
 
-Usage: ``python scripts/governance.py [repo-root]``; exits 1 on problems.
+* A PR body (``--pr-body FILE``) answers every item of ``PR_CHECKLIST`` with
+  evidence, and has a retro and a value for each per-phase metric.
+
+Usage: ``python scripts/governance.py [repo-root]`` or
+``python scripts/governance.py --pr-body FILE``; exits 1 on problems.
 """
 
 from __future__ import annotations
@@ -26,6 +30,51 @@ SCENARIO = re.compile(r"^#{2,6}\s*Scenario:\s*(.+?)\s*$", re.M)
 PY_MARKER = re.compile(r"""^\s*@pytest\.mark\.scenario\(\s*["']([^"']+)["']\s*\)""", re.M)
 CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
+
+
+# The merge plan's checklist, word for word (both repos carry the same list). Every PR
+# body answers each item on its own line: `- <item> | Answer: <word> | Evidence: <text>`.
+PR_CHECKLIST = tuple(
+    line[2:]
+    for line in """
+- Each test is shown failing on a broken variant.
+- CI is green, and a CI rule (not review) blocks API SDK imports.
+- `final` is rejected without valid evidence (SHA, seeds, baseline, threshold, leakage) — test.
+- Handoff is branch plus SHA, the verifier uses a fresh read-only checkout, and cleanup stops only what it started.
+- The vendor-difference check is on by default, and the override is documented.
+- Human gate before compute. No auto-merge. `--force-with-lease` only on the session's own branch.
+- Leases heartbeat during long jobs, and GPU-hour budgets are enforced.
+- The verification skill ran end to end, with evidence attached.
+- `adopt.sh` stays non-destructive, and the template works with the graph off.
+- Everything untested is listed (CLIs missing in the container, nested auth, GPU and Slurm backends).
+- The phase ran as an OpenSpec change: proposal approved, `tasks.md` ticked, `notes.md` has handoffs plus a Corrections log.
+- Every correction class seen twice has a check, proven to fail on the past mistake, with a row in the rule table.
+- The retro is done. Changed skills were evaluated (rubric, 3 replicates, cross-vendor judge) and the ablation results are in the PR.
+- Per-phase improvement metrics are reported, and recurring classes are trending down.
+- The `reflect` node exists. Its proposals are human-gated OpenSpec changes, and a test proves it never applies anything automatically.
+- Every check fails on empty input and on input it can't parse. A meta-test covers every public check and parser, and its list is derived from the code, not written by hand.
+- No gate, judge or reward reads anything the gated agent can write: baseline code, scoring code, eval config, data, thresholds, evidence, registries. A test lists every such file and database and fails if an implementer worktree can write one.
+- Gate and check processes start from a trusted tree, never with the agent's checkout on the import path.
+- Pre-registration is committed strictly before the runs it governs, the check compares the committed files (and fails if it compared none), and the threshold states the metric's direction.
+- A significance claim is refused when the sample is too small to support it (3 paired seeds can't go below p = 0.125 one-sided).
+- Every runner permission rule has a path or subcommand scope. A CLI with no probe evidence is refused above read-only by default, and the probe names the CLI version.
+- Spawned agents get an allowlisted environment, don't load settings or instruction files from a checkout another agent wrote, and can't reach the network or the user's credentials through an allowed command.
+- Anything that runs agent-written code (a test gate, a job) says so, needs an explicit opt-in, and its output is treated as untrusted text by whoever reads it.
+- Retries are bounded on every path, including a worker that dies without reporting failure.
+- Each "this check fails on the mistake" claim is rerun in CI by a harness that fails when a patch doesn't apply.
+- A flaky test is treated as a finding: fixed clock or event, not a sleep.
+- Results state where they were verified (CI run, local, which OS). A red check with zero steps is "not run", not a failure.
+""".splitlines()  # noqa: E501
+    if line.startswith("- ")
+)
+ANSWERS = ("pass", "fail", "inconclusive", "n/a")
+PR_METRICS = (
+    "Review comments",
+    "CI failures by class",
+    "Gate rejections",
+    "Reverts",
+    "Time and tokens per task",
+)
 
 
 @dataclass(frozen=True)
@@ -191,7 +240,59 @@ def check_scenarios(root: Path, *, include_unfinished: bool = False) -> list[str
     return problems
 
 
+def _section(body: str, title: str) -> str | None:
+    match = re.search(rf"^##\s+{re.escape(title)}\s*$(.*?)(?=^##\s|\Z)", body, re.M | re.S)
+    return None if match is None else re.sub(r"<!--.*?-->", "", match.group(1), flags=re.S)
+
+
+def check_pr_body(body: str) -> list[str]:
+    """What a PR body lacks: an answer with evidence for each checklist item, a retro,
+    and a value for each per-phase metric."""
+    problems = []
+    lines = body.splitlines()
+    for n, item in enumerate(PR_CHECKLIST, 1):
+        line = next((x for x in lines if x.lstrip("- ").startswith(item)), None)
+        if line is None:
+            problems.append(f"checklist item {n} is missing (keep its wording): {item}")
+            continue
+        parts = dict(
+            (k.strip().lower(), v.strip())
+            for k, _, v in (
+                p.partition(":") for p in line[line.index(item) + len(item) :].split("|")
+            )
+            if k.strip()
+        )
+        if parts.get("answer", "").lower() not in ANSWERS:
+            problems.append(
+                f"checklist item {n} is not answered: write `| Answer: "
+                f"{'/'.join(ANSWERS)} | Evidence: ...` after it: {item}"
+            )
+        elif not parts.get("evidence"):
+            problems.append(
+                f"checklist item {n} has no evidence (a link, a test id, or for n/a the"
+                f" reason): {item}"
+            )
+    retro = _section(body, "Retro")
+    if retro is None or not retro.strip():
+        problems.append("the PR body needs a `## Retro` section with the retro in it")
+    metrics = _section(body, "Per-phase metrics") or ""
+    for metric in PR_METRICS:
+        found = re.search(
+            rf"^[ \t]*[-*]?[ \t]*{re.escape(metric)}[ \t]*:[ \t]*(\S.*)$", metrics, re.M
+        )
+        if found is None:
+            problems.append(
+                f"per-phase metric '{metric}' has no value under `## Per-phase metrics`"
+            )
+    return problems
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) > 2 and argv[1] == "--pr-body":
+        body_problems = check_pr_body(Path(argv[2]).read_text(encoding="utf-8"))
+        for problem in body_problems:
+            print(problem, file=sys.stderr)
+        return 1 if body_problems else 0
     root = Path(argv[1]) if len(argv) > 1 else Path.cwd()
     problems = (
         check_table(root) + check_repeated(root) + check_scenarios(root) + corrections.check(root)

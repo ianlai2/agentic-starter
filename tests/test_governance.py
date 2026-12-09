@@ -194,3 +194,81 @@ def test_scenarios_at_any_heading_level_count(tmp_path: Path) -> None:
     spec = root / "openspec" / "changes" / "c" / "specs" / "cap" / "spec.md"
     spec.write_text(spec.read_text().replace("#### Scenario:", "### Scenario:"))
     assert len(g.check_scenarios(root)) == 1
+
+
+# --- the PR body answers the checklist, and has a retro and per-phase metrics -------
+
+
+def _answered(answer: str = "pass", evidence: str = "tests/test_x.py::test_y") -> str:
+    items = "".join(
+        f"- {item} | Answer: {answer} | Evidence: {evidence}\n" for item in g.PR_CHECKLIST
+    )
+    metrics = "".join(f"- {m}: 0\n" for m in g.PR_METRICS)
+    return (
+        f"## Summary\n\nx\n\n## Retro\n\nWhat went well, what didn't.\n\n"
+        f"## Per-phase metrics\n\n{metrics}\n## Checklist\n\n{items}"
+    )
+
+
+def test_a_fully_answered_pr_body_passes() -> None:
+    assert g.check_pr_body(_answered()) == []
+    assert g.check_pr_body(_answered("n/a", "no GPU backend in this change")) == []
+
+
+def test_the_checklist_has_the_27_items_word_for_word() -> None:
+    assert len(g.PR_CHECKLIST) == 27
+    assert len(set(g.PR_CHECKLIST)) == 27
+    assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
+    assert g.PR_CHECKLIST[-1] == (
+        "Results state where they were verified (CI run, local, which OS). A red check with"
+        ' zero steps is "not run", not a failure.'
+    )
+
+
+def test_the_template_as_written_fails() -> None:
+    """The template itself, not filled in, must fail: every item is unanswered."""
+    text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    problems = g.check_pr_body(text)
+    assert sum("not answered" in p for p in problems) == 27, problems
+    assert any("Retro" in p for p in problems)
+    assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (_answered().replace("| Answer: pass", "| Answer: maybe", 1), "not answered"),
+        (_answered().replace("| Evidence: tests/test_x.py::test_y", "| Evidence:", 1),
+         "no evidence"),
+        (_answered().replace(f"- {g.PR_CHECKLIST[3]}", "- something else", 1), "missing"),
+        (_answered().replace("What went well, what didn't.", "<!-- write it -->"), "Retro"),
+        (_answered().replace("## Retro", "## Notes"), "Retro"),
+        (_answered().replace(f"- {g.PR_METRICS[1]}: 0", f"- {g.PR_METRICS[1]}:"), "metric"),
+        ("", "missing"),
+    ],
+)  # fmt: skip
+def test_each_gap_in_the_pr_body_is_reported(body: str, expected: str) -> None:
+    assert any(expected in p for p in g.check_pr_body(body)), g.check_pr_body(body)
+
+
+def test_the_cli_checks_a_pr_body_file(tmp_path: Path) -> None:
+    body = tmp_path / "body.md"
+    body.write_text(_answered(), encoding="utf-8")
+    assert g.main(["governance.py", "--pr-body", str(body)]) == 0
+    body.write_text("", encoding="utf-8")
+    assert g.main(["governance.py", "--pr-body", str(body)]) == 1
+
+
+def test_ci_checks_the_pr_body_on_every_edit() -> None:
+    """The check runs in a workflow of its own, on edits too, and fails the PR."""
+    import yaml
+
+    flow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "pr-body.yml").read_text(encoding="utf-8")
+    )
+    on = flow.get("on", flow.get(True))  # YAML 1.1 reads a bare `on` key as true
+    assert {"opened", "edited", "synchronize"} <= set(on["pull_request"]["types"])
+    steps = [s for job in flow["jobs"].values() for s in job["steps"]]
+    run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
+    assert run["env"]["BODY"] == "${{ github.event.pull_request.body }}"  # never inlined
+    assert "${{" not in run["run"], "the body reaches the shell only through the env"
