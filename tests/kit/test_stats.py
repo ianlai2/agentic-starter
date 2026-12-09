@@ -87,7 +87,7 @@ def test_differences_fail_closed(evidence: dict[str, Any], message: str) -> None
 def test_differences_must_be_a_sequence_of_numbers(diffs: Any) -> None:
     """A dict would be judged on its keys (seed ids), not its negative differences."""
     with pytest.raises(CheckFailed, match="a sequence of numbers"):
-        assert_significant_improvement(diffs, min_improvement=0.05)
+        assert_significant_improvement(diffs, higher_is_better=True, min_improvement=0.05)
 
 
 # --- the permutation test ----------------------------------------------------------------
@@ -162,17 +162,51 @@ def test_bootstrap_rejects_bad_settings(kwargs: dict[str, Any], message: str) ->
 @pytest.mark.scenario("Real effect")
 def test_real_effect() -> None:
     diffs = list(np.random.default_rng(7).normal(0.1, 0.02, size=10))
-    v = assert_significant_improvement(diffs, min_improvement=0.05)
+    v = assert_significant_improvement(diffs, higher_is_better=True, min_improvement=0.05)
     assert v.passed and v.reasons == ()
     assert v.ci_low <= 0.1 <= v.ci_high
     assert v.p_value == pytest.approx(1 / 1024)
     assert v.n == 10
 
 
+@pytest.mark.proves("assert_significant_improvement")
+@pytest.mark.scenario("A lower-is-better metric that got worse")
+def test_a_loss_that_got_worse_fails() -> None:
+    """Steering batch 4: 10 seeds, candidate loss 0.9 against baseline 0.5, bar 0.15
+    passed with p = 0.00098, because the verdict assumed higher is better."""
+    rng = np.random.default_rng(3)
+    cand, base = 0.9 + rng.normal(0, 0.01, 10), 0.5 + rng.normal(0, 0.01, 10)
+    diffs = list(cand - base)
+    v = verdict(diffs, min_improvement=0.15, higher_is_better=False)
+    assert not v.passed and v.mean < 0, v
+    with pytest.raises(CheckFailed):
+        assert_significant_improvement(diffs, min_improvement=0.15, higher_is_better=False)
+    better = verdict([-d for d in diffs], min_improvement=0.15, higher_is_better=False)
+    assert better.passed and better.mean == pytest.approx(0.4, abs=0.02), better
+
+
+def test_direction_is_applied_once_from_evidence_to_verdict() -> None:
+    losses = {str(s): 0.3 for s in range(6)}
+    ev = _evidence(losses, {str(s): 0.6 for s in range(6)})  # the candidate's loss is lower
+    v = verdict(paired_differences(ev, "accuracy"), min_improvement=0.15, higher_is_better=False)
+    assert v.passed and v.mean == pytest.approx(0.3), v
+
+
+@pytest.mark.proves("verdict")
+@pytest.mark.parametrize("direction", [None, "yes", 1])
+def test_a_metric_without_a_declared_direction_is_refused(direction: Any) -> None:
+    with pytest.raises(CheckFailed, match="higher_is_better"):
+        verdict([0.3, 0.2, 0.4, 0.3, 0.35], min_improvement=0.1, higher_is_better=direction)
+    with pytest.raises(CheckFailed, match="higher_is_better"):
+        assert_significant_improvement(
+            [0.3, 0.2, 0.4, 0.3, 0.35], min_improvement=0.1, higher_is_better=direction
+        )
+
+
 def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
     """With 3 seeds the smallest one-sided p is 1/8, so "not significant" would read as a
     finding. The verdict reports the effect size and interval, and says n is too small."""
-    v = verdict([0.3, 0.2, 0.25], min_improvement=0.15)
+    v = verdict([0.3, 0.2, 0.25], higher_is_better=True, min_improvement=0.15)
     assert not v.passed
     assert v.n == 3 and v.mean == pytest.approx(0.25) and v.ci_low > 0
     assert any("too small to test" in r and "at least 5" in r for r in v.reasons), v.reasons
@@ -183,25 +217,27 @@ def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
 @pytest.mark.scenario("Too few seeds")
 def test_too_few_seeds() -> None:
     with pytest.raises(CheckFailed, match=r"3 seeds can't reach p <= 0\.05.*at least 5"):
-        assert_significant_improvement([0.3, 0.35, 0.4], min_improvement=0.05)
+        assert_significant_improvement(
+            [0.3, 0.35, 0.4], higher_is_better=True, min_improvement=0.05
+        )
 
 
 @pytest.mark.proves("assert_significant_improvement")
 @pytest.mark.scenario("Improvement below the bar")
 def test_improvement_below_the_bar() -> None:
     diffs = list(np.random.default_rng(8).normal(0.02, 0.002, size=10))
-    v = verdict(diffs, min_improvement=0.05)
+    v = verdict(diffs, higher_is_better=True, min_improvement=0.05)
     assert v.p_value <= 0.05 and v.ci_low > 0  # significant...
     assert not v.passed and len(v.reasons) == 1 and "min_improvement 0.05" in v.reasons[0]
     with pytest.raises(CheckFailed, match=r"min_improvement 0\.05"):
-        assert_significant_improvement(diffs, min_improvement=0.05)
+        assert_significant_improvement(diffs, higher_is_better=True, min_improvement=0.05)
 
 
 @pytest.mark.proves("assert_significant_improvement")
 def test_noise_is_not_significant() -> None:
     diffs = [0.08, -0.06, 0.09, -0.05, 0.07, -0.04, 0.1, -0.08]  # mean 0.01375, half negative
     with pytest.raises(CheckFailed, match="not significant") as err:
-        assert_significant_improvement(diffs, min_improvement=0.0)
+        assert_significant_improvement(diffs, higher_is_better=True, min_improvement=0.0)
     assert "interval" in str(err.value)
 
 
@@ -219,7 +255,9 @@ def test_noise_is_not_significant() -> None:
 )
 def test_verdict_fails_closed(diffs: list[float], kwargs: dict[str, Any], message: str) -> None:
     with pytest.raises((CheckFailed, ValueError), match=message):
-        assert_significant_improvement(diffs, **{"min_improvement": 0.0, **kwargs})
+        assert_significant_improvement(
+            diffs, **{"min_improvement": 0.0, "higher_is_better": True, **kwargs}
+        )
 
 
 @pytest.mark.proves("paired_permutation_test")
@@ -241,6 +279,6 @@ def test_bootstrap_refuses_what_it_cannot_judge() -> None:
 @pytest.mark.proves("verdict")
 def test_verdict_refuses_what_it_cannot_judge() -> None:
     with pytest.raises(CheckFailed, match="no paired differences"):
-        verdict([], min_improvement=0.0)
+        verdict([], higher_is_better=True, min_improvement=0.0)
     with pytest.raises(ValueError, match="alpha"):
-        verdict([0.1, 0.2, 0.3, 0.1, 0.2], min_improvement=0.0, alpha=1.5)
+        verdict([0.1, 0.2, 0.3, 0.1, 0.2], higher_is_better=True, min_improvement=0.0, alpha=1.5)

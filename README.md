@@ -34,7 +34,7 @@ It copies the instruction files in, runs `openspec init` for every agent, and ne
 ```
 
 This also installs:
-- `ml_checks/`: deterministic checks for leakage, data schemas, tensor shapes, run configs, metric regressions and determinism, and `ml_checks.stats` for a paired verdict (bootstrap interval plus exact sign-flip test; it needs at least 5 seeds at `alpha = 0.05`)
+- `ml_checks/`: deterministic checks for leakage, data schemas, tensor shapes, run configs, metric regressions and determinism, and `ml_checks.stats` for a paired verdict (bootstrap interval plus exact sign-flip test; it needs at least 5 seeds at `alpha = 0.05` and a declared `higher_is_better`)
 - the `verify-experiment` skill and its CLI (`python -m ml_checks.verify`)
 - `experiments/` (the map and `verify.toml`)
 - the `ml-experiment` OpenSpec schema, which requires a pre-registration (`experiment.md`) before tasks

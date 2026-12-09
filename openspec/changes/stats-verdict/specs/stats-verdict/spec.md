@@ -21,7 +21,7 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **THEN** between 88% and 98% of the intervals contain the true mean
 
 ### Requirement: The verdict refuses what it can't judge
-`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the number of seeds can't reach alpha, and name the number needed. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side.
+`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the number of seeds can't reach alpha, and name the number needed. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
 
 #### Scenario: Too few seeds
 - **GIVEN** 3 seeds with a large, consistent improvement
@@ -37,3 +37,8 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **GIVEN** `verify` evidence whose baseline lacks one of the candidate's seeds
 - **WHEN** the paired differences are read
 - **THEN** it fails, naming the seed
+
+#### Scenario: A lower-is-better metric that got worse
+- **GIVEN** 10 seeds where the candidate's loss is 0.4 higher than the baseline's
+- **WHEN** the check runs with `higher_is_better` False
+- **THEN** it fails with a negative mean improvement, and it refuses outright when no direction is given

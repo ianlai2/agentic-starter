@@ -8,7 +8,7 @@ The toy judge and the experiment graph's gate pass a result when the mean paired
   - `paired_differences(evidence, metric)` reads per-seed candidate and baseline values from `verify` evidence. It fails closed on missing seeds, a missing baseline, and non-finite or non-numeric values.
   - `paired_bootstrap_ci(diffs, confidence, resamples, seed)`: a percentile bootstrap interval for the mean difference.
   - `paired_permutation_test(diffs, seed)`: a one-sided sign-flip test of "candidate is better". It is exact up to 16 seeds and Monte Carlo beyond.
-  - `verdict(diffs, min_improvement, alpha, ...)`: passes only if the mean meets the threshold, the interval's lower bound is above 0, and p ≤ alpha. It reports each part.
+  - `verdict(diffs, min_improvement, higher_is_better, alpha, ...)`: refuses a metric with no declared direction, and passes only if the mean meets the threshold, the interval's lower bound is above 0, and p ≤ alpha. It reports each part.
   - `assert_significant_improvement(...)` raises `CheckFailed` with the reasons. It refuses up front when n seeds can't reach `alpha` (the smallest possible p of the exact test is 2⁻ⁿ), and says how many seeds are needed.
 - **Tests on synthetic data where the truth is known:**
   - a real effect is detected, and its interval covers the true mean;

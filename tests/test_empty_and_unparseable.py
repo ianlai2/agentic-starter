@@ -558,22 +558,28 @@ CASES: dict[str, dict[str, Case]] = {
         "empty": raises(
             CheckFailed,
             "no paired differences",
-            lambda t: assert_significant_improvement([], min_improvement=0),
+            lambda t: assert_significant_improvement([], higher_is_better=True, min_improvement=0),
         ),
         "unparseable": raises(
             CheckFailed,
             "not a number",
-            lambda t: assert_significant_improvement(["0.1", 0.2], min_improvement=0),  # type: ignore[list-item]
+            lambda t: assert_significant_improvement(
+                ["0.1", 0.2],  # type: ignore[list-item]
+                higher_is_better=True,
+                min_improvement=0,
+            ),
         ),
     },
     "verdict": {
         "empty": raises(
-            CheckFailed, "no paired differences", lambda t: verdict([], min_improvement=0)
+            CheckFailed,
+            "no paired differences",
+            lambda t: verdict([], higher_is_better=True, min_improvement=0),
         ),
         "unparseable": raises(
             CheckFailed,
             "not a number",
-            lambda t: verdict([None, 0.2], min_improvement=0),  # type: ignore[list-item]
+            lambda t: verdict([None, 0.2], higher_is_better=True, min_improvement=0),  # type: ignore[list-item]
         ),
     },
     "paired_differences": {

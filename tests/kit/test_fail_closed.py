@@ -130,14 +130,18 @@ FAIL_CLOSED: dict[str, list[tuple[str, Callable[[], Any]]]] = {
     "assert_significant_improvement": [
         (
             "NaN difference",
-            lambda: assert_significant_improvement([0.1, math.nan] * 3, min_improvement=0),
+            lambda: assert_significant_improvement(
+                [0.1, math.nan] * 3, higher_is_better=True, min_improvement=0
+            ),
         ),
         (
             "too few seeds to reach alpha",
-            lambda: assert_significant_improvement([0.5] * 3, min_improvement=0),
+            lambda: assert_significant_improvement(
+                [0.5] * 3, higher_is_better=True, min_improvement=0
+            ),
         ),
     ],
-    "verdict": [("no differences", lambda: verdict([], min_improvement=0))],
+    "verdict": [("no differences", lambda: verdict([], higher_is_better=True, min_improvement=0))],
     "paired_differences": [
         ("NaN metric", lambda: paired_differences(_PAIRED_NAN, "accuracy")),
         ("no baseline", lambda: paired_differences({"seeds": [0], "metrics": {}}, "accuracy")),

@@ -50,6 +50,7 @@ class Verdict:
     alpha: float
     confidence: float
     reasons: tuple[str, ...]  # empty when it passed
+    higher_is_better: bool = True  # the metric's direction; mean and interval are improvements
 
     @property
     def passed(self) -> bool:
@@ -167,18 +168,34 @@ def _check_settings(min_improvement: float, alpha: float) -> None:
         raise ValueError(f"min_improvement must be a finite number, not {min_improvement!r}")
 
 
+def _oriented(diffs: Sequence[float], higher_is_better: Any) -> np.ndarray:
+    """The paired differences as improvements: negated when lower is better.
+
+    The one place the metric's direction is applied; refuses an undeclared direction.
+    """
+    if not isinstance(higher_is_better, bool):
+        raise CheckFailed(
+            f"declare the metric's direction: higher_is_better=True (accuracy, AUC) or False"
+            f" (loss, error), not {higher_is_better!r}. Without it a worse loss reads as a gain"
+        )
+    d = _validated(diffs)
+    return d if higher_is_better else -d
+
+
 def verdict(
     diffs: Sequence[float],
     *,
     min_improvement: float,
+    higher_is_better: bool | None = None,
     alpha: float = 0.05,
     confidence: float = 0.95,
     resamples: int = 10_000,
     seed: int = 0,
 ) -> Verdict:
-    """Judge the paired differences; `reasons` names every condition that failed."""
+    """Judge the paired differences (candidate - baseline, as `paired_differences` gives
+    them); `reasons` names every condition that failed. `higher_is_better` must be given."""
     _check_settings(min_improvement, alpha)
-    d = _validated(diffs)
+    d = _oriented(diffs, higher_is_better)
     mean = float(d.mean())
     low, high = paired_bootstrap_ci(
         d.tolist(), confidence=confidence, resamples=resamples, seed=seed
@@ -201,7 +218,16 @@ def verdict(
     elif p > alpha:
         reasons.append(f"not significant: one-sided p = {p:.4f} > alpha {alpha:g}")
     return Verdict(
-        len(d), mean, low, high, p, float(min_improvement), alpha, confidence, tuple(reasons)
+        len(d),
+        mean,
+        low,
+        high,
+        p,
+        float(min_improvement),
+        alpha,
+        confidence,
+        tuple(reasons),
+        bool(higher_is_better),
     )
 
 
@@ -209,6 +235,7 @@ def assert_significant_improvement(
     diffs: Sequence[float],
     *,
     min_improvement: float,
+    higher_is_better: bool | None = None,
     alpha: float = 0.05,
     confidence: float = 0.95,
     resamples: int = 10_000,
@@ -218,7 +245,7 @@ def assert_significant_improvement(
 
     Refuses before testing when the number of seeds can't reach `alpha` at all.
     """
-    d = _validated(diffs)
+    d = _oriented(diffs, higher_is_better)
     _check_settings(min_improvement, alpha)
     n = len(d)
     if n <= EXACT_UP_TO and 2.0**-n > alpha:
@@ -228,8 +255,9 @@ def assert_significant_improvement(
             f"with {n} seeds is {2.0**-n:.4f}. Run at least {needed} seeds."
         )
     v = verdict(
-        d.tolist(),
+        list(diffs),
         min_improvement=min_improvement,
+        higher_is_better=higher_is_better,
         alpha=alpha,
         confidence=confidence,
         resamples=resamples,
