@@ -1,0 +1,8 @@
+{
+  "repo": "ianlai2/agentgraph",
+  "branch": "terminal-runners",
+  "commit": "f018e56a45a404f5a29abf0a63d18b76b0a697db",
+  "tree": "7a489eb9e6465e7955fc5d4f12307043e1e02d9d",
+  "checked": "CI green at this commit (5 check runs, REST check-runs, 2026-12-09)",
+  "how": "git -C <agentgraph checkout> archive <commit> graph | tar -x, from the template root"
+}
