@@ -2,10 +2,13 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from paths import REPO_ROOT
 
 
 def test_scratch_repo_is_isolated_empty_git_repo(scratch_repo: Path) -> None:
@@ -379,7 +382,22 @@ def test_vendored_graph_is_checked_by_its_own_tools() -> None:
     from paths import REPO_ROOT
 
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
-    assert "graph" in project["tool"]["ruff"]["extend-exclude"]
+    # Anchored: a bare "graph" would also skip tests/graph/.
+    assert "./graph" in project["tool"]["ruff"]["extend-exclude"]
     assert any("graph" in e for e in project["tool"]["mypy"]["exclude"])
     ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     assert "graph/scripts/check.sh" in ci
+
+
+def test_template_lint_covers_tests_graph_but_not_vendored_graph() -> None:
+    import shutil
+
+    ruff = shutil.which("ruff") or str(Path(sys.executable).parent / "ruff")
+    listed = subprocess.run(
+        [ruff, "check", "--show-files", "."], cwd=REPO_ROOT, capture_output=True, text=True
+    ).stdout
+    files = {Path(line.strip()).resolve() for line in listed.splitlines() if line.strip()}
+    tests_graph = (REPO_ROOT / "tests" / "graph").resolve()
+    vendored = (REPO_ROOT / "graph").resolve()
+    assert any(f.is_relative_to(tests_graph) for f in files), "tests/graph/ is not linted"
+    assert not any(f.is_relative_to(vendored) for f in files), "vendored graph/ is linted"

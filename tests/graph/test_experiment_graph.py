@@ -12,13 +12,13 @@ import re
 import sqlite3
 import sys
 import threading
+import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-
 from agentgraph.core import (
     HUMAN,
     AgentInput,
@@ -28,14 +28,16 @@ from agentgraph.core import (
     RunContext,
     RunResult,
 )
+from toy_helpers import EXAMPLE, Project, adopt_toy, copy_project
+
 from experiment_graph import gates
 from experiment_graph.graph import EDGES, build
 from experiment_graph.registry import Registry
-from toy_helpers import Project, adopt_toy, copy_project
 
-PREREG = (
-    'metric = "accuracy"\nmin_improvement = 0.15\nseeds = [0, 1, 2]\n[budget]\nmax_calls = 30\n'
-)
+SEEDS = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))[
+    "verify"
+]["seeds"]
+PREREG = f'metric = "accuracy"\nmin_improvement = 0.15\nseeds = {SEEDS}\n[budget]\nmax_calls = 30\n'
 
 
 def act(

@@ -21,8 +21,9 @@ def test_graph_tree_matches_the_recorded_upstream_tree() -> None:
     assert set(record) >= {"repo", "branch", "commit", "tree"}, record
     committed = _git("rev-parse", "HEAD:graph")
     assert committed == record["tree"], (
-        f"graph/ differs from {record['repo']} at {record['commit'][:12]} (tree {record['tree'][:12]}, "
-        f"committed {committed[:12]}). Don't edit graph/ here: fix it upstream, then re-vendor with "
+        f"graph/ differs from {record['repo']} at {record['commit'][:12]} "
+        f"(tree {record['tree'][:12]}, committed {committed[:12]}). Don't edit graph/ here: "
+        "fix it upstream, then re-vendor with "
         f"`git -C <agentgraph> archive <sha> graph | tar -x` and update {RECORD.name}"
     )
 
