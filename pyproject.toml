@@ -28,7 +28,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["kits/ml", "scripts"]
+pythonpath = ["kits/ml", "scripts", "graph", "."]
 addopts = "-ra"
 
 [tool.ruff]
@@ -44,10 +44,14 @@ ignore = ["F722"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = ["kits/ml", "scripts", "tests"]
+mypy_path = ["kits/ml", "scripts", "tests", "graph", "."]
 files = ["."]
 exclude = ["^\\.venv/", "^\\.agents/", "^\\.claude/", "^openspec/", "^graph/"]
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["agentgraph.*"]
+follow_imports = "silent"
 
 [[tool.mypy.overrides]]
 module = ["sklearn.*", "pandera.*"]

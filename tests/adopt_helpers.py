@@ -11,7 +11,14 @@ from pathlib import Path
 from paths import REPO_ROOT
 
 PYTHON_SUFFIXES = {".py", ".pyi", ".ipynb"}
-GRAPH_ONLY_PATHS = ["graph", "ml_checks", "experiments", "openspec/schemas/ml-experiment"]
+GRAPH_ONLY_PATHS = [
+    "graph",
+    "experiment_graph",
+    "vendor",
+    "ml_checks",
+    "experiments",
+    "openspec/schemas/ml-experiment",
+]
 
 
 def bash() -> str:

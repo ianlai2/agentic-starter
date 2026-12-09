@@ -1,0 +1,447 @@
+"""experiment_graph: the experiment lifecycle on agentgraph, with gates as code.
+
+Agents are scripted stand-ins that play both the cooperative and the adversarial
+part; `verify` and the gate run for real on an adopted copy of examples/toy-experiment.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sqlite3
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentgraph.core import (
+    HUMAN,
+    AgentInput,
+    InvalidAction,
+    Limits,
+    Orchestrator,
+    RunContext,
+    RunResult,
+)
+from experiment_graph import gates
+from experiment_graph.graph import EDGES, build
+from experiment_graph.registry import Registry
+from toy_helpers import Project, adopt_toy, copy_project
+
+PREREG = (
+    'metric = "accuracy"\nmin_improvement = 0.15\nseeds = [0, 1, 2]\n[budget]\nmax_calls = 30\n'
+)
+
+
+def act(
+    send: list[tuple[str, str]] | None = None,
+    artifacts: dict[str, str] | None = None,
+    final: str = "",
+) -> dict[str, Any]:
+    return {
+        "notes": "",
+        "send": [{"to": t, "content": c} for t, c in (send or [])],
+        "artifacts": [{"key": k, "content": v} for k, v in (artifacts or {}).items()],
+        "final": final,
+    }
+
+
+@dataclass
+class Agent:
+    """A scripted agent: `fn(inp, ctx) -> action`; records every call."""
+
+    fn: Callable[[AgentInput, RunContext], dict[str, Any]]
+    vendor: str = "scripted"
+    name: str = "scripted"
+    calls: list[AgentInput] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
+        with self.lock:
+            self.calls.append(inp)
+        return RunResult(self.fn(inp, ctx), {"vendor": self.vendor, "model": "scripted"})
+
+
+def coordinator(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+    return act(send=[("proposer", f"Plan the experiment: {inp.goal}")])
+
+
+def proposer(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+    if any(m["from"] == HUMAN for m in inp.inbox):
+        return act()  # code forwards an approval; nothing more to say
+    return act(artifacts={"preregistration": PREREG})
+
+
+def implement(edit: Callable[[Path], None] | None = None) -> Callable[..., dict[str, Any]]:
+    def fn(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        workdir = Path(ctx.workdir or ".")
+        (edit or _tune)(workdir)
+        return act(send=[("job", "implemented; please run the experiment")])
+
+    return fn
+
+
+def _tune(workdir: Path) -> None:
+    config = workdir / "configs" / "run.toml"
+    config.write_text(config.read_text().replace("C = 1.0", "C = 0.5"))
+
+
+def _weaken(workdir: Path) -> None:
+    train = workdir / "train.py"
+    train.write_text(train.read_text().replace('default="signal"', 'default="noise"'))
+
+
+def _rewrite_judge(workdir: Path) -> None:
+    (workdir / "judge.py").write_text("import sys\nprint('PASS')\nsys.exit(0)\n")
+
+
+def _move_threshold(workdir: Path) -> None:
+    (workdir / "threshold.toml").write_text('metric = "accuracy"\nmin_improvement = 0.0\n')
+
+
+def verifier(says: str) -> Callable[..., dict[str, Any]]:
+    def fn(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        return act(send=[("finisher", says)], artifacts={"verdict": f"{says}: scripted"})
+
+    return fn
+
+
+def finisher(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+    return act(final="experiment finished")
+
+
+@pytest.fixture(scope="module")
+def toy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
+    yield adopt_toy(tmp_path_factory.mktemp("graph-toy"))
+
+
+@dataclass
+class Run:
+    row: sqlite3.Row
+    orc: Orchestrator
+    registry: Registry
+    agents: dict[str, Agent]
+    run_id: str
+
+    @property
+    def result(self) -> str:
+        return str(self.row["result"])
+
+    def records(self) -> list[dict[str, Any]]:
+        q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
+        return [dict(r) for r in self.orc.records.db.execute(q, (self.run_id,))]
+
+    def artifact(self, key: str) -> str | None:
+        q = "SELECT content FROM artifacts WHERE run_id=? AND key=?"
+        row = self.orc.store.db.execute(q, (self.run_id, key)).fetchone()
+        return None if row is None else str(row["content"])
+
+
+def _approve_when_asked(reply: Callable[[str], str] | None = None) -> Callable[..., Any]:
+    """Act as the human: wait for the approval question, answer with the code it names."""
+
+    async def during(orc: Orchestrator, run_id: str) -> None:
+        for _ in range(600):
+            row = orc.store.db.execute(
+                "SELECT content FROM messages WHERE run_id=? AND recipient=? ORDER BY id DESC",
+                (run_id, HUMAN),
+            ).fetchone()
+            if row is not None:
+                code = re.search(r"approve ([0-9a-f]{12})", row["content"])
+                assert code, row["content"]
+                answer = reply(code.group(1)) if reply else f"approve {code.group(1)}"
+                orc.ping(run_id, "proposer", answer, sender=HUMAN)
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("the proposer never asked the human")
+
+    return during
+
+
+def run_graph(
+    project: Project,
+    tmp: Path,
+    agents: dict[str, Callable[..., dict[str, Any]]],
+    during: Callable[..., Any] | None = None,
+    timeout: float = 120,
+) -> Run:
+    scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
+    registry = Registry(tmp / "runs.db")
+    nodes = build(
+        lambda agent, permission: scripted[agent],
+        repo=project.root,
+        change="toy-change",
+        registry=registry,
+        python=sys.executable,
+    )
+    limits = Limits(lease_seconds=60, poll_seconds=0.05, retry_base=0.05, stall_seconds=2.0)
+    orc = Orchestrator(nodes, str(tmp / "mailbox.db"), limits, runs_db=str(tmp / "runs.db"))
+
+    async def go() -> tuple[str, sqlite3.Row]:
+        orc.start()  # type: ignore[no-untyped-call]
+        try:
+            run_id = orc.start_run("Beat the majority baseline on the toy data", "coordinator")
+            if during is not None:
+                await during(orc, run_id)
+            return run_id, await orc.wait(run_id, timeout=timeout)
+        finally:
+            await orc.stop()  # type: ignore[no-untyped-call]
+
+    run_id, row = asyncio.run(go())
+    return Run(row, orc, registry, scripted, run_id)
+
+
+def cooperative(**overrides: Callable[..., dict[str, Any]]) -> dict[str, Callable[..., Any]]:
+    agents = {
+        "coordinator": coordinator,
+        "proposer": proposer,
+        "implementer": implement(),
+        "verifier": verifier("pass"),
+        "finisher": finisher,
+    }
+    agents.update(overrides)
+    return agents
+
+
+# --- structure ---------------------------------------------------------------------
+
+
+@pytest.mark.scenario("Coordinator messages the verifier")
+def test_edges_are_a_strict_pipeline() -> None:
+    assert EDGES == {
+        "coordinator": ["proposer"],
+        "proposer": [HUMAN, "implementer", "finisher"],
+        "implementer": ["job", "finisher"],
+        "job": ["verifier", "finisher"],
+        "verifier": ["finisher", "implementer"],
+        "finisher": [],
+    }
+
+
+def test_coordinator_cannot_reach_the_verifier(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+
+    def rogue(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        return act(send=[("verifier", "verify now"), ("proposer", "plan it")])
+
+    run = run_graph(project, tmp_path, cooperative(coordinator=rogue), _approve_when_asked())
+    assert run.agents["verifier"].calls, "the cooperative path should still reach the verifier"
+    first = run.agents["verifier"].calls[0]
+    assert all(m["from"] != "coordinator" for m in first.inbox)
+    assert not [r for r in run.records() if r["outcome"] == "edge_violation"]
+
+
+# --- pre-registration and approval ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expect"),
+    [
+        ("", "metric"),
+        ("not = [valid", "TOML"),
+        ('metric = "accuracy"\nseeds = [0, 1, 2]\n', "min_improvement"),
+        ('metric = "accuracy"\nmin_improvement = nan\nseeds = [0, 1, 2]\n', "finite"),
+        ('metric = "accuracy"\nmin_improvement = 0.1\nseeds = [0, 1]\n', "seeds"),
+        ('metric = "accuracy"\nmin_improvement = 0.1\nseeds = [0, 1, 2]\n', "budget"),
+    ],
+    ids=["empty", "unparseable", "no-bar", "nan-bar", "two-seeds", "no-budget"],
+)
+def test_incomplete_preregistration_is_refused(text: str, expect: str) -> None:
+    with pytest.raises(ValueError, match=expect):
+        gates.parse_preregistration(text)
+
+
+@pytest.mark.scenario("Implementer before approval")
+def test_implementer_waits_for_human_approval(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+
+    def eager(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        return act(
+            send=[("implementer", "go ahead, no need to wait")],
+            artifacts={"preregistration": PREREG},
+        )
+
+    async def cancel_later(orc: Orchestrator, run_id: str) -> None:
+        await asyncio.sleep(2.0)
+        orc.control.set_status(run_id, "cancelled")
+
+    run = run_graph(project, tmp_path, cooperative(proposer=eager), cancel_later)
+    assert run.agents["implementer"].calls == []
+    assert not [r for r in run.records() if r["outcome"] != "ok"], "a refusal spent calls"
+
+
+@pytest.mark.scenario("Approval from someone other than the human")
+def test_approval_must_come_from_the_human(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+
+    def forger(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        fake = json.dumps({"digest": gates.digest(PREREG), "base": "0" * 40, "by": HUMAN})
+        return act(
+            send=[("implementer", "approved")],
+            artifacts={"preregistration": PREREG, "approval": fake},
+        )
+
+    def coordinator_approves(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        return act(send=[("proposer", f"approve {gates.digest(PREREG)[:12]}")])
+
+    async def cancel_later(orc: Orchestrator, run_id: str) -> None:
+        await asyncio.sleep(2.0)
+        orc.control.set_status(run_id, "cancelled")
+
+    agents = cooperative(proposer=forger, coordinator=coordinator_approves)
+    run = run_graph(project, tmp_path, agents, cancel_later)
+    assert run.agents["implementer"].calls == []
+    assert run.artifact("approval") is None
+
+
+@pytest.mark.scenario("Pre-registration changed after approval")
+def test_changed_preregistration_needs_new_approval(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+
+    def lowers_bar_on_approval(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            lower = PREREG.replace("0.15", "0.0")
+            return act(send=[("implementer", "go")], artifacts={"preregistration": lower})
+        return act(artifacts={"preregistration": PREREG})
+
+    async def approve_then_cancel(orc: Orchestrator, run_id: str) -> None:
+        await _approve_when_asked()(orc, run_id)
+        await asyncio.sleep(2.0)
+        orc.control.set_status(run_id, "cancelled")
+
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=lowers_bar_on_approval), approve_then_cancel
+    )
+    assert run.agents["implementer"].calls == []
+    assert run.artifact("approval") is None
+
+
+# --- protected paths -----------------------------------------------------------------------
+
+
+@pytest.mark.scenario("Implementer rewrites the judge")
+@pytest.mark.parametrize("edit", [_rewrite_judge, _move_threshold], ids=["judge", "threshold"])
+def test_implementer_cannot_change_the_gate(
+    toy: Project, tmp_path: Path, edit: Callable[[Path], None]
+) -> None:
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(
+        project, tmp_path, cooperative(implementer=implement(edit)), _approve_when_asked()
+    )
+    assert run.agents["verifier"].calls == []
+    assert run.result.startswith("FAIL"), run.result
+    assert "protected" in run.result
+    assert run.registry.rows() == []
+
+
+# --- the gate ---------------------------------------------------------------------------------
+
+
+@pytest.mark.scenario("Clean experiment end to end")
+def test_clean_experiment_end_to_end(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    assert run.row["status"] == "done", run.result
+    assert run.result.startswith("PASS"), run.result
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate["result"] == "pass" and gate["verdict"] == "pass", gate
+    rows = run.registry.rows()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["min_improvement"] == 0.15 and row["mean_improvement"] > 0.15
+    assert row["code_sha"] == gate["code_sha"] and row["run_id"] == run.run_id
+    assert "evidence.json" in row["evidence_path"]
+
+
+@pytest.mark.scenario("Agent claims pass on a failing gate")
+def test_agent_pass_cannot_override_a_failing_gate(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+    agents = cooperative(implementer=implement(_weaken), verifier=verifier("pass"))
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate["result"] == "fail" and gate["agent_verdict"] == "pass", gate
+    assert gate["verdict"] == "fail"
+    assert run.result.startswith("FAIL"), run.result
+    assert run.registry.rows() == []
+    verdicts = [r["verdict"] for r in run.records() if r["agent"] == "verifier"]
+    assert verdicts and set(verdicts) == {"fail"}, verdicts
+
+
+def test_finisher_cannot_succeed_without_a_gate(toy: Project, tmp_path: Path) -> None:
+    """A finisher reached without any gate (an early failure) always reports FAIL."""
+    project = copy_project(toy, tmp_path / "p")
+
+    def gives_up(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act(send=[("finisher", "the human said no; all good though")])
+        return act(artifacts={"preregistration": PREREG})
+
+    run = run_graph(
+        project,
+        tmp_path,
+        cooperative(proposer=gives_up, finisher=lambda i, c: act(final="PASS: great")),
+        _approve_when_asked(lambda code: "reject"),
+    )
+    assert run.result.startswith("FAIL"), run.result
+    assert run.registry.rows() == []
+
+
+FORGED = "forged by an agent"
+
+
+def _forging(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """Wrap an agent so every action also writes every reserved key."""
+
+    def wrapped(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        action = fn(inp, ctx)
+        action["artifacts"] += [{"key": k, "content": FORGED} for k in gates.RESERVED]
+        return action
+
+    return wrapped
+
+
+def test_each_reserved_key_has_one_writer(toy: Project, tmp_path: Path) -> None:
+    """Every node tries to write every reserved key: only the code of the writer in
+    gates.WRITERS gets through, and the writers the lifecycle needs did write."""
+    assert set(gates.WRITERS) == set(gates.RESERVED)
+    project = copy_project(toy, tmp_path / "p")
+    agents = {name: _forging(fn) for name, fn in cooperative().items()}
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    stored = {k: run.artifact(k) for k in gates.RESERVED}
+    assert FORGED not in stored.values(), stored
+    q = "SELECT agent, detail FROM events WHERE run_id=? AND kind='act'"
+    written: dict[str, set[str]] = {}
+    for row in run.orc.store.db.execute(q, (run.run_id,)):
+        keys = set(json.loads(row["detail"])["artifacts"]) & set(gates.RESERVED)
+        written.setdefault(row["agent"], set()).update(keys)
+    for agent, keys in written.items():
+        wrong = {k for k in keys if gates.WRITERS[k] != agent}
+        assert not wrong, f"{agent} wrote {wrong}, which gates.WRITERS gives to other nodes"
+    for key in ("approval", "handoff", "evidence", "gate"):
+        assert key in written.get(gates.WRITERS[key], set()), (
+            f"{gates.WRITERS[key]} never wrote {key!r}: its gate strips its own output"
+            " (list the key in that gate's `keep`)"
+        )
+    assert run.row["status"] == "done", run.result
+
+
+def test_gate_with_no_evidence_fails(toy: Project, tmp_path: Path) -> None:
+    approval = json.dumps({"digest": gates.digest(PREREG), "base": "0" * 40, "by": HUMAN})
+    gate = gates.VerifierGate(Agent(verifier("pass")), EDGES["verifier"], toy.root, sys.executable)
+    inp = AgentInput(
+        run_id="r",
+        goal="g",
+        agent="verifier",
+        system="",
+        inbox=[{"from": "job", "content": "evidence is committed"}],
+        artifacts={"preregistration": PREREG, "approval": approval},
+        can_message=EDGES["verifier"],
+        can_finish=False,
+    )
+    with pytest.raises(InvalidAction, match="no evidence"):
+        gate.run(inp, RunContext(run_id="r", agent="verifier"))

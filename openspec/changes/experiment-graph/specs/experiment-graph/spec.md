@@ -2,6 +2,14 @@
 
 ## ADDED Requirements
 
+### Requirement: Adopting with the graph
+`adopt.sh --with-graph` SHALL copy `graph/`, `experiment_graph/` and `vendor/graph.json` into the project when the template has them, under the same never-overwrite rule as every other file, and SHALL append `.agentgraph-job.json`, `data/agentgraph.db*` and `data/runs.db*` to `.gitignore` (each once, without joining an existing last line). This extends the `.gitignore` exceptions of graph-foundation's "Adoption never overwrites".
+
+#### Scenario: Adopting with the graph
+- **GIVEN** a template that contains `graph/`
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** the project has `graph/`, `experiment_graph/` and `vendor/graph.json`, and `.gitignore` lists the job file and both databases
+
 ### Requirement: graph/ is vendored verbatim
 The template SHALL contain `graph/` exactly as the upstream tree at the commit recorded in `vendor/graph.json`, and a test SHALL fail if the committed tree differs or `graph/` has uncommitted changes.
 

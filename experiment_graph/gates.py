@@ -1,0 +1,555 @@
+"""Runner wrappers that enforce the lifecycle in code, on top of agentgraph's own checks.
+
+Facts travel as artifacts only code writes (RESERVED). Every node is wrapped, and
+every wrapper strips reserved keys from what its agent wrote, so no agent can forge
+an approval, a handoff, evidence or a gate result.
+
+Preconditions are enforced on the sending side: a wrapper drops a ``send`` the next
+node would refuse, so a refusal costs no agent call. The receiving side refuses
+too, as a backstop. Every failure is routed to the finisher, which can only report
+FAIL unless a gate passed for the code that was handed off.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import tomllib
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from agentgraph.core import HUMAN, AgentInput, InvalidAction, RunContext, RunResult
+from agentgraph.runners.env import child_env
+from agentgraph.runners.procs import run_tree
+from agentgraph.runners.worktree import SHA, Worktrees
+
+from .registry import Registry
+
+PREREG = "preregistration"
+APPROVAL = "approval"
+APPROVAL_REQUEST = "approval_request"
+HANDOFF = "handoff"
+EVIDENCE = "evidence"
+GATE = "gate"
+REWORK = "rework"
+VERDICT = "verdict"
+RESERVED = (APPROVAL, APPROVAL_REQUEST, HANDOFF, EVIDENCE, GATE, REWORK)
+# The one node whose code writes each reserved key. Every other node's output has it
+# stripped; the writer's gate either sets it after `clean` or lists it in `keep`.
+WRITERS = {
+    APPROVAL: "proposer",
+    APPROVAL_REQUEST: "proposer",
+    HANDOFF: "implementer",
+    EVIDENCE: "job",
+    GATE: "verifier",
+    REWORK: "verifier",
+}
+APPROVE = re.compile(r"^\s*approve\s+([0-9a-f]{12})\s*$", re.I)
+MIN_SEEDS = 3
+# Paths the implementer may not change: they decide the verdict, or run it.
+PROTECTED = (
+    "judge.py",
+    "threshold.toml",
+    "experiment.md",
+    "experiments/verify.toml",
+    "ml_checks/",
+    "experiment_graph/",
+    "graph/",
+    "vendor/",
+)
+VERIFY_STEPS = ("doctor", "launch", "drive", "evidence")
+IDENTITY = ["-c", "user.name=agentgraph", "-c", "user.email=agentgraph@localhost"]
+
+
+# ---- facts --------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Preregistration:
+    metric: str
+    min_improvement: float
+    seeds: tuple[int, ...]
+    budget: dict[str, Any]
+    digest: str
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def parse_preregistration(text: str) -> Preregistration:
+    """Parse the proposer's TOML pre-registration; ValueError names what is missing."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as err:
+        raise ValueError(f"preregistration is not valid TOML: {err}") from None
+    metric = data.get("metric")
+    if not isinstance(metric, str) or not metric:
+        raise ValueError('preregistration needs metric = "<name>"')
+    bar = data.get("min_improvement")
+    if not isinstance(bar, int | float) or isinstance(bar, bool):
+        raise ValueError("preregistration needs min_improvement = <number>")
+    if not math.isfinite(bar):
+        raise ValueError(f"preregistration min_improvement must be finite, got {bar!r}")
+    seeds = data.get("seeds")
+    if (
+        not isinstance(seeds, list)
+        or any(type(s) is not int for s in seeds)
+        or len(set(seeds)) < MIN_SEEDS
+    ):
+        raise ValueError(f"preregistration needs seeds = [at least {MIN_SEEDS} distinct integers]")
+    budget = data.get("budget")
+    if not isinstance(budget, dict) or not budget:
+        raise ValueError("preregistration needs a [budget] table (e.g. max_calls, gpu_hours)")
+    return Preregistration(metric, float(bar), tuple(seeds), budget, digest(text))
+
+
+def _json(board: dict[str, str], key: str) -> dict[str, Any] | None:
+    raw = board.get(key)
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def approved(board: dict[str, str]) -> dict[str, Any] | None:
+    """The approval on the board, if it approves the pre-registration on the board now."""
+    approval = _json(board, APPROVAL)
+    prereg = board.get(PREREG)
+    if approval is None or prereg is None or approval.get("digest") != digest(prereg):
+        return None
+    return approval
+
+
+def _git(repo: Path, *args: str) -> str:
+    res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()[:300]}")
+    return res.stdout.strip()
+
+
+def protected_changes(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
+    changed = _git(repo, "diff", "--no-renames", "--name-only", base, sha).splitlines()
+    rules = tuple(protected)
+    return [
+        p for p in changed if any(p == r or (r.endswith("/") and p.startswith(r)) for r in rules)
+    ]
+
+
+def paired_improvement(
+    evidence: dict[str, Any], prereg: Preregistration
+) -> tuple[float, list[float]]:
+    """Mean over seeds of (candidate - baseline) for the pre-registered metric; fails closed."""
+    seeds = [str(s) for s in prereg.seeds]
+    if sorted(map(str, evidence.get("seeds") or [])) != sorted(seeds):
+        raise ValueError(
+            f"evidence seeds {evidence.get('seeds')} aren't the pre-registered {list(prereg.seeds)}"
+        )
+    candidate = (evidence.get("metrics") or {}).get("per_seed") or {}
+    baseline = (evidence.get("baseline") or {}).get("per_seed") or {}
+    if not baseline:
+        raise ValueError("evidence has no baseline to compare with")
+    diffs = []
+    for seed in seeds:
+        a = (candidate.get(seed) or {}).get(prereg.metric)
+        b = (baseline.get(seed) or {}).get(prereg.metric)
+        ok = all(
+            isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+            for v in (a, b)
+        )
+        if not ok:
+            raise ValueError(
+                f"{prereg.metric} is missing or not finite for seed {seed}: {a!r} vs {b!r}"
+            )
+        diffs.append(float(a) - float(b))  # type: ignore[arg-type]
+    return math.fsum(diffs) / len(diffs), diffs
+
+
+# ---- wrappers -----------------------------------------------------------------------
+
+
+def _act(
+    send: list[tuple[str, str]] | None = None, final: str = "", notes: str = ""
+) -> dict[str, Any]:
+    return {
+        "notes": notes,
+        "send": [{"to": t, "content": c} for t, c in (send or [])],
+        "artifacts": [],
+        "final": final,
+    }
+
+
+class Gate:
+    """Base wrapper: strips reserved artifacts, drops sends the graph wouldn't allow."""
+
+    keep: tuple[str, ...] = ()  # reserved keys the inner runner writes as code (e.g. handoff)
+
+    def __init__(self, inner: Any, edges: list[str], *, can_finish: bool = False):
+        self.inner = inner
+        self.edges = list(edges)
+        self.can_finish = can_finish
+        self.name: str = getattr(inner, "name", type(inner).__name__)
+        self.vendor: str = getattr(inner, "vendor", "local")
+        self.permission: str | None = getattr(inner, "permission", None)
+
+    def command(self, ctx: RunContext, scratch: str) -> Any:
+        return self.inner.command(ctx, scratch)
+
+    def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
+        self.before(inp, ctx)
+        res = self.inner.run(inp, ctx)
+        action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
+        action, meta = self.after(inp, ctx, action, dict(res.meta or {}))
+        return RunResult(action, meta)
+
+    def before(self, inp: AgentInput, ctx: RunContext) -> None:
+        """Receiving-side backstop: raise InvalidAction to refuse without invoking the agent."""
+
+    def after(
+        self, inp: AgentInput, ctx: RunContext, action: dict[str, Any], meta: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return action, meta
+
+    def clean(self, action: dict[str, Any]) -> dict[str, Any]:
+        notes = [str(action.get("notes") or "")]
+        artifacts = [
+            a
+            for a in action.get("artifacts") or []
+            if isinstance(a, dict) and (a.get("key") not in RESERVED or a.get("key") in self.keep)
+        ]
+        forged = len(action.get("artifacts") or []) - len(artifacts)
+        if forged:
+            notes.append(f"[gate] dropped {forged} artifact(s) with reserved keys {RESERVED}")
+        sends = [
+            s for s in action.get("send") or [] if isinstance(s, dict) and s.get("to") in self.edges
+        ]
+        dropped = [s.get("to") for s in action.get("send") or [] if s not in sends]
+        if dropped:
+            notes.append(f"[gate] dropped sends to {dropped}: allowed {self.edges}")
+        final = action.get("final") or ""
+        if final and not self.can_finish:
+            notes.append("[gate] dropped final: this node can't finish")
+            final = ""
+        return {
+            "notes": " ".join(n for n in notes if n),
+            "send": sends,
+            "artifacts": artifacts,
+            "final": final,
+        }
+
+
+def _drop_sends(action: dict[str, Any], to: str, why: str) -> None:
+    kept = [s for s in action["send"] if s["to"] != to]
+    if len(kept) != len(action["send"]):
+        action["notes"] = f"{action['notes']} [gate] dropped send to {to}: {why}".strip()
+    action["send"] = kept
+
+
+def _add_send(action: dict[str, Any], to: str, content: str) -> None:
+    if not any(s["to"] == to for s in action["send"]):
+        action["send"].append({"to": to, "content": content})
+
+
+def _set_artifact(action: dict[str, Any], key: str, content: str) -> None:
+    action["artifacts"] = [a for a in action["artifacts"] if a["key"] != key]
+    action["artifacts"].append({"key": key, "content": content})
+
+
+class ProposerGate(Gate):
+    """Pre-registration, and an approval only the human can give (design G4)."""
+
+    def __init__(self, inner: Any, edges: list[str], repo: Path):
+        super().__init__(inner, edges)
+        self.repo = repo
+
+    def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
+        board = dict(inp.artifacts)
+        written = next((a["content"] for a in action["artifacts"] if a["key"] == PREREG), None)
+        if written is not None:
+            try:
+                parse_preregistration(written)
+            except ValueError as err:
+                raise InvalidAction(str(err)) from None
+        replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]
+        codes = [m.group(1).lower() for m in map(APPROVE.match, replies) if m]
+        current = board.get(PREREG)
+        approval = approved(board)
+        if codes and current is not None and approval is None:
+            if written is not None and written != current:
+                action["notes"] += (
+                    " [gate] approval not recorded: the pre-registration changed in the same action"
+                )
+            elif any(digest(current).startswith(c) for c in codes):
+                approval = {
+                    "digest": digest(current),
+                    "base": _git(self.repo, "rev-parse", "HEAD"),
+                    "by": HUMAN,
+                }
+                _set_artifact(action, APPROVAL, json.dumps(approval))
+                _add_send(
+                    action,
+                    "implementer",
+                    f"Approved pre-registration {approval['digest'][:12]}. Implement the goal; "
+                    "don't change judge.py, threshold.toml, experiment.md"
+                    " or experiments/verify.toml.",
+                )
+        new = written if written is not None and written != current else None
+        if new is not None:
+            prereg = parse_preregistration(new)
+            _set_artifact(action, APPROVAL_REQUEST, json.dumps({"digest": prereg.digest}))
+            _add_send(
+                action,
+                HUMAN,
+                f"Approve this pre-registration? Reply `approve {prereg.digest[:12]}` to start "
+                f"the implementation, or anything else to stop.\n\n{new}",
+            )
+        if new is not None or approval is None:
+            _drop_sends(action, "implementer", "no human approval for the current pre-registration")
+        return action, meta
+
+
+class ImplementerGate(Gate):
+    """Runs only after approval; refuses a handoff that touches protected paths (G4b)."""
+
+    keep = (HANDOFF,)
+
+    def __init__(
+        self, inner: Any, edges: list[str], repo: Path, protected: Iterable[str] = PROTECTED
+    ):
+        super().__init__(inner, edges)
+        self.repo, self.protected = repo, tuple(protected)
+
+    def before(self, inp, ctx):  # type: ignore[no-untyped-def]
+        if approved(inp.artifacts) is None:
+            raise InvalidAction("no human approval for the current pre-registration")
+
+    def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
+        approval = approved(inp.artifacts) or {}
+        handoff = next((a["content"] for a in action["artifacts"] if a["key"] == HANDOFF), None)
+        sha = (json.loads(handoff) if handoff else {}).get("sha")
+        if not isinstance(sha, str) or not SHA.fullmatch(sha):
+            _drop_sends(action, "job", "no handoff")
+            _add_send(action, "finisher", "FAIL: the implementer produced no handoff")
+            return action, meta
+        touched = protected_changes(self.repo, str(approval.get("base")), sha, self.protected)
+        if touched:
+            _drop_sends(action, "job", "protected paths changed")
+            action["send"].append(
+                {
+                    "to": "finisher",
+                    "content": f"FAIL: handoff {sha[:12]} changes protected paths {touched}",
+                }
+            )
+            return action, meta
+        _add_send(action, "job", f"run the experiment at {sha}")
+        return action, meta
+
+
+def job_env(python: str) -> dict[str, str]:
+    """child_env with the job's interpreter first on PATH.
+
+    So `python` in verify.toml means the interpreter the job was given.
+    """
+    env = child_env()
+    env["PATH"] = os.path.dirname(os.path.abspath(python)) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+class ExperimentJob:
+    """Code, not an agent: runs verify at the handoff SHA and commits the evidence on top."""
+
+    vendor = "local"
+    name = "job:verify"
+    permission = "edit"
+
+    def __init__(self, repo: Path, change: str, python: str, timeout: float = 3600.0):
+        self.repo, self.change, self.python, self.timeout = repo, change, python, timeout
+
+    def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
+        handoff = _json(inp.artifacts, HANDOFF) or {}
+        sha = handoff.get("sha")
+        if not isinstance(sha, str) or not SHA.fullmatch(sha):
+            return RunResult(
+                _act([("finisher", "FAIL: no valid handoff to run")]), {"vendor": self.vendor}
+            )
+        path = self.repo / ".worktrees" / f"runs-{sha[:12]}-a{ctx.attempt}"
+        if path.exists():
+            _git(self.repo, "worktree", "remove", "--force", str(path))
+        _git(self.repo, "worktree", "add", "--detach", str(path), sha)
+        for step in VERIFY_STEPS:
+            r = run_tree(
+                [self.python, "-m", "ml_checks.verify", step],
+                cwd=str(path),
+                env=job_env(self.python),
+                timeout=self.timeout,
+                cancelled=ctx.cancelled,
+                cap=64 * 1024,
+            )
+            if r.returncode != 0 or r.timed_out:
+                tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-15:])
+                msg = f"FAIL: verify {step} failed at {sha[:12]}:\n{tail}"
+                return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
+        rel = f"experiments/runs/{sha}/evidence.json"
+        _git(path, "add", "experiments/runs")
+        _git(
+            path,
+            *IDENTITY,
+            "commit",
+            "-q",
+            "--no-verify",
+            "-m",
+            f"{self.change}: evidence at {sha}",
+        )
+        evidence_sha = _git(path, "rev-parse", "HEAD")
+        branch = f"{self.change}-evidence"
+        _git(self.repo, "branch", "-f", branch, evidence_sha)
+        action = _act(
+            [("verifier", f"evidence for {sha[:12]} is committed at {evidence_sha[:12]}")]
+        )
+        record = {"code_sha": sha, "evidence_sha": evidence_sha, "path": rel, "branch": branch}
+        action["artifacts"] = [{"key": EVIDENCE, "content": json.dumps(record)}]
+        return RunResult(action, {"vendor": self.vendor, "sha": evidence_sha})
+
+
+class JobGate(Gate):
+    """The job is code: the evidence record it writes is the only reserved key it may set."""
+
+    keep = (EVIDENCE,)
+
+
+class VerifierGate(Gate):
+    """Runs check-evidence and the paired-improvement judge itself.
+
+    The gate's result is the verdict (G5); the agent can only make it stricter.
+    """
+
+    def __init__(
+        self, inner: Any, edges: list[str], repo: Path, python: str, timeout: float = 600.0
+    ):
+        super().__init__(inner, edges)
+        self.repo, self.python, self.timeout = repo, python, timeout
+
+    def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
+        evidence = _json(inp.artifacts, EVIDENCE)
+        prereg_text = inp.artifacts.get(PREREG)
+        if evidence is None or prereg_text is None or approved(inp.artifacts) is None:
+            raise InvalidAction("nothing to verify: no evidence, or no approved pre-registration")
+        checkout = Worktrees(self.repo).verifier(str(evidence["evidence_sha"]))
+        gate = self._gate(checkout, evidence, parse_preregistration(prereg_text), ctx)
+        shown = dataclasses.replace(inp, artifacts={**inp.artifacts, GATE: json.dumps(gate)})
+        res = self.inner.run(shown, dataclasses.replace(ctx, workdir=str(checkout)))
+        action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
+        said = next((a["content"] for a in action["artifacts"] if a["key"] == VERDICT), "")
+        word = said.strip().lower().split(":")[0].split()[0] if said.strip() else ""
+        gate["agent_verdict"] = word if word in ("pass", "fail") else "unclear"
+        gate["verdict"] = (
+            "pass" if gate["result"] == "pass" and gate["agent_verdict"] == "pass" else "fail"
+        )
+        _set_artifact(action, GATE, json.dumps(gate))
+        if gate["verdict"] == "pass":
+            _drop_sends(action, "implementer", "the gate passed")
+            _add_send(action, "finisher", f"gate passed for {evidence['code_sha'][:12]}")
+        else:
+            rework = any(s["to"] == "implementer" for s in action["send"])
+            if rework and REWORK not in inp.artifacts:
+                _set_artifact(action, REWORK, "1")
+            else:
+                _drop_sends(action, "implementer", "one rework round only")
+                _add_send(
+                    action, "finisher", f"FAIL: gate {gate['result']}, verdict {gate['verdict']}"
+                )
+        meta = {
+            **(res.meta or {}),
+            "sha": gate["sha"],
+            "verdict": gate["verdict"],
+            "gate_result": gate["result"],
+        }
+        return RunResult(action, meta)
+
+    def _gate(
+        self, checkout: Path, evidence: dict[str, Any], prereg: Preregistration, ctx: RunContext
+    ) -> dict:  # type: ignore[type-arg]
+        gate: dict[str, Any] = {"sha": evidence["evidence_sha"], "code_sha": evidence["code_sha"]}
+        r = run_tree(
+            [self.python, "-m", "ml_checks.verify", "check-evidence", str(evidence["path"])],
+            cwd=str(checkout),
+            env=job_env(self.python),
+            timeout=self.timeout,
+            cancelled=ctx.cancelled,
+            cap=64 * 1024,
+        )
+        gate["check_evidence"] = "pass" if r.returncode == 0 and not r.timed_out else "fail"
+        gate["check_evidence_output"] = (r.stdout + r.stderr).strip()[-1500:]
+        try:
+            data = json.loads((checkout / str(evidence["path"])).read_text(encoding="utf-8"))
+            mean, diffs = paired_improvement(data if isinstance(data, dict) else {}, prereg)
+        except (OSError, ValueError) as err:
+            gate.update(judge="fail", judge_output=str(err))
+        else:
+            ok = mean >= prereg.min_improvement
+            gate.update(
+                judge="pass" if ok else "fail",
+                mean_improvement=mean,
+                per_seed=diffs,
+                min_improvement=prereg.min_improvement,
+                metric=prereg.metric,
+                judge_output=(
+                    f"mean paired improvement {mean:+.4f}"
+                    f" vs min_improvement {prereg.min_improvement}"
+                ),
+            )
+        gate["result"] = (
+            "pass" if gate["check_evidence"] == "pass" and gate["judge"] == "pass" else "fail"
+        )
+        return gate
+
+
+class FinisherGate(Gate):
+    """Finishes every run; PASS only with a passing gate for the handed-off code (G5)."""
+
+    def __init__(self, inner: Any, registry: Registry, change: str):
+        super().__init__(inner, [], can_finish=True)
+        self.registry, self.change = registry, change
+
+    def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
+        gate = _json(inp.artifacts, GATE) or {}
+        handoff = _json(inp.artifacts, HANDOFF) or {}
+        evidence = _json(inp.artifacts, EVIDENCE) or {}
+        said = action.get("final") or "(no summary)"
+        problems = []
+        if gate.get("result") != "pass" or gate.get("verdict") != "pass":
+            problems.append(
+                f"no passing gate (gate {gate.get('result')}, verdict {gate.get('verdict')})"
+            )
+        elif handoff.get("sha") != gate.get("code_sha"):
+            problems.append("the handoff moved past the code the gate checked")
+        elif evidence.get("evidence_sha") != gate.get("sha"):
+            problems.append("the evidence on the board isn't the evidence the gate checked")
+        reasons = [m["content"] for m in inp.inbox if str(m.get("content", "")).startswith("FAIL")]
+        if problems or reasons:
+            action["final"] = "FAIL: " + "; ".join(problems + reasons) + f" | finisher said: {said}"
+            return action, meta
+        self.registry.record(
+            run_id=inp.run_id,
+            change=self.change,
+            code_sha=str(gate["code_sha"]),
+            evidence_sha=str(gate["sha"]),
+            evidence_path=str(evidence.get("path")),
+            metric=str(gate["metric"]),
+            mean_improvement=float(gate["mean_improvement"]),
+            min_improvement=float(gate["min_improvement"]),
+            verdict="pass",
+        )
+        action["final"] = (
+            f"PASS: {gate.get('judge_output')} at {str(gate['code_sha'])[:12]} | {said}"
+        )
+        return action, meta

@@ -1,0 +1,127 @@
+"""The experiment lifecycle graph: a strict pipeline (design G3).
+
+    from experiment_graph.graph import build
+    nodes = build(make, repo=".", change="my-change", registry=Registry("data/runs.db"))
+
+``make(agent, permission) -> runner`` builds each agent's runner (for real CLIs, use
+``agentgraph.runners.specs.make_runner``). The job node is code, not an agent.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from agentgraph.core import HUMAN, Node
+from agentgraph.runners.handoff import ImplementerHandoff
+
+from .gates import (
+    PROTECTED,
+    ExperimentJob,
+    FinisherGate,
+    Gate,
+    ImplementerGate,
+    JobGate,
+    ProposerGate,
+    VerifierGate,
+)
+from .registry import Registry
+
+EDGES: dict[str, list[str]] = {
+    "coordinator": ["proposer"],
+    "proposer": [HUMAN, "implementer", "finisher"],
+    "implementer": ["job", "finisher"],
+    "job": ["verifier", "finisher"],
+    "verifier": ["finisher", "implementer"],
+    "finisher": [],
+}
+
+COORDINATOR = """You coordinate one ML experiment. Send the proposer the goal and any constraints.
+You can only message the proposer; everything after that is a fixed pipeline."""
+
+PROPOSER = """You pre-register the experiment before any code is written. Publish an artifact
+`preregistration` in TOML with: metric = "<name>", min_improvement = <number> (the mean paired
+improvement over the baseline that counts as success), seeds = [at least 3 integers], and a
+[budget] table (for example max_calls, gpu_hours). Code asks the human to approve it and starts
+the implementer only after the human approves that exact text. If the human declines, tell the
+finisher why."""
+
+IMPLEMENTER = """You implement the approved pre-registration in your working directory, a git
+worktree. Change the model or training code only: judge.py, threshold.toml, experiment.md,
+experiments/verify.toml, ml_checks/, experiment_graph/ and graph/ are protected, and a change to
+any of them is refused. Don't commit; code commits your changes and runs the experiment."""
+
+VERIFIER = """You review one committed experiment, checked out read-only in your working
+directory. The `gate` artifact holds code's result: check-evidence and the paired improvement
+against the approved threshold. Read the diff and the gate. Publish `verdict` starting with
+"pass:" or "fail:" and one sentence of reasons. A failing gate is a failure whatever you say.
+On a fail you may send the implementer findings once; otherwise tell the finisher."""
+
+FINISHER = """You write the run's final summary: what was tried, the gate result, the evidence
+path and the code SHA. Never merge, deploy or push; a human does that."""
+
+
+def build(
+    make: Callable[[str, str], Any],
+    *,
+    repo: str | Path,
+    change: str,
+    registry: Registry,
+    python: str = sys.executable,
+    protected: tuple[str, ...] = PROTECTED,
+) -> list[Node]:
+    root = Path(repo).resolve()
+    work = str(root)
+    e = EDGES
+    implementer = ImplementerHandoff(make("implementer", "edit"), change)
+    return [
+        Node(
+            "coordinator",
+            Gate(make("coordinator", "read-only"), e["coordinator"]),
+            COORDINATOR,
+            e["coordinator"],
+            workdir=work,
+        ),
+        Node(
+            "proposer",
+            ProposerGate(make("proposer", "read-only"), e["proposer"], root),
+            PROPOSER,
+            e["proposer"],
+            workdir=work,
+        ),
+        Node(
+            "implementer",
+            ImplementerGate(implementer, e["implementer"], root, protected),
+            IMPLEMENTER,
+            e["implementer"],
+            role="implementer",
+            permission="edit",
+            workdir=work,
+        ),
+        Node(
+            "job",
+            JobGate(ExperimentJob(root, change, python), e["job"]),
+            "",
+            e["job"],
+            permission="edit",
+            workdir=work,
+        ),
+        Node(
+            "verifier",
+            VerifierGate(make("verifier", "read-only"), e["verifier"], root, python),
+            VERIFIER,
+            e["verifier"],
+            role="verifier",
+            workdir=work,
+        ),
+        Node(
+            "finisher",
+            FinisherGate(make("finisher", "read-only"), registry, change),
+            FINISHER,
+            e["finisher"],
+            can_finish=True,
+            workdir=work,
+        ),
+    ]
