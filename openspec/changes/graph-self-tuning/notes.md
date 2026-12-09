@@ -7,9 +7,10 @@
 - [masked-failure] Review of the first implementation (blocker 2): rewards counted only finished runs, so a run stopped by the budget, a dead letter or the watchdog vanished instead of counting against its implementer → `metrics.planned_runs` lists every run in the routing table, and an unfinished one is a failure; `test_unfinished_planned_runs_count_as_failures`.
 - [masked-failure] Review (blocker 1): `ablate` grouped finished runs only, so an arm whose runs all stopped was invisible, and an ablation arm with no normal arm beside it was "compared" with nothing → every planned arm is shown (planned and finished counts, pass rate over planned), the normal arm is always listed, and every arm, the normal one included, needs `MIN_RUNS` finished runs; `test_an_ablation_without_normal_runs_proposes_nothing`, `test_planned_runs_that_never_finished_are_shown_and_count_as_failed`.
 - [gate-trusts-agent] Review: the reward went to the vendor and model the implementer's runner reported → it goes to the implementer the routing plan chose; runs without a plan earn nothing; `test_the_reward_goes_to_the_planned_implementer_not_the_reported_one`.
-- [masked-failure] Review: a verifier call that didn't end `ok` could still supply a gate result → only an `ok` verifier call counts.
+- [masked-failure] Review: a verifier call that didn't end `ok` could still supply a gate result → only an `ok` verifier call counts; `test_a_verifier_call_that_did_not_end_ok_gives_no_gate_result` (added at wrap-up: the fix had no test until then).
 - [config] Review: one run could get two plans (two arms), a candidate could be listed twice, and `"Anthropic "` and `"anthropic"` were different vendors → `routing.record` refuses a second plan and `planned_runs` fails closed on one; `load_config` refuses duplicates; `same_vendor` compares case- and space-insensitively; `test_a_run_planned_twice_is_refused`, `test_duplicate_candidates_are_refused`, `test_vendor_spelling_doesnt_make_a_verifier_independent`.
 - [unstated-mechanism] Review: the design didn't say whether ablation runs feed the routing reward → they don't (a component was off), stated in `rewards` and the spec; `test_ablation_runs_earn_no_reward`. And a gate pass with an agent "fail" is a pass for routing, now tested: `test_gate_pass_with_an_agent_fail_is_a_pass`.
+- [platform] Windows CI failed at `0c260dc` and `8bf432e`: the conflict-marker lint opened every path `git ls-files` lists, and the tracked symlink `.claude/skills/openspec` is a directory in the Windows checkout, so it raised `PermissionError` → the lint reads only regular tracked files (index mode 100644 or 100755); `test_the_conflict_lint_reads_only_regular_files` (with every tracked name selected: `assert ['link', 'skills/a.md'] == ['skills/a.md']`).
 
 ## Proofs that checks fail
 
@@ -17,6 +18,7 @@
 
 - Each review fix has a mutant in `tests/mutants.toml`, re-proven in CI by `tests/test_mutants.py`: counting only finished runs, rewarding ablation runs, dropping the always-present normal arm, allowing a second plan, and comparing vendors verbatim. Each mutant makes its named test fail (`14 passed` for the harness, 5 of them this change's).
 
+- `test_a_verifier_call_that_did_not_end_ok_gives_no_gate_result`, with the `outcome == "ok"` condition removed from `metrics.finished_runs`: `AssertionError: assert {('A', 'a1'): (1, 0)} == {('A', 'a1'): (0, 1)}` (a rejected verifier call's `pass` became a reward). It is a mutant in `tests/mutants.toml` too.
 - `test_unreached_verifier_is_a_failed_gate`, with a finished run counted as passed unless its gate said `fail`: `FAILED tests/graph/test_metrics.py::test_unreached_verifier_is_a_failed_gate` (a leaky run that never reached the verifier would count as a pass).
 - `test_metrics_from_run_records` first asserted 2 verifier calls; the unfinished run reaches the verifier too, so 3 is right. That was a test mistake, not a code mistake.
 

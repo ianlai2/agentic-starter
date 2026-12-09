@@ -31,6 +31,7 @@ class FakeRun:
     mean_improvement: float = 0.3
     tokens: int = 100
     refusals: int = 0  # invalid_action calls by the implementer before its ok call
+    verifier_outcome: str = "ok"  # how the verifier call ended (a rejected call keeps its fields)
     run_id: str = ""
 
 
@@ -76,7 +77,9 @@ def write_runs(path: Path, runs: Iterable[FakeRun]) -> list[str]:
             if run.gate is not None:
                 verdict = "pass" if run.gate == "pass" and run.agent_verdict == "pass" else "fail"
                 call(
-                    "verifier", meta={"sha": "e" * 40, "gate_result": run.gate, "verdict": verdict}
+                    "verifier",
+                    run.verifier_outcome,
+                    {"sha": "e" * 40, "gate_result": run.gate, "verdict": verdict},
                 )
             if run.finished:
                 call("finisher")

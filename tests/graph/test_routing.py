@@ -147,6 +147,14 @@ def test_gate_pass_with_an_agent_fail_is_a_pass(tmp_path: Path) -> None:
     assert routing.rewards(db) == {("A", "a1"): (1, 0)}
 
 
+def test_a_verifier_call_that_did_not_end_ok_gives_no_gate_result(tmp_path: Path) -> None:
+    """A rejected verifier call still carries the fields it was given; its `pass` must not
+    reach the reward (review: only an `ok` verifier call counts)."""
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), verifier_outcome="invalid_action")])
+    assert routing.rewards(db) == {("A", "a1"): (0, 1)}
+
+
 def test_ablation_runs_earn_no_reward(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     write_planned(db, [FakeRun(implementer=("A", "a1"), gate="fail")] * 3, arm="no-skill-x")

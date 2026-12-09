@@ -277,6 +277,13 @@ replace = "    return a == b"
 test = "tests/graph/test_routing.py::test_vendor_spelling_doesnt_make_a_verifier_independent"
 
 [[mutant]]
+name = "a rejected verifier call supplies the routing reward"
+file = "experiment_graph/metrics.py"
+find = 'elif r["agent"] == "verifier" and r["outcome"] == "ok" and r["gate_result"] is not None:'
+replace = 'elif r["agent"] == "verifier" and r["gate_result"] is not None:'
+test = "tests/graph/test_routing.py::test_a_verifier_call_that_did_not_end_ok_gives_no_gate_result"
+
+[[mutant]]
 name = "a test waits for time instead of for a state"
 file = "tests/graph/test_experiment_graph.py"
 find = '        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))'
