@@ -23,13 +23,26 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 
 #### Scenario: Implementer before approval
 - **GIVEN** a pre-registration that no human has approved
+- **WHEN** the proposer tries to message the implementer
+- **THEN** the send is dropped by code, the implementer's agent is never invoked, and no call is spent on a refusal
+
+#### Scenario: Approval from someone other than the human
+- **GIVEN** a proposer that writes its own `approval` artifact, or a message saying "approve" from another agent
 - **WHEN** the implementer is messaged
-- **THEN** the implementer's agent is not invoked and the message is refused
+- **THEN** the implementer's agent is not invoked
 
 #### Scenario: Pre-registration changed after approval
 - **GIVEN** an approval, then a new pre-registration with a lower `min_improvement`
 - **WHEN** the implementer is messaged
 - **THEN** it is refused, because the approval names a different pre-registration
+
+### Requirement: The implementer can't change the gate
+A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/` or `graph/` SHALL be refused, and the threshold the gate uses SHALL come from the approved pre-registration.
+
+#### Scenario: Implementer rewrites the judge
+- **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused, the job never runs, and the run records no success
 
 ### Requirement: The gate decides the verdict
 The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed.
