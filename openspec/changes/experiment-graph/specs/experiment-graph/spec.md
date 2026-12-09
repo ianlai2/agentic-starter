@@ -53,7 +53,7 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 - **THEN** the handoff is refused, the job never runs, and the run records no success
 
 ### Requirement: The gate decides the verdict
-The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed.
+The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric and bar. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed.
 
 #### Scenario: Clean experiment end to end
 - **GIVEN** the toy experiment and scripted agents that follow their instructions
@@ -74,6 +74,16 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **GIVEN** a graph built without `threshold.toml` among the protected paths, and an implementer that lowers `min_improvement` in its commit
 - **WHEN** the verifier's gate runs `check-evidence`
 - **THEN** it refuses, because the pre-registration changed in the commit that produced the results, and the run finishes with FAIL
+
+#### Scenario: Implementer weakens the baseline or changes the data
+- **GIVEN** an approved pre-registration and an implementer that makes the baseline in `train.py` worse, or drops rows from the data
+- **WHEN** the verifier's gate runs
+- **THEN** `check-evidence` alone would pass, but the gate's base binding fails, the recorded verdict is `fail`, and the registry has no row
+
+#### Scenario: A module planted in the checkout
+- **GIVEN** an implementer that commits a `json.py` that makes `check-evidence` exit 0
+- **WHEN** the job and the verifier's gate run the kit
+- **THEN** the kit imports the real module, not the planted one
 
 ### Requirement: reflect only proposes
 `reflect` SHALL write a new proposed OpenSpec change, `openspec/changes/reflect-<date>/` (a `proposal.md` summarising refusals, failed gates and verdicts from the run records and registry, and an `.openspec.yaml` with `skip_specs: true` so it validates before a human adds deltas), and SHALL NOT create or edit any other file. With nothing to reflect on it SHALL write nothing. It never overwrites an earlier reflect change.

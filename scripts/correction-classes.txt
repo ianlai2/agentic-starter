@@ -17,3 +17,4 @@ artifact — generated or build output committed to git
 supply-chain — dependencies or CI actions that can change under you (unpinned versions, mutable tags)
 prereg-order — a threshold, metric or seed set fixed after seeing results, or committed with them
 ci-cost — CI that spends runner minutes it doesn't need (no cancel of superseded runs, the full matrix on drafts or docs-only commits, jobs without a timeout)
+gate-trusts-agent — a gate that reads, imports or runs something the agent it gates can write (files in its commit, the import path, self-reported fields)

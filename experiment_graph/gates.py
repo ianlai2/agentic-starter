@@ -398,6 +398,29 @@ def job_env(python: str) -> dict[str, str]:
     return env
 
 
+def trusted_python(
+    python: str, trusted: Path, module: str, *args: str
+) -> tuple[list[str], dict[str, str]]:
+    """argv and env to run `python -m <module>` with code from the trusted project tree.
+
+    The only way the graph launches Python (`test_gates_launch_python_only_from_the_trusted_tree`
+    enforces it). `-P` keeps the current directory and the script directory off
+    `sys.path`, the run starts in the trusted tree, and that tree is on `PYTHONPATH`,
+    so a module the implementer committed (a `json.py`, say) can't replace the
+    standard library or the kit. The checkout under test is only ever an argument.
+    """
+    env = job_env(python)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(trusted), env.get("PYTHONPATH")) if p)
+    return [python, "-P", "-m", module, *args], env
+
+
+def kit(
+    python: str, trusted: Path, step: str, checkout: Path, *args: str
+) -> tuple[list[str], dict[str, str]]:
+    """`ml_checks.verify <step>` on `checkout`, with the kit from `trusted`."""
+    return trusted_python(python, trusted, "ml_checks.verify", step, *args, "--root", str(checkout))
+
+
 class ExperimentJob:
     """Code, not an agent: runs verify at the handoff SHA and commits the evidence on top."""
 
@@ -420,10 +443,11 @@ class ExperimentJob:
             _git(self.repo, "worktree", "remove", "--force", str(path))
         _git(self.repo, "worktree", "add", "--detach", str(path), sha)
         for step in VERIFY_STEPS:
+            argv, env = kit(self.python, self.repo, step, path)
             r = run_tree(
-                [self.python, "-m", "ml_checks.verify", step],
-                cwd=str(path),
-                env=job_env(self.python),
+                argv,
+                cwd=str(self.repo),
+                env=env,
                 timeout=self.timeout,
                 cancelled=ctx.cancelled,
                 cap=64 * 1024,
@@ -485,7 +509,10 @@ class VerifierGate(Gate):
         if prereg_text is None or approved(inp.artifacts) is None:
             raise PreconditionMissing("the approval is not for the current pre-registration")
         checkout = Worktrees(self.repo).verifier(str(evidence["evidence_sha"]))
-        gate = self._gate(checkout, evidence, parse_preregistration(prereg_text), ctx)
+        approval = approved(inp.artifacts) or {}
+        gate = self._gate(
+            checkout, evidence, parse_preregistration(prereg_text), ctx, str(approval["base"])
+        )
         shown = dataclasses.replace(inp, artifacts={**inp.artifacts, GATE: json.dumps(gate)})
         res = self.inner.run(shown, dataclasses.replace(ctx, workdir=str(checkout)))
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
@@ -517,24 +544,45 @@ class VerifierGate(Gate):
         return RunResult(action, meta)
 
     def _gate(
-        self, checkout: Path, evidence: dict[str, Any], prereg: Preregistration, ctx: RunContext
+        self,
+        checkout: Path,
+        evidence: dict[str, Any],
+        prereg: Preregistration,
+        ctx: RunContext,
+        base: str,
     ) -> dict:  # type: ignore[type-arg]
         gate: dict[str, Any] = {"sha": evidence["evidence_sha"], "code_sha": evidence["code_sha"]}
+        argv, env = kit(self.python, self.repo, "check-evidence", checkout, str(evidence["path"]))
         r = run_tree(
-            [self.python, "-m", "ml_checks.verify", "check-evidence", str(evidence["path"])],
-            cwd=str(checkout),
-            env=job_env(self.python),
+            argv,
+            cwd=str(self.repo),
+            env=env,
             timeout=self.timeout,
             cancelled=ctx.cancelled,
             cap=64 * 1024,
         )
         gate["check_evidence"] = "pass" if r.returncode == 0 and not r.timed_out else "fail"
         gate["check_evidence_output"] = (r.stdout + r.stderr).strip()[-1500:]
+        # The data, the baseline and the committed pre-registration are the approved
+        # base commit's: re-run the baseline there, from the trusted tree (bind.py).
+        trusted = Worktrees(self.repo).verifier(base)
+        argv, env = trusted_python(
+            self.python, self.repo, "experiment_graph.bind",
+            "--base", str(trusted), "--evidence", str(checkout / str(evidence["path"])),
+            "--metric", prereg.metric, "--min-improvement", repr(prereg.min_improvement),
+            "--seeds", *map(str, prereg.seeds),
+        )  # fmt: skip
+        r = run_tree(
+            argv, cwd=str(self.repo), env=env, timeout=self.timeout, cancelled=ctx.cancelled,
+            cap=64 * 1024,
+        )  # fmt: skip
+        gate["bound_to_base"] = "pass" if r.returncode == 0 and not r.timed_out else "fail"
+        gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         try:
             data = json.loads((checkout / str(evidence["path"])).read_text(encoding="utf-8"))
             mean, diffs = paired_improvement(data if isinstance(data, dict) else {}, prereg)
-        except (OSError, ValueError) as err:
-            gate.update(judge="fail", judge_output=str(err))
+        except Exception as err:  # malformed evidence fails the gate, never crashes it
+            gate.update(judge="fail", judge_output=f"{type(err).__name__}: {err}")
         else:
             ok = mean >= prereg.min_improvement
             gate.update(
@@ -548,9 +596,8 @@ class VerifierGate(Gate):
                     f" vs min_improvement {prereg.min_improvement}"
                 ),
             )
-        gate["result"] = (
-            "pass" if gate["check_evidence"] == "pass" and gate["judge"] == "pass" else "fail"
-        )
+        parts = ("check_evidence", "bound_to_base", "judge")
+        gate["result"] = "pass" if all(gate[k] == "pass" for k in parts) else "fail"
         return gate
 
 

@@ -1,0 +1,142 @@
+"""bind: is the evidence about the approved base commit's data and baseline?
+
+    python -P -m experiment_graph.bind --base <checkout> --evidence <evidence.json>
+        --metric accuracy --seeds 3 4 5
+
+The implementer can edit any file the gate doesn't protect, including the baseline's
+code and the data. So the verifier gate runs this from the trusted project tree,
+against a read-only checkout of the commit the human approved (`--base`):
+
+- the evidence's ``data_hash`` must equal the hash of the data that ``verify.toml``
+  at the base lists, as it is at the base;
+- the baseline command from the base's ``verify.toml``, run at the base, must give
+  the evidence's baseline value of the metric for every seed.
+
+Exit 0 when both hold; otherwise exit 1 with one problem per line. It fails closed:
+evidence it can't read, or a base without a baseline, is a problem, not a pass.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+from typing import Any, TypeGuard
+
+from ml_checks import verify
+
+TOLERANCE = 1e-9  # the same seed at the same commit must give the same baseline
+
+
+def _finite(v: object) -> TypeGuard[float]:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _committed_preregistration(base: Path, prereg: list[str], metric: str, bar: float) -> list[str]:
+    """The approved text's metric and bar must match the TOML pre-registration files
+    committed at the base (e.g. threshold.toml, which the project's judge reads)."""
+    found = []
+    for rel in prereg:
+        if not rel.endswith(".toml"):
+            continue
+        try:
+            committed = tomllib.loads((base / rel).read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as err:
+            found.append(f"pre-registration {rel} at the approved base can't be read: {err}")
+            continue
+        if "metric" in committed and committed["metric"] != metric:
+            found.append(
+                f"{rel} at the approved base says metric {committed['metric']!r},"
+                f" the approved text {metric!r}"
+            )
+        if "min_improvement" in committed and committed["min_improvement"] != bar:
+            found.append(
+                f"{rel} at the approved base says min_improvement {committed['min_improvement']!r},"
+                f" the approved text {bar!r}"
+            )
+    return found
+
+
+def problems(
+    base: Path,
+    evidence: Any,
+    metric: str,
+    seeds: list[int],
+    scratch: Path,
+    bar: float | None = None,
+) -> list[str]:
+    if not isinstance(evidence, dict):
+        return ["the evidence is not a JSON object"]
+    try:
+        settings = verify.load_settings(base)
+        data_hash = verify._hash_paths(base, settings.data)
+    except verify.VerifyError as err:
+        return [f"can't read the approved base's settings or data: {err}"]
+    found = (
+        []
+        if bar is None
+        else _committed_preregistration(base, settings.preregistration, metric, bar)
+    )
+    if evidence.get("data_hash") != data_hash:
+        found.append(
+            "the evidence's data hash differs from the data at the approved base commit:"
+            " the data was changed after approval"
+        )
+    if not settings.baseline:
+        return [*found, "verify.toml at the approved base has no baseline command"]
+    recorded = (evidence.get("baseline") or {}).get("per_seed")
+    if not isinstance(recorded, dict):
+        return [*found, "the evidence has no per-seed baseline"]
+    for seed in seeds:
+        try:
+            out = verify._seed_metrics(
+                base,
+                settings.baseline,
+                seed,
+                scratch / f"baseline-seed-{seed}.json",
+                settings.run_timeout,
+                "baseline at the approved base",
+            )
+        except (verify.VerifyError, ValueError) as err:
+            found.append(f"the baseline didn't run at the approved base (seed {seed}): {err}")
+            continue
+        row = recorded.get(str(seed))
+        want, got = out.get(metric), row.get(metric) if isinstance(row, dict) else None
+        if not (_finite(want) and _finite(got) and abs(want - got) <= TOLERANCE):
+            found.append(
+                f"seed {seed}: the evidence's baseline {metric} is {got!r}, but the baseline"
+                f" at the approved base gives {want!r}: the baseline was changed after approval"
+            )
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m experiment_graph.bind", description=__doc__)
+    parser.add_argument("--base", required=True, type=Path, help="checkout of the approved base")
+    parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("--metric", required=True)
+    parser.add_argument("--seeds", required=True, type=int, nargs="+")
+    parser.add_argument("--min-improvement", type=float, help="the approved threshold")
+    args = parser.parse_args(argv)
+    try:
+        evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        print(f"✗ can't read the evidence: {err}")
+        return 1
+    with tempfile.TemporaryDirectory() as scratch:
+        found = problems(
+            args.base, evidence, args.metric, args.seeds, Path(scratch), args.min_improvement
+        )
+    for problem in found:
+        print(f"✗ {problem}")
+    if not found:
+        print("✓ the evidence used the approved base's data and baseline")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
