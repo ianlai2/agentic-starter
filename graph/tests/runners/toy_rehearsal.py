@@ -76,13 +76,24 @@ SCRIPT = {
 }
 
 
-def rehearsal():
+def rehearsal(replay_run_1: bool = False):
     d = Path(tempfile.mkdtemp(prefix="toy-rehearsal-"))
+    script = dict(SCRIPT)
+    if replay_run_1:
+        # The first real run's opening move, verbatim: it messaged implementer and verifier at once (C23).
+        first = json.loads((FIX / "claude" / "real_run1_coordinator.json").read_text(encoding="utf-8"))
+        script["coordinator"] = [{"action": json.loads(first["result"])}, *SCRIPT["coordinator"]]
+    return build(replayed(script, d, TEST_COMMAND))
+
+
+def replayed(script: dict, d: Path, test_command: str):
+    """`make(agent, permission)` for build(): each agent is the real HeadlessRunner over the replay fake,
+    which answers its n-th call with script[agent][n] (and writes that step's files first)."""
     template = json.loads((FIX / "claude" / "ok_action.json").read_text(encoding="utf-8"))
 
     def make(agent: str, permission: str) -> HeadlessRunner:
         seq = []
-        for n, step in enumerate(SCRIPT[agent]):
+        for n, step in enumerate(script[agent]):
             reply = {
                 **template,
                 "result": json.dumps(step["action"]),
@@ -94,6 +105,11 @@ def rehearsal():
         sc = d / f"{agent}.json"
         sc.write_text(json.dumps({"seq": seq}), encoding="utf-8")
         exe = [sys.executable, str(REPLAY), str(sc), str(d / f"{agent}.calls.jsonl")]
-        return HeadlessRunner("claude-cli", "sonnet", permission, exe=exe, test_command=TEST_COMMAND)
+        return HeadlessRunner("claude-cli", "sonnet", permission, exe=exe, test_command=test_command)
 
-    return build(make)
+    return make
+
+
+def rehearsal_of_run_1():
+    """Run 1's coordinator opening, replayed against today's graph: refused once, then the pipeline."""
+    return rehearsal(replay_run_1=True)

@@ -26,4 +26,5 @@
 
 ## 6. Verification
 
-- [ ] 6.1 Re-vendor at upstream's verifier-handoff fix once it is green; record the SHA. Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas recorded in the PR.
+- [x] 6.0 Re-vendor at `aa0732e` (green, recorded in `vendor/graph.json`); drop gate checks that duplicate upstream's `requires`.
+- [ ] 6.1 Re-vendor at upstream's `runner-containment` fix once it is green; record the SHA. Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas recorded in the PR.

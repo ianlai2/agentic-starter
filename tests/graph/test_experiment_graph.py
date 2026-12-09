@@ -22,9 +22,9 @@ import pytest
 from agentgraph.core import (
     HUMAN,
     AgentInput,
-    InvalidAction,
     Limits,
     Orchestrator,
+    PreconditionMissing,
     RunContext,
     RunResult,
 )
@@ -432,8 +432,31 @@ def test_each_reserved_key_has_one_writer(toy: Project, tmp_path: Path) -> None:
     assert run.row["status"] == "done", run.result
 
 
-def test_gate_with_no_evidence_fails(toy: Project, tmp_path: Path) -> None:
+def test_gate_with_no_evidence_fails(tmp_path: Path) -> None:
+    """agentgraph refuses to invoke the verifier, or accept a message to it, without
+    evidence: the gate declares what it needs (upstream's precondition gate, C23)."""
+    from agentgraph.core.orchestrator import _missing
+
+    nodes = {
+        n.name: n
+        for n in build(
+            lambda a, p: Agent(verifier("pass")),
+            repo=tmp_path,
+            change="c",
+            registry=Registry(tmp_path / "runs.db"),
+        )
+    }
     approval = json.dumps({"digest": gates.digest(PREREG), "base": "0" * 40, "by": HUMAN})
+    board = {"preregistration": PREREG, "approval": approval}
+    assert "'evidence' is missing" in _missing(nodes["verifier"], board)
+    assert "'handoff' is missing" in _missing(nodes["job"], board)
+    assert "'approval' is missing" in _missing(nodes["implementer"], {})
+    evidence = {"code_sha": "a" * 40, "evidence_sha": "b" * 40, "path": "p", "branch": "b"}
+    assert _missing(nodes["verifier"], {**board, "evidence": json.dumps(evidence)}) == ""
+
+
+def test_stale_approval_is_a_precondition_not_a_retry(toy: Project, tmp_path: Path) -> None:
+    approval = json.dumps({"digest": gates.digest("an older text"), "base": "0" * 40, "by": HUMAN})
     gate = gates.VerifierGate(Agent(verifier("pass")), EDGES["verifier"], toy.root, sys.executable)
     inp = AgentInput(
         run_id="r",
@@ -441,9 +464,59 @@ def test_gate_with_no_evidence_fails(toy: Project, tmp_path: Path) -> None:
         agent="verifier",
         system="",
         inbox=[{"from": "job", "content": "evidence is committed"}],
-        artifacts={"preregistration": PREREG, "approval": approval},
+        artifacts={"preregistration": PREREG, "approval": approval, "evidence": "{}"},
         can_message=EDGES["verifier"],
         can_finish=False,
     )
-    with pytest.raises(InvalidAction, match="no evidence"):
+    with pytest.raises(PreconditionMissing, match="current pre-registration"):
         gate.run(inp, RunContext(run_id="r", agent="verifier"))
+
+
+# --- gates upstream doesn't hold yet (ianlai2/agentgraph#1, runner-containment) ------
+
+
+def test_same_vendor_verifier_is_refused(tmp_path: Path) -> None:
+    """The vendor check upstream is keyed on node roles and reads `runner.vendor`, so
+    the graph must label both roles and every gate must pass the agent's vendor on."""
+    nodes = build(
+        lambda agent, permission: Agent(finisher, vendor="same"),
+        repo=tmp_path,
+        change="c",
+        registry=Registry(tmp_path / "runs.db"),
+    )
+    roles = {n.role: n.name for n in nodes if n.role}
+    assert roles == {"implementer": "implementer", "verifier": "verifier"}, roles
+    with pytest.raises(ValueError, match="different vendor"):
+        Orchestrator(nodes, str(tmp_path / "mailbox.db"), Limits())
+    allowed = Limits(allow_same_vendor=True)
+    Orchestrator(nodes, str(tmp_path / "mailbox2.db"), allowed)  # the explicit override
+    distinct = build(
+        lambda agent, permission: Agent(finisher, vendor=f"v-{agent}"),
+        repo=tmp_path,
+        change="c",
+        registry=Registry(tmp_path / "runs.db"),
+    )
+    seen = {n.name: getattr(n.runner, "vendor", None) for n in distinct}
+    assert seen == {name: ("local" if name == "job" else f"v-{name}") for name in seen}, seen
+    Orchestrator(distinct, str(tmp_path / "mailbox3.db"), Limits())
+
+
+def test_only_the_finisher_ends_a_run(toy: Project, tmp_path: Path) -> None:
+    """Upstream accepts `final` from any node that may finish; here only the finisher
+    can, and its PASS needs a passing gate, so an early `final` from anyone is dropped."""
+    project = copy_project(toy, tmp_path / "p")
+
+    def claims(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+        def wrapped(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+            return {**fn(inp, ctx), "final": "PASS: done early"}
+
+        return wrapped
+
+    agents = {
+        name: (fn if name == "finisher" else claims(fn)) for name, fn in cooperative().items()
+    }
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert run.row["status"] == "done", run.result
+    assert "done early" not in run.result, run.result
+    assert run.result.startswith("PASS"), run.result
+    assert len(run.agents["finisher"].calls) == 1

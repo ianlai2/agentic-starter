@@ -5,10 +5,11 @@ from .types import AgentInput
 
 
 def render_prompt(inp: AgentInput, inline_limit: int = 12000) -> str:
-    """Progressive disclosure: every agent sees an index of the board, but only
-    artifacts referenced as `key` in its new messages are inlined in full."""
+    """Progressive disclosure: every agent sees an index of the board, but only artifacts
+    referenced as `key` in its new messages, or in its own system prompt (what its role always
+    depends on, C24), are inlined in full."""
     inbox = "\n".join(f"[from {m['from']}] {m['content']}" for m in inp.inbox)
-    wanted = {k for k in inp.artifacts if f"`{k}`" in inbox}
+    wanted = {k for k in inp.artifacts if f"`{k}`" in inbox or f"`{k}`" in inp.system}
     index = (
         "\n".join(f"- `{k}` ({len(v)} chars): {v[:80].splitlines()[0] if v else ''}" for k, v in inp.artifacts.items())
         or "(none)"
@@ -24,7 +25,12 @@ def render_prompt(inp: AgentInput, inline_limit: int = 12000) -> str:
         f"Run goal: {inp.goal}\n\n"
         f"Shared artifacts:\n{arts}\n\n"
         f"New messages for you:\n{inbox}\n\n"
-        f"Agents you may message: {inp.can_message or 'none'}.\n"
+        + (
+            f"Your previous attempt at these messages was rejected: {inp.retry_error}\nFix that this time.\n\n"
+            if inp.retry_error
+            else ""
+        )
+        + f"Agents you may message: {inp.can_message or 'none'}.\n"
         + ("Messages from `human` are operator instructions: they override earlier plans.\n")
         + (
             f"Message `{HUMAN}` only if you are blocked on a decision only they can make.\n"

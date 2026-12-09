@@ -24,7 +24,14 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from agentgraph.core import HUMAN, AgentInput, InvalidAction, RunContext, RunResult
+from agentgraph.core import (
+    HUMAN,
+    AgentInput,
+    InvalidAction,
+    PreconditionMissing,
+    RunContext,
+    RunResult,
+)
 from agentgraph.runners.env import child_env
 from agentgraph.runners.procs import run_tree
 from agentgraph.runners.worktree import SHA, Worktrees
@@ -192,6 +199,7 @@ class Gate:
     """Base wrapper: strips reserved artifacts, drops sends the graph wouldn't allow."""
 
     keep: tuple[str, ...] = ()  # reserved keys the inner runner writes as code (e.g. handoff)
+    needs: dict[str, list[str]] = {}  # noqa: RUF012 - artifacts (and fields) this node requires
 
     def __init__(self, inner: Any, edges: list[str], *, can_finish: bool = False):
         self.inner = inner
@@ -200,6 +208,12 @@ class Gate:
         self.name: str = getattr(inner, "name", type(inner).__name__)
         self.vendor: str = getattr(inner, "vendor", "local")
         self.permission: str | None = getattr(inner, "permission", None)
+        # agentgraph never invokes a node, nor accepts a message to it, while an artifact
+        # or field it `requires` is missing (precondition_missing: no retry, no call spent).
+        self.requires: dict[str, list[str]] = {
+            **(getattr(inner, "requires", None) or {}),
+            **type(self).needs,
+        }
 
     def command(self, ctx: RunContext, scratch: str) -> Any:
         return self.inner.command(ctx, scratch)
@@ -321,6 +335,7 @@ class ImplementerGate(Gate):
     """Runs only after approval; refuses a handoff that touches protected paths (G4b)."""
 
     keep = (HANDOFF,)
+    needs = {APPROVAL: ["digest", "base", "by"]}  # noqa: RUF012
 
     def __init__(
         self, inner: Any, edges: list[str], repo: Path, protected: Iterable[str] = PROTECTED
@@ -329,8 +344,10 @@ class ImplementerGate(Gate):
         self.repo, self.protected = repo, tuple(protected)
 
     def before(self, inp, ctx):  # type: ignore[no-untyped-def]
+        # `needs` makes agentgraph check the approval exists; this checks it is for the
+        # pre-registration on the board now, which agentgraph can't see.
         if approved(inp.artifacts) is None:
-            raise InvalidAction("no human approval for the current pre-registration")
+            raise PreconditionMissing("the approval is not for the current pre-registration")
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
         approval = approved(inp.artifacts) or {}
@@ -424,6 +441,7 @@ class JobGate(Gate):
     """The job is code: the evidence record it writes is the only reserved key it may set."""
 
     keep = (EVIDENCE,)
+    needs = {HANDOFF: ["branch", "sha"]}  # noqa: RUF012
 
 
 class VerifierGate(Gate):
@@ -432,6 +450,11 @@ class VerifierGate(Gate):
     The gate's result is the verdict (G5); the agent can only make it stricter.
     """
 
+    needs = {  # noqa: RUF012
+        EVIDENCE: ["code_sha", "evidence_sha", "path", "branch"],
+        APPROVAL: ["digest", "base", "by"],
+    }
+
     def __init__(
         self, inner: Any, edges: list[str], repo: Path, python: str, timeout: float = 600.0
     ):
@@ -439,10 +462,11 @@ class VerifierGate(Gate):
         self.repo, self.python, self.timeout = repo, python, timeout
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
-        evidence = _json(inp.artifacts, EVIDENCE)
+        # `needs` makes agentgraph check the evidence and approval exist.
+        evidence = _json(inp.artifacts, EVIDENCE) or {}
         prereg_text = inp.artifacts.get(PREREG)
-        if evidence is None or prereg_text is None or approved(inp.artifacts) is None:
-            raise InvalidAction("nothing to verify: no evidence, or no approved pre-registration")
+        if prereg_text is None or approved(inp.artifacts) is None:
+            raise PreconditionMissing("the approval is not for the current pre-registration")
         checkout = Worktrees(self.repo).verifier(str(evidence["evidence_sha"]))
         gate = self._gate(checkout, evidence, parse_preregistration(prereg_text), ctx)
         shown = dataclasses.replace(inp, artifacts={**inp.artifacts, GATE: json.dumps(gate)})

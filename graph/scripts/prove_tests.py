@@ -101,7 +101,7 @@ MUTANTS = [
     Mutant(
         "never-dead-letter",
         "tests/core/test_retry.py::test_retries_exhausted_dead_letters",
-        [(ORC, "if token >= self.limits.max_attempts:", "if token >= self.limits.max_attempts + 100:")],
+        [(ORC, "if not retry or token >= self.limits.max_attempts:", "if token >= self.limits.max_attempts + 100:")],
     ),
     Mutant(
         "ignore-call-budget",
@@ -515,7 +515,130 @@ MUTANTS += [
     Mutant(
         "toy-graph-without-handoff",
         "tests/runners/test_toy_graph.py::test_rehearsal_of_the_real_run",
-        [(TOY, 'ImplementerHandoff(make("implementer", "edit"), CHANGE)', 'make("implementer", "edit")')],
+        [(TOY, 'ImplementerHandoff(make("implementer", "edit"), change)', 'make("implementer", "edit")')],
+    ),
+    # C23 graph-topology: a node's input is a precondition checked in code, never retried.
+    Mutant(
+        "send-to-a-node-without-its-input",
+        "tests/core/test_preconditions.py::test_a_send_to_a_node_whose_input_is_missing_is_rejected_by_name",
+        [(ORC, "if missing := _missing(target, board):", 'if missing := "":')],
+    ),
+    Mutant(
+        "precondition-ignores-missing-fields",
+        "tests/core/test_preconditions.py::test_a_send_to_a_node_whose_input_is_missing_is_rejected_by_name",
+        [
+            (
+                ORC,
+                "if absent := [f for f in fields if not (isinstance(doc.get(f), str) and doc[f])]:",
+                "if absent := []:",
+            )
+        ],
+    ),
+    Mutant(
+        "node-invoked-without-its-input",
+        "tests/core/test_preconditions.py::test_a_node_is_never_invoked_without_its_input_and_no_call_is_spent",
+        [(ORC, "if missing := _missing(node, arts):", 'if missing := "":')],
+    ),
+    Mutant(
+        "missing-input-retried-before-the-call",
+        "tests/core/test_preconditions.py::test_a_node_is_never_invoked_without_its_input_and_no_call_is_spent",
+        [(ORC, "fence, err, retry=False)", "fence, err, retry=True)")],
+    ),
+    Mutant(
+        "missing-input-retried-after-the-call",
+        "tests/core/test_preconditions.py::test_a_runner_that_finds_its_input_missing_is_not_retried",
+        [(ORC, "retry=outcome != PreconditionMissing.outcome)", "retry=True)")],
+    ),
+    Mutant(
+        "retry-not-told-why",
+        "tests/core/test_preconditions.py::test_a_retry_is_told_why_the_previous_attempt_was_rejected",
+        [(ORC, '"\\n".join(dict.fromkeys(m["error"] for m in batch if m["error"])),', '"",')],
+    ),
+    Mutant(
+        "prompt-hides-the-retry-error",
+        "tests/core/test_preconditions.py::test_a_retry_is_told_why_the_previous_attempt_was_rejected",
+        [("agentgraph/core/prompt.py", "if inp.retry_error", "if False")],
+    ),
+    Mutant(
+        "verifier-declares-no-input",
+        "tests/runners/test_handoff.py::test_the_verifier_declares_the_handoff_it_needs",
+        [(HANDOFF_, '= {HANDOFF: ["branch", "sha"]}', "= {}")],
+    ),
+    Mutant(
+        "missing-handoff-is-retryable",
+        "tests/runners/test_handoff.py::test_verifier_refuses_a_bad_handoff_before_checking_anything_out",
+        [
+            (
+                HANDOFF_,
+                'raise PreconditionMissing(f"no {HANDOFF!r} artifact',
+                'raise InvalidAction(f"no {HANDOFF!r} artifact',
+            )
+        ],
+    ),
+    Mutant(
+        "verifier-prompt-hides-the-gate",
+        "tests/runners/test_handoff.py::test_verifier_runs_the_test_gate_itself_and_shows_the_agent",
+        [(HANDOFF_, "inbox=[note, *inp.inbox]", "inbox=inp.inbox")],
+    ),
+    Mutant(
+        "role-prompt-dependencies-not-inlined",
+        "tests/runners/test_toy_graph.py::test_every_role_sees_in_full_the_artifacts_its_decision_depends_on",
+        [("agentgraph/core/prompt.py", ' or f"`{k}`" in inp.system}', "}")],
+    ),
+    Mutant(
+        "serve-ignores-the-call-budget",
+        "tests/cli/test_serve.py::test_serve_takes_a_call_budget",
+        [(CLI, "limits.max_calls = args.max_calls", "pass")],
+    ),
+    Mutant(
+        "dogfood-runs-without-a-clone",
+        "tests/runners/test_dogfood_graph.py::test_the_dogfood_graph_needs_a_clone",
+        [("agentgraph/examples/dogfood_graph.py", "    if not workdir:", "    if False:")],
+        platform="posix",  # the dogfood tests skip on Windows (the gate runs through sh)
+    ),
+    Mutant(
+        "dogfood-gate-runs-the-wrong-test",
+        "tests/runners/test_dogfood_graph.py::test_rehearsal_of_the_dogfood_run",
+        [
+            (
+                "agentgraph/examples/dogfood_graph.py",
+                "-p no:cacheprovider {TEST}",
+                "-p no:cacheprovider graph/no_such_test.py",
+            )
+        ],
+        platform="posix",  # the dogfood tests skip on Windows (the gate runs through sh)
+    ),
+    Mutant(
+        "readme-example-drops-the-result",
+        "tests/test_readme_graph.py::test_readme_example_runs_and_ends_done",
+        [("README.md", 'print(result["status"], result["result"])', 'print(result["status"])')],
+    ),
+    Mutant(
+        "stop-during-cleanup-drops-the-record",
+        "tests/core/test_run_records.py::test_a_stop_during_call_cleanup_still_records_the_call",
+        [
+            (
+                ORC,
+                "            except asyncio.CancelledError:  # stopped while winding down",
+                "            except ZeroDivisionError:  # stopped while winding down",
+            )
+        ],
+    ),
+    Mutant(
+        "stop-after-apply-drops-the-final",
+        "tests/core/test_run_records.py::test_a_stop_during_call_cleanup_still_records_the_call",
+        [(ORC, 'if stopping and outcome != "ok":', "if stopping:")],
+    ),
+    Mutant(
+        "coordinator-can-wake-the-verifier",
+        "tests/runners/test_toy_graph.py::test_only_the_implementer_can_wake_the_verifier",
+        [
+            (
+                TOY,
+                'COORDINATOR, ["implementer"], can_finish=True',
+                'COORDINATOR, ["implementer", "verifier"], can_finish=True',
+            )
+        ],
     ),
 ]
 
