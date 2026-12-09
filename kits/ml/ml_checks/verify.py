@@ -341,13 +341,13 @@ def _summary(per_seed: dict[str, dict[str, float]]) -> dict[str, dict[str, float
     return out
 
 
-def repeated_seeds(seeds: list[int]) -> list[int]:
+def _repeated_seeds(seeds: list[int]) -> list[int]:
     """Seeds listed more than once: each seed is one pair, so a repeat would count twice."""
     return sorted({s for s in seeds if seeds.count(s) > 1})
 
 
 def _require_seeds(settings: Settings) -> None:
-    for seed in repeated_seeds(settings.seeds):
+    for seed in _repeated_seeds(settings.seeds):
         raise VerifyError(
             f"{CONFIG_PATH}: seed {seed} is listed more than once; each seed is one paired run,"
             " so list every seed once"
@@ -550,7 +550,7 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     if not isinstance(seeds, list) or any(type(s) is not int for s in seeds):
         problems.append(f"seeds must be a list of integers, got {seeds!r}")
         seeds = [s for s in seeds if type(s) is int] if isinstance(seeds, list) else []
-    problems += [f"seed {s} is listed more than once" for s in repeated_seeds(seeds)]
+    problems += [f"seed {s} is listed more than once" for s in _repeated_seeds(seeds)]
     if seeds and len(set(seeds)) < MIN_SEEDS:
         problems.append(f"only {len(set(seeds))} seeds; at least {MIN_SEEDS} required")
     per_seed = (data.get("metrics") or {}).get("per_seed") or {}
