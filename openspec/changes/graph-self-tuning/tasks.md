@@ -28,9 +28,9 @@
 ## 6. Open from steering's batch-4 review (not started; each needs a test seen failing first)
 
 - [x] 6.1 Defect 3, location: routing refuses a registry inside any git work tree (`test_a_registry_inside_a_git_work_tree_is_refused`).
-- [ ] 6.1b Defect 3, integrity: routing reads only rows the gate wrote, with an integrity check an agent can't forge.
-- [ ] 6.2 Risk 6: give routing the bounds and proposal step the design implies (a change of implementer is proposed, not applied), or say in the design that it has none.
-- [ ] 6.3 Risk 7: attribute an unfinished run to the stage it stopped at.
-- [ ] 6.4 Risk 8: record the routing table's seed and SHA with each plan, and have `record()` refuse a run that doesn't exist.
-- [ ] 6.5 Risk 9: `ablate` reports "helps" only past a noise bar (for example the paired verdict from `ml_checks.stats`).
-- [ ] 6.6 Wire `routing.plan()` into a run path. Today only tests call it, so routing changes no real run.
+- [x] 6.1b Defect 3, integrity: routing reads only rows the gates signed (HMAC ledger, key outside every work tree), and refuses a ledger with a bad row (`test_run_records_without_signed_rows_earn_nothing`, `test_a_forged_ledger_row_refuses_the_rewards`, `tests/graph/test_ledger.py`).
+- [x] 6.2 Risk 6: `plan` draws from configured shares and reads no results; `propose` writes a bounded, human-gated OpenSpec change and never edits the config (`test_a_plan_reads_no_results`, `test_a_shift_is_proposed_never_applied`, `test_a_shift_stops_at_the_exploration_floor`, `test_too_few_runs_to_propose`).
+- [x] 6.3 Risk 7: a run is attributed to the stage it stopped at; only implementer-stage outcomes count (`test_only_implementer_stage_failures_count`).
+- [x] 6.4 Risk 8: each plan records its seed, code SHA and config digest, and `record()` refuses a run the orchestrator's store doesn't have (`test_a_plan_is_recorded`, `test_a_plan_for_a_run_that_doesnt_exist_is_refused`).
+- [x] 6.5 Risk 9: `ablate` pairs by seed and implementer, averages over every gated pair, verifies the signed arm, and never says "helps" (no significance test here) (`test_pairs_share_a_seed_and_an_implementer`, `test_the_paired_difference_is_over_every_gated_pair`, `test_a_run_whose_signed_arm_isnt_its_plan_is_left_out`).
+- [x] 6.6 (reworded by steering's batch 5) Leave `routing.plan()` unwired and say so: nothing in the graph imports routing (`test_the_graph_never_calls_routing`); PR #4 says at the top that routing changes no real run.

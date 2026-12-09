@@ -15,33 +15,66 @@
 - **WHEN** metrics are computed
 - **THEN** it fails with an error saying there are no run records
 
-### Requirement: Routing learns only from the gate
-Routing SHALL choose the implementer from the configured candidates using the gate result of the normal (non-ablation) runs it planned, and SHALL NOT use any agent's verdict. The implementer of a run SHALL be the one its routing plan chose, not the vendor or model a runner reported. A planned run that never finished (budget spent, a dead letter, the watchdog) SHALL count as a failure. Candidates with no planned runs SHALL be tried first. The same records and seed SHALL give the same choice. Each run SHALL have exactly one plan: recording a second one is refused, and a run with two plans fails closed.
-
-#### Scenario: Untried candidate first
-- **GIVEN** two implementer candidates, one with finished runs and one with none
-- **WHEN** routing picks an implementer
-- **THEN** it picks the untried one
+### Requirement: Routing results come only from signed gate rows
+Routing and ablation SHALL read results only from ledger rows the gates signed with a key kept outside every git work tree, and SHALL refuse the whole ledger when any row fails its integrity check. A run record, the registry's `experiments` table and any agent's verdict SHALL NOT count. The implementer of a run SHALL be the one its routing plan chose. Only implementer-stage outcomes SHALL count against the implementer, by the stage rule in `routing.outcome`. Ablation runs, and runs whose signed arm isn't the planned arm, SHALL earn no reward.
 
 #### Scenario: Reward ignores agent verdicts
 - **GIVEN** runs where the verifier agent said "pass" but the gate failed
 - **WHEN** rewards are computed
 - **THEN** those runs count as failures for the implementer that ran them
 
-#### Scenario: Unfinished runs count as failures
-- **GIVEN** planned runs by one implementer that stopped before the finisher, and one that passed
+#### Scenario: Rewards come only from signed gate rows
+- **GIVEN** a planned run whose run records say the gate passed, with no signed ledger rows
 - **WHEN** rewards are computed
-- **THEN** the stopped runs count as failures
+- **THEN** the run earns nothing
 
-#### Scenario: Better implementer is preferred
-- **GIVEN** one candidate that passed 8 of 8 finished runs and another that passed 0 of 8
-- **WHEN** routing picks an implementer with any of 20 seeds
-- **THEN** it picks the first candidate every time
+#### Scenario: A forged reward row
+- **GIVEN** a ledger row changed by something that doesn't hold the key
+- **WHEN** rewards are computed
+- **THEN** it fails with an error naming the integrity check
+
+#### Scenario: Only implementer-stage failures count
+- **GIVEN** planned runs that stopped before approval, without a handoff, at a refused handoff, at a failed job, at the verifier, with an inconclusive gate, a failing gate and a passing gate
+- **WHEN** rewards are computed
+- **THEN** the runs with no handoff, a refused handoff, a failed job or a failing gate are failures, the passing gate is a pass, and the rest don't count
+
+#### Scenario: Gates sign each stage
+- **GIVEN** a scripted graph run that passes, built with an ablation arm and a ledger key
+- **WHEN** the run ends
+- **THEN** the ledger has, for that run, a signed approval with the arm, an accepted handoff, a passing job and a passing gate with its mean improvement
 
 #### Scenario: A registry inside a work tree
 - **GIVEN** a routing registry under a directory that holds a `.git` directory or file (a checkout or a linked worktree)
-- **WHEN** routing reads rewards, plans or records a plan
+- **WHEN** routing reads rewards or records a plan
 - **THEN** it refuses, naming the work tree, so no implementer worktree can reach the file its reward comes from
+
+### Requirement: Routing is proposed, not applied
+`routing.plan` SHALL draw the implementer from the configured shares with the given seed and SHALL read no results; the same config and seed SHALL give the same plan. The graph SHALL NOT call routing. `routing.propose` SHALL write only a proposal-only OpenSpec change that moves at most `max_shift` of share from the lowest pass rate to the highest, leaves every share at or above `exploration_floor`, and SHALL propose nothing until every implementer has `min_runs` counted runs; it SHALL NOT edit the routing config. The three bounds and every implementer's share SHALL be required in the config.
+
+#### Scenario: A plan reads no results
+- **GIVEN** a routing config with shares
+- **WHEN** plans are drawn for 200 seeds
+- **THEN** the picks follow the shares and `plan` takes no registry to read
+
+#### Scenario: Routing changes no run
+- **GIVEN** the graph and its gates
+- **WHEN** their imports are read
+- **THEN** neither imports routing
+
+#### Scenario: A shift is proposed, never applied
+- **GIVEN** two implementers with enough counted runs and different pass rates
+- **WHEN** routing proposes
+- **THEN** it writes one new `openspec/changes/routing-<date>/` moving `max_shift` of share to the better one, `openspec validate --all` passes, and `routing.toml` is byte-identical
+
+#### Scenario: Too few runs to propose
+- **GIVEN** an implementer with fewer counted runs than `min_runs`
+- **WHEN** routing proposes
+- **THEN** it says so and the repo is unchanged
+
+#### Scenario: A shift is bounded
+- **GIVEN** a worse implementer whose share is less than `max_shift` above the floor
+- **WHEN** routing proposes
+- **THEN** the proposed share stops at the floor, and once at the floor nothing is proposed
 
 ### Requirement: The verifier is never the implementer's vendor
 Routing SHALL choose the first configured verifier whose vendor differs from the chosen implementer's, comparing vendors without regard to case or surrounding spaces, and SHALL fail with an error naming `allow_same_vendor` if none does. A config that lists the same candidate twice SHALL be refused.
@@ -52,27 +85,47 @@ Routing SHALL choose the first configured verifier whose vendor differs from the
 - **THEN** it fails with an error that names `allow_same_vendor`
 
 ### Requirement: Routing decisions are recorded
-Each routing plan SHALL be written to a `routing` table in `runs.db`, one row per role, with the run id, vendor, model, ablation arm (empty for a normal run) and the reason for the choice.
+Each routing plan SHALL be written to a `routing` table in `runs.db`, one row per role, with the run id, vendor, model, ablation arm (empty for a normal run), the reason for the choice, the seed, the code SHA and the config digest. Recording SHALL be refused for a run the orchestrator's store doesn't have, and a second plan for a run SHALL be refused.
 
 #### Scenario: A plan is recorded
-- **GIVEN** a routing plan for a run
+- **GIVEN** a routing plan for a run the orchestrator started
 - **WHEN** it is recorded
-- **THEN** `runs.db` has one `routing` row per role for that run, each with a non-empty reason
+- **THEN** `runs.db` has one `routing` row per role for that run, each with a non-empty reason, the seed, the code SHA and the config digest
+
+#### Scenario: A plan for a run that never started
+- **GIVEN** a run id the orchestrator's store doesn't have
+- **WHEN** a plan is recorded for it
+- **THEN** it is refused and nothing is written
 
 ### Requirement: Ablation only proposes
-`python -m experiment_graph.ablate --runs <runs.db> --repo <repo>` SHALL compare gate outcomes between ablation arms and normal runs, grouping the runs routing planned by the arm in their routing rows. Every planned arm SHALL be shown, with its planned and finished runs, and the pass rate SHALL be over planned runs. It SHALL write nothing while the normal arm or any ablation arm has fewer than the minimum finished runs, so an ablation is never compared with nothing, and otherwise SHALL write only a new proposal-only change folder.
+`python -m experiment_graph.ablate --runs <runs.db> --key <ledger.key> --repo <repo>` SHALL pair each ablation run with a normal run of the same seed and planned implementer, and report per arm and implementer the pairs, counted pairs, passes on each side, and the mean paired difference of the signed gate mean improvement over every pair with two gate results, passing or not. A run whose signed arm isn't its planned arm SHALL be left out and listed. It SHALL write nothing while any arm has fewer than the minimum counted pairs, SHALL make no significance claim, and otherwise SHALL write only a new proposal-only change folder.
 
 #### Scenario: Too few runs
-- **GIVEN** an ablation arm with fewer finished runs than the minimum
+- **GIVEN** an ablation arm with fewer counted pairs than the minimum
 - **WHEN** ablation runs
-- **THEN** it reports that there are not enough runs and the repo is unchanged
+- **THEN** it reports that there are not enough pairs and the repo is unchanged
 
 #### Scenario: No normal runs to compare with
-- **GIVEN** an ablation arm with enough finished runs and no normal runs
+- **GIVEN** an ablation arm with enough runs and no normal runs
 - **WHEN** ablation runs
-- **THEN** it reports the normal arm has too few runs and the repo is unchanged
+- **THEN** it reports the arm has no counted pairs, its runs are listed as unpaired, and the repo is unchanged
+
+#### Scenario: Pairs share a seed and an implementer
+- **GIVEN** ablation and normal runs by two implementers, and ablation runs with no normal run of the same seed and implementer
+- **WHEN** ablation compares them
+- **THEN** each implementer's pairs are reported separately and the unmatched runs are unpaired
+
+#### Scenario: Differences include failing runs
+- **GIVEN** a pair whose ablation run failed the gate with a negative improvement
+- **WHEN** ablation compares them
+- **THEN** that pair's difference is in the mean
+
+#### Scenario: The arm switch is verified
+- **GIVEN** a run planned with an ablation arm whose gates signed a different arm
+- **WHEN** ablation compares runs
+- **THEN** that run is left out and listed
 
 #### Scenario: Enough runs
-- **GIVEN** normal and ablation arms, each with at least the minimum finished runs
+- **GIVEN** an ablation arm with at least the minimum counted pairs
 - **WHEN** ablation runs
-- **THEN** it writes one new `openspec/changes/ablate-<date>/` with a proposal comparing the arms, `openspec validate --all` passes, and no other file changes
+- **THEN** it writes one new `openspec/changes/ablate-<date>/` with a proposal comparing the pairs, `openspec validate --all` passes, and no other file changes

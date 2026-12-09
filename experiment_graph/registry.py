@@ -1,17 +1,38 @@
-"""The experiment registry: one row per run that finished with a passing gate, and what
-each run has spent of its approved budget.
+"""The experiment registry, the budget spend and the signed ledger, all in ``runs.db``.
 
-It lives in ``runs.db`` beside agentgraph's ``run_records``, so ``reflect`` can join them.
-The spend is here, not in the gate's memory, so a restarted orchestrator still sees it.
+``experiments`` has one row per run that finished with a passing gate; it lives beside
+agentgraph's ``run_records``, so ``reflect`` can join them.
+
+``spend`` is what each run has spent of its approved budget (calls, gpu_hours). It is
+here, not in the gate's memory, so a restarted orchestrator still sees it.
+
+``ledger`` is what routing and ablation learn from, and nothing else: the gates sign
+each stage outcome of a run (``approved``, ``handoff``, ``job``, ``gate``) with an
+HMAC-SHA256 key read from a file outside every git work tree, and each row's MAC covers
+the MAC of the row before it. ``read_ledger`` re-checks the whole chain and refuses the
+ledger if any row was written, edited, reordered or removed in the middle by anything
+that doesn't hold the key. The key is read by the gates' own process; it is never put
+in a job's or an agent's environment.
+
+Known limits: removing rows from the *end* of the chain leaves a valid chain (the
+affected runs then lack their last stage and, by the rules in ``routing.outcome``,
+count less or not at all); and an agent running as the same OS user with unrestricted
+file reads could read the key. Keep the key where the implementer's sandbox can't read.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+KEY_BYTES = 32
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS experiments(
@@ -24,12 +45,98 @@ CREATE TABLE IF NOT EXISTS spend(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS spend_run ON spend(run_id, kind);
+CREATE TABLE IF NOT EXISTS ledger(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, ts REAL NOT NULL,
+  mac TEXT NOT NULL);
 """
 
 
+class LedgerError(Exception):
+    """The ledger or its key can't be trusted; the message names the fix."""
+
+
+@dataclass(frozen=True)
+class Signed:
+    """One verified ledger row."""
+
+    run_id: str
+    event: str
+    detail: dict[str, Any]
+    ts: float
+
+
+def work_tree_of(path: Path) -> Path | None:
+    """The git work tree `path` is inside (a `.git` directory or file above it), if any."""
+    for parent in path.resolve().parents:
+        if (parent / ".git").exists():
+            return parent
+    return None
+
+
+def _key(key_file: Path) -> bytes:
+    if (tree := work_tree_of(key_file)) is not None:
+        raise LedgerError(
+            f"{key_file}: the ledger key is inside the git work tree {tree}, where an"
+            " implementer's worktree could read it and sign its own reward. Keep it outside"
+            " any git work tree, e.g. ~/.local/state/<project>/ledger.key"
+        )
+    if not key_file.is_file():
+        raise LedgerError(f"{key_file}: ledger key not found; create one with 32+ random bytes")
+    key = key_file.read_bytes()
+    if len(key) < KEY_BYTES:
+        raise LedgerError(
+            f"{key_file}: the ledger key has {len(key)} bytes; it needs at least {KEY_BYTES}"
+            " random bytes (e.g. head -c 32 /dev/urandom > ledger.key)"
+        )
+    return key
+
+
+def _mac(key: bytes, prev: str, run_id: str, event: str, detail: str, ts: float) -> str:
+    msg = json.dumps([prev, run_id, event, detail, ts], separators=(",", ":"))
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def read_ledger(runs_db: Path, key_file: Path) -> list[Signed]:
+    """Every ledger row, in order, after checking the whole chain against the key.
+
+    No database or no ledger table yet is an empty ledger; one row that fails the
+    check refuses the whole ledger (fail closed), naming the row.
+    """
+    key = _key(key_file)
+    if not runs_db.is_file():
+        return []
+    try:
+        db = sqlite3.connect(f"file:{runs_db.as_posix()}?mode=ro", uri=True)
+        try:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "ledger" not in tables:
+                return []
+            rows = db.execute(
+                "SELECT id, run_id, event, detail, ts, mac FROM ledger ORDER BY id"
+            ).fetchall()
+        finally:
+            db.close()
+    except sqlite3.DatabaseError as err:
+        raise LedgerError(f"{runs_db} can't be read as a database: {err}") from err
+    out, prev = [], ""
+    for row_id, run_id, event, detail, ts, mac in rows:
+        want = _mac(key, prev, str(run_id), str(event), str(detail), float(ts))
+        if not hmac.compare_digest(want, str(mac)):
+            raise LedgerError(
+                f"{runs_db}: ledger row {row_id} fails its integrity check: something other"
+                " than the gates wrote, changed or removed ledger rows. Don't route or"
+                " ablate from this file; find what wrote to it."
+            )
+        out.append(Signed(str(run_id), str(event), json.loads(detail), float(ts)))
+        prev = str(mac)
+    return out
+
+
 class Registry:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, key_file: Path | None = None):
         self.path = Path(path)
+        self._key = _key(Path(key_file)) if key_file is not None else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         with self._connect() as db:
@@ -52,6 +159,34 @@ class Registry:
                 f"INSERT INTO experiments({', '.join(cols)}, ts) VALUES({marks}, ?)",
                 (*(row[c] for c in cols), time.time()),
             )
+
+    def sign(self, run_id: str, event: str, **detail: Any) -> bool:
+        """Append one signed ledger row; True once it is written.
+
+        Without a key it signs nothing. It never raises into a gate: a row that can't be
+        written is a stage with no signed outcome, which never counts as a pass.
+        """
+        if self._key is None or not run_id:
+            return False
+        body = json.dumps(detail, sort_keys=True, separators=(",", ":"))
+        try:
+            with self._lock:
+                db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+                try:
+                    db.execute("BEGIN IMMEDIATE")  # the chain needs one writer at a time
+                    last = db.execute("SELECT mac FROM ledger ORDER BY id DESC LIMIT 1").fetchone()
+                    ts = time.time()
+                    mac = _mac(self._key, last[0] if last else "", run_id, event, body, ts)
+                    db.execute(
+                        "INSERT INTO ledger(run_id, event, detail, ts, mac) VALUES(?, ?, ?, ?, ?)",
+                        (run_id, event, body, ts, mac),
+                    )
+                    db.execute("COMMIT")
+                finally:
+                    db.close()
+        except sqlite3.Error:
+            return False
+        return True
 
     def rows(self) -> list[dict[str, Any]]:
         with self._connect() as db:

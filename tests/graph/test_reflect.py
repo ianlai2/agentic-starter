@@ -163,3 +163,14 @@ def test_the_cli_leaves_the_records_database_as_it_was(tmp_path: Path) -> None:
     assert main(["--runs", str(path), "--repo", str(repo)]) == 0
     assert _schema(path) == before
     assert _status(repo) == []
+def test_an_inconclusive_gate_is_a_finding(tmp_path: Path) -> None:
+    """A three-valued gate (batch 5): 'inconclusive' isn't a pass, even when the agent's
+    verdict was 'pass', so reflect names it."""
+    repo = _repo(tmp_path)
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    _append(records, "verifier", "ok", verdict="pass", gate_result="inconclusive", sha="a" * 40)
+    records.close()  # type: ignore[no-untyped-call]
+    proposal = reflect(repo, path, Registry(path), date=DATE)
+    assert proposal is not None
+    assert "gate `inconclusive`" in proposal.read_text(encoding="utf-8")

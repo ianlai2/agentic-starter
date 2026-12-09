@@ -1,44 +1,65 @@
-"""routing: pick who plays each role in the next graph run.
+"""routing: who plays each role in a graph run, and proposals to change it.
 
-Only the implementer is chosen from results, and the only result it learns from is
-the gate's code-made ``gate_result`` over the runs it planned (``metrics.planned_runs``):
-a planned run that never finished is a failure, ablation runs are left out, and an
-agent's verdict never counts. Candidates with no planned runs are tried first, in
-config order; after that, a seeded Thompson-sampling draw from Beta(1 + passes,
-1 + failures) picks one, so the same records and seed give the same plan.
+Nothing here changes a run on its own. ``plan`` draws the implementer from the shares
+in ``experiments/routing.toml`` with a seeded draw (the same config and seed give the
+same plan) and never reads results; ``graph.build`` doesn't call it, so routing changes
+no run until a launcher a human writes calls ``plan``, ``record`` and ``factory``.
+
+Results only ever feed ``propose``, which writes a proposal-only OpenSpec change for a
+human: it moves at most ``max_shift`` of share from the worst implementer to the best,
+never below ``exploration_floor``, and proposes nothing until every implementer has
+``min_runs`` counted runs. It never edits ``routing.toml``.
+
+The results it reads are only the gates' signed ledger rows (``registry.read_ledger``),
+attributed to the implementer the plan chose; a run record, the registry's
+``experiments`` table and any agent's verdict never count. ``outcome`` gives the rule
+for each stage a run stopped at; only implementer-stage outcomes count against the
+implementer. Ablation runs are left out.
 
 The verifier is never learned: it is the first configured verifier whose vendor
 differs from the chosen implementer's, and routing refuses if there is none unless
 ``allow_same_vendor`` is set. The coordinator, proposer and finisher are fixed by the
-config. ``record`` writes each plan to a ``routing`` table in runs.db, with the reason
-for every choice and the ablation arm (empty for a normal run).
-
-Config: ``experiments/routing.toml`` (``load_config``).
+config. ``record`` writes each plan to a ``routing`` table in runs.db with the seed,
+the code SHA, the config's digest, the reason for every choice and the ablation arm,
+and only for a run the orchestrator's store has.
 """
 
 from __future__ import annotations
 
+import argparse
+import datetime
+import hashlib
+import json
+import math
 import random
+import re
 import sqlite3
+import sys
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .metrics import MetricsError, connect, planned_runs
+from .reflect import new_change
+from .registry import LedgerError, Signed, read_ledger, work_tree_of
 
 ROLES = ("coordinator", "proposer", "implementer", "verifier", "finisher")
 FIXED = ("coordinator", "proposer", "finisher")
 _KEYS = {"routing", "implementer", "verifier", "fixed"}
+_SETTINGS = {"allow_same_vendor", "exploration_floor", "min_runs", "max_shift"}
+SHA = re.compile(r"[0-9a-f]{40}")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS routing(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, role TEXT NOT NULL, vendor TEXT NOT NULL, model TEXT NOT NULL,
-  arm TEXT NOT NULL, reason TEXT NOT NULL, ts REAL NOT NULL);
+  arm TEXT NOT NULL, reason TEXT NOT NULL, seed INTEGER NOT NULL, code_sha TEXT NOT NULL,
+  config_digest TEXT NOT NULL, ts REAL NOT NULL);
 """
+COLUMNS = ("seed", "code_sha", "config_digest")  # added by batch 5; older tables lack them
 
 
 class RoutingError(Exception):
@@ -52,11 +73,23 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class Bounds:
+    """How far one proposal may move routing (design: routing is proposed, not applied)."""
+
+    exploration_floor: float  # no implementer's share goes below this
+    min_runs: int  # counted runs every implementer needs before any shift is proposed
+    max_shift: float  # most share one proposal moves
+
+
+@dataclass(frozen=True)
 class Config:
     implementers: tuple[Candidate, ...]
     verifiers: tuple[Candidate, ...]
     fixed: dict[str, Candidate] = field(hash=False)
     allow_same_vendor: bool = False
+    shares: tuple[float, ...] = ()  # one per implementer, summing to 1
+    bounds: Bounds = Bounds(0.0, 1, 1.0)
+    digest: str = ""  # sha256 of the parsed config: which routing table a plan came from
 
 
 @dataclass(frozen=True)
@@ -71,9 +104,10 @@ class Plan:
     roles: dict[str, Choice] = field(hash=False)
     seed: int = 0
     arm: str = ""
+    config_digest: str = ""
 
 
-def _candidate(where: str, raw: Any) -> Candidate:
+def _candidate(where: str, raw: Any, extra_keys: Iterable[str] = ()) -> Candidate:
     if not isinstance(raw, dict):
         raise RoutingError(f"{where} must be a table with 'vendor' and 'model'")
     for key in ("vendor", "model"):
@@ -81,9 +115,50 @@ def _candidate(where: str, raw: Any) -> Candidate:
             raise RoutingError(f"{where} needs '{key}'")
         if not isinstance(raw[key], str) or not raw[key].strip():
             raise RoutingError(f"{where} '{key}' must be a non-empty string")
-    if extra := sorted(set(raw) - {"vendor", "model"}):
+    if extra := sorted(set(raw) - {"vendor", "model", *extra_keys}):
         raise RoutingError(f"{where} has unknown key(s) {extra}")
     return Candidate(raw["vendor"].strip(), raw["model"].strip())
+
+
+def _number(where: str, value: Any, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise RoutingError(f"{where} must be a number")
+    if not low <= value <= high:
+        raise RoutingError(f"{where} is {value}; it must be between {low} and {high}")
+    return float(value)
+
+
+def _bounds(path: Path, settings: dict[str, Any], n: int) -> Bounds:
+    for key in ("exploration_floor", "min_runs", "max_shift"):
+        if key not in settings:
+            raise RoutingError(
+                f"{path}: [routing] needs {key}: the bounds on how far a proposal may move"
+                " routing are part of the config (see the template)"
+            )
+    floor = _number(f"{path}: exploration_floor", settings["exploration_floor"], 0.0, 1.0 / n)
+    runs = settings["min_runs"]
+    if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
+        raise RoutingError(f"{path}: min_runs must be a whole number of at least 1")
+    shift = _number(f"{path}: max_shift", settings["max_shift"], 0.0, 1.0)
+    if shift == 0.0:
+        raise RoutingError(f"{path}: max_shift is 0, so no proposal could move anything")
+    return Bounds(floor, runs, shift)
+
+
+def _shares(path: Path, raw: list[Any], floor: float) -> tuple[float, ...]:
+    shares = []
+    for i, c in enumerate(raw):
+        if "share" not in c:
+            raise RoutingError(f"{path}: implementer[{i}] needs 'share' (its chance of a run)")
+        shares.append(_number(f"{path}: implementer[{i}] share", c["share"], 0.0, 1.0))
+    if abs(sum(shares) - 1.0) > 1e-9:
+        raise RoutingError(f"{path}: implementer shares add up to {sum(shares)}; they must be 1")
+    if low := [i for i, s in enumerate(shares) if s < floor]:
+        raise RoutingError(
+            f"{path}: implementer{low} share is below exploration_floor {floor}: every"
+            " implementer keeps at least the floor so it is still tried"
+        )
+    return tuple(shares)
 
 
 def same_vendor(a: str, b: str) -> bool:
@@ -96,7 +171,8 @@ def _candidates(data: dict[str, Any], role: str) -> tuple[Candidate, ...]:
     raw = data.get(role)
     if not isinstance(raw, list) or not raw:
         raise RoutingError(f"routing config needs at least one [[{role}]] candidate")
-    out = tuple(_candidate(f"{role}[{i}]", c) for i, c in enumerate(raw))
+    extra = ("share",) if role == "implementer" else ()
+    out = tuple(_candidate(f"{role}[{i}]", c, extra) for i, c in enumerate(raw))
     keys = [(c.vendor.casefold(), c.model) for c in out]
     if dupes := sorted(
         {f"{c.vendor}/{c.model}" for c, k in zip(out, keys, strict=True) if keys.count(k) > 1}
@@ -119,8 +195,8 @@ def load_config(path: Path) -> Config:
     if extra := sorted(set(data) - _KEYS):
         raise RoutingError(f"{path}: unknown key {extra[0]!r} (expected {sorted(_KEYS)})")
     settings = data.get("routing", {})
-    if not isinstance(settings, dict) or set(settings) - {"allow_same_vendor"}:
-        raise RoutingError(f"{path}: [routing] takes only allow_same_vendor")
+    if not isinstance(settings, dict) or set(settings) - _SETTINGS:
+        raise RoutingError(f"{path}: [routing] takes only {sorted(_SETTINGS)}")
     allow = settings.get("allow_same_vendor", False)
     if not isinstance(allow, bool):
         raise RoutingError(f"{path}: allow_same_vendor must be true or false")
@@ -134,7 +210,19 @@ def load_config(path: Path) -> Config:
         fixed[role] = _candidate(f"fixed.{role}", fixed_raw[role])
     if extra := sorted(set(fixed_raw) - set(FIXED)):
         raise RoutingError(f"{path}: fixed has unknown role(s) {extra}; roles are {list(FIXED)}")
-    return Config(_candidates(data, "implementer"), _candidates(data, "verifier"), fixed, allow)
+    implementers = _candidates(data, "implementer")
+    bounds = _bounds(path, settings, len(implementers))
+    shares = _shares(path, data["implementer"], bounds.exploration_floor)
+    canon = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
+    return Config(
+        implementers,
+        _candidates(data, "verifier"),
+        fixed,
+        allow,
+        shares,
+        bounds,
+        hashlib.sha256(canon.encode("utf-8")).hexdigest(),
+    )
 
 
 def outside_work_trees(runs_db: Path) -> Path:
@@ -144,27 +232,73 @@ def outside_work_trees(runs_db: Path) -> Path:
     the checkout, or anywhere in a worktree) is a file an agent could reach and write
     its own reward into, so routing reads and writes only a registry outside them.
     """
-    path = runs_db.resolve()
-    for parent in path.parents:
-        if (parent / ".git").exists():
-            raise RoutingError(
-                f"{runs_db}: the routing registry is inside the git work tree {parent}, where"
-                " an implementer's worktree could reach it and write its own reward. Keep it"
-                " outside any git work tree, e.g. ~/.local/state/<project>/runs.db"
-            )
-    return path
+    if (tree := work_tree_of(runs_db)) is not None:
+        raise RoutingError(
+            f"{runs_db}: the routing registry is inside the git work tree {tree}, where"
+            " an implementer's worktree could reach it and write its own reward. Keep it"
+            " outside any git work tree, e.g. ~/.local/state/<project>/runs.db"
+        )
+    return runs_db.resolve()
 
 
-def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
-    """(passes, failures) per implementer (vendor, model), over the runs routing planned.
+def outcome(events: list[Signed]) -> str | None:
+    """How one run counts for its implementer, from its signed ledger rows in order.
 
-    The implementer is the one the plan chose, not what a runner reported. A planned
-    run that never finished (budget spent, a dead letter, the watchdog) is a failure.
-    Ablation runs are left out: a component was switched off, so they don't say how
-    good the implementer is. A plan recorded before any run record lands still counts
-    (as unfinished). No history yet (no file, no routing table) gives no rewards rather
-    than an error; an unreadable file is an error. A registry inside a git work tree is
-    refused (`outside_work_trees`).
+    Only what the implementer is answerable for counts:
+
+    - the last ``gate`` row: ``pass`` is a pass, ``fail`` a failure, ``inconclusive``
+      doesn't count (too little evidence either way);
+    - no gate row, and the ``job`` (verify on the implementer's code) failed, or the
+      handoff was refused: a failure;
+    - approved, and the implementer never handed anything off: a failure (it had the
+      work and didn't finish it);
+    - handed off, then nothing signed after the job: doesn't count (it stopped at the
+      verifier stage or in the orchestrator, which isn't the implementer's doing);
+    - never approved: doesn't count (it stopped before the implementer had any work).
+    """
+    last: dict[str, dict[str, Any]] = {}
+    for e in events:
+        last[e.event] = e.detail
+    if "gate" in last:
+        result = last["gate"].get("result")
+        return result if result in ("pass", "fail") else None
+    if last.get("job", {}).get("result") == "fail":
+        return "fail"
+    handoff = last.get("handoff", {}).get("result")
+    if handoff == "refused":
+        return "fail"
+    if "approved" in last and handoff is None:
+        return "fail"
+    return None
+
+
+def signed_runs(runs_db: Path, key_file: Path) -> dict[str, list[Signed]]:
+    """The verified ledger rows of each run (`registry.read_ledger`), by run id."""
+    try:
+        rows = read_ledger(runs_db, key_file)
+    except LedgerError as err:
+        raise RoutingError(str(err)) from err
+    out: dict[str, list[Signed]] = {}
+    for r in rows:
+        out.setdefault(r.run_id, []).append(r)
+    return out
+
+
+def signed_arm(events: list[Signed]) -> str | None:
+    """The arm the gates were built with, as the proposer gate signed it at approval."""
+    arms = [e.detail.get("arm") for e in events if e.event == "approved"]
+    return str(arms[-1]) if arms else None
+
+
+def rewards(runs_db: Path, key_file: Path) -> dict[tuple[str, str], tuple[int, int]]:
+    """(passes, failures) per implementer (vendor, model), over the normal runs routing
+    planned, from signed ledger rows only (`outcome`).
+
+    The implementer is the one the plan chose, not what a runner reported. Ablation runs
+    are left out, and so is a run whose signed arm isn't its planned arm. No history yet
+    (no file, no routing table) gives no rewards rather than an error; an unreadable
+    file, or a ledger that fails its integrity check, is an error. A registry inside a
+    git work tree is refused (`outside_work_trees`).
     """
     outside_work_trees(runs_db)
     if not runs_db.exists():
@@ -179,27 +313,34 @@ def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
         raise RoutingError(str(err)) from err
     finally:
         db.close()
+    signed = signed_runs(runs_db, key_file)
     out: dict[tuple[str, str], tuple[int, int]] = {}
     for run in planned or []:
-        if run.arm:
+        events = signed.get(run.run_id, [])
+        if run.arm or signed_arm(events) not in (None, ""):
+            continue
+        result = outcome(events)
+        if result is None:
             continue
         passes, fails = out.get(run.implementer, (0, 0))
-        out[run.implementer] = (passes + run.passed, fails + (not run.passed))
+        out[run.implementer] = (passes + (result == "pass"), fails + (result == "fail"))
     return out
 
 
-def _implementer(config: Config, runs_db: Path, rng: random.Random, seed: int) -> Choice:
-    history = rewards(runs_db)
-    for c in config.implementers:
-        if (c.vendor, c.model) not in history:
-            return Choice(c.vendor, c.model, "untried: no planned runs yet")
-    draws = []
-    for c in config.implementers:
-        passes, fails = history[(c.vendor, c.model)]
-        draws.append((rng.betavariate(1 + passes, 1 + fails), c, passes, passes + fails))
-    best = max(draws, key=lambda d: d[0])  # max keeps the first of equal draws: config order
-    shown = ", ".join(f"{c.vendor}/{c.model} {p}/{n} draw={d:.3f}" for d, c, p, n in draws)
-    return Choice(best[1].vendor, best[1].model, f"thompson seed={seed}: {shown}")
+def _implementer(config: Config, rng: random.Random, seed: int) -> Choice:
+    draw = rng.random()
+    total = 0.0
+    chosen = config.implementers[-1]
+    for c, share in zip(config.implementers, config.shares, strict=True):
+        total += share
+        if draw < total:
+            chosen = c
+            break
+    shown = ", ".join(
+        f"{c.vendor}/{c.model} {s:.2f}"
+        for c, s in zip(config.implementers, config.shares, strict=True)
+    )
+    return Choice(chosen.vendor, chosen.model, f"seed={seed} draw={draw:.3f} from shares {shown}")
 
 
 def _verifier(config: Config, implementer: Choice) -> Choice:
@@ -220,39 +361,162 @@ def _verifier(config: Config, implementer: Choice) -> Choice:
     )
 
 
-def plan(config: Config, runs_db: Path, seed: int, arm: str = "") -> Plan:
-    rng = random.Random(seed)
-    implementer = _implementer(config, runs_db, rng, seed)
+def plan(config: Config, seed: int, arm: str = "") -> Plan:
+    """The roles for one run: a seeded draw from the configured shares, results unread."""
+    implementer = _implementer(config, random.Random(seed), seed)
     roles = {
         **{r: Choice(c.vendor, c.model, "fixed by config") for r, c in config.fixed.items()},
         "implementer": implementer,
         "verifier": _verifier(config, implementer),
     }
-    return Plan({r: roles[r] for r in ROLES}, seed, arm)
+    return Plan({r: roles[r] for r in ROLES}, seed, arm, config.digest)
 
 
-def record(runs_db: Path, run_id: str, plan: Plan) -> None:
-    """Write one routing row per role for this run."""
+def _run_exists(mailbox: Path, run_id: str) -> bool:
+    if not mailbox.is_file():
+        raise RoutingError(f"{mailbox} not found: pass the orchestrator's store (its db_path)")
+    try:
+        db = sqlite3.connect(f"file:{mailbox.as_posix()}?mode=ro", uri=True)
+        try:
+            row = db.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
+        finally:
+            db.close()
+    except sqlite3.DatabaseError as err:
+        raise RoutingError(f"{mailbox} isn't an orchestrator store: {err}") from err
+    return row is not None
+
+
+def record(runs_db: Path, run_id: str, plan: Plan, *, code_sha: str, mailbox: Path) -> None:
+    """Write one routing row per role for this run, with its seed, code SHA and config
+    digest. The run must exist in the orchestrator's store (`mailbox`, the db_path the
+    Orchestrator was given): a plan for a run that never started is refused."""
     if not run_id:
         raise RoutingError("record needs the run_id the plan was used for")
+    if not SHA.fullmatch(code_sha):
+        raise RoutingError(f"code_sha {code_sha!r} must be the 40-hex commit the run starts from")
+    if not plan.config_digest:
+        raise RoutingError("the plan has no config digest: make it with routing.plan")
     outside_work_trees(runs_db)
+    if not _run_exists(mailbox, run_id):
+        raise RoutingError(
+            f"run {run_id} isn't in the orchestrator's store {mailbox}: record a plan only"
+            " for a run id Orchestrator.start_run returned"
+        )
     runs_db.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(runs_db, timeout=30) as db:
         db.executescript(SCHEMA)
+        have = {r[1] for r in db.execute("PRAGMA table_info(routing)")}
+        if missing := [c for c in COLUMNS if c not in have]:
+            raise RoutingError(
+                f"{runs_db}: its routing table predates the {missing} column(s): move this"
+                " runs.db aside and start a new one, so every plan has its seed and code SHA"
+            )
         if db.execute("SELECT 1 FROM routing WHERE run_id = ?", (run_id,)).fetchone():
             raise RoutingError(
                 f"run {run_id} already has a routing plan: each run gets one plan and one arm"
             )
         now = time.time()
         db.executemany(
-            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, ts)"
-            " VALUES(?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
+            " config_digest, ts) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (run_id, r, c.vendor, c.model, plan.arm, c.reason, now)
+                (run_id, r, c.vendor, c.model, plan.arm, c.reason, plan.seed, code_sha,
+                 plan.config_digest, now)
                 for r, c in plan.roles.items()
             ],
-        )
+        )  # fmt: skip
     db.close()
+
+
+@dataclass(frozen=True)
+class Proposal:
+    message: str
+    path: Path | None
+    shares: tuple[float, ...] | None = None  # the proposed shares, in config order
+
+
+def _proposal_text(
+    config: Config, counts: list[tuple[int, int]], new: tuple[float, ...], date: str
+) -> str:
+    rows = [
+        "| Implementer | Counted runs | Passes | Pass rate | Share now | Proposed share |",
+        "|---|---|---|---|---|---|",
+    ]
+    for c, (p, f), old, share in zip(config.implementers, counts, config.shares, new, strict=True):
+        rate = f"{p / (p + f):.2f}"
+        rows.append(f"| {c.vendor}/{c.model} | {p + f} | {p} | {rate} | {old:.3f} | {share:.3f} |")
+    toml = []
+    for c, share in zip(config.implementers, new, strict=True):
+        toml += ["[[implementer]]", f'vendor = "{c.vendor}"', f'model = "{c.model}"']
+        toml += [f"share = {share:.6g}", ""]
+    return "\n".join(
+        [
+            f"# Routing {date}",
+            "",
+            "Written by `experiment_graph.routing.propose` from the gates' signed ledger rows",
+            "(only implementer-stage outcomes; ablation runs left out). It only proposes:",
+            "`experiments/routing.toml` is unchanged until a human edits it.",
+            "",
+            "## Why",
+            "",
+            *rows,
+            "",
+            f"Bounds from the config: at most {config.bounds.max_shift} of share moves per",
+            f"proposal, no share below {config.bounds.exploration_floor}, and at least",
+            f"{config.bounds.min_runs} counted runs per implementer first. One change per",
+            "proposal: share moves from the lowest pass rate to the highest only. These are",
+            "counts, with no significance claim.",
+            "",
+            "## What Changes",
+            "",
+            "If a human agrees, set these shares in `experiments/routing.toml`:",
+            "",
+            "```toml",
+            *toml,
+            "```",
+            "",
+        ]
+    )
+
+
+def propose(
+    repo: Path, runs_db: Path, key_file: Path, config_path: Path, *, date: str | None = None
+) -> Proposal:
+    """Propose one bounded change of implementer shares, or say why not; never apply it."""
+    config = load_config(config_path)
+    history = rewards(runs_db, key_file)
+    keys = [(c.vendor, c.model) for c in config.implementers]
+    counts = [history.get(k, (0, 0)) for k in keys]
+    if short := [
+        f"{v}/{m} has {p + f}" for (v, m), (p, f) in zip(keys, counts, strict=True)
+        if p + f < config.bounds.min_runs
+    ]:  # fmt: skip
+        return Proposal(
+            f"not enough counted runs to propose (min_runs {config.bounds.min_runs}):"
+            f" {'; '.join(short)}",
+            None,
+        )
+    if len(keys) < 2:
+        return Proposal("one implementer: nothing to shift", None)
+    rates = [p / (p + f) for p, f in counts]
+    best = max(range(len(rates)), key=lambda i: (rates[i], -i))
+    worst = min(range(len(rates)), key=lambda i: (rates[i], -i))
+    if rates[best] == rates[worst]:
+        return Proposal("every implementer has the same pass rate: nothing to propose", None)
+    room = config.shares[worst] - config.bounds.exploration_floor
+    shift = min(config.bounds.max_shift, room)
+    if shift <= 1e-12:
+        return Proposal(
+            f"{keys[worst][0]}/{keys[worst][1]} is already at the exploration floor:"
+            " nothing to propose",
+            None,
+        )
+    new = list(config.shares)
+    new[worst] -= shift
+    new[best] += shift
+    date = date or datetime.date.today().isoformat()
+    path = new_change(repo, "routing", date, _proposal_text(config, counts, tuple(new), date))
+    return Proposal(f"proposed {path}", path, tuple(new))
 
 
 def factory(plan: Plan, runner_for: Callable[[Choice, str, str], Any]) -> Callable[[str, str], Any]:
@@ -268,3 +532,26 @@ def factory(plan: Plan, runner_for: Callable[[Choice, str, str], Any]) -> Callab
         return runner_for(plan.roles[agent], agent, permission)
 
     return make
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m experiment_graph.routing",
+        description="Propose (never apply) one bounded change of implementer shares.",
+    )
+    parser.add_argument("--runs", required=True, type=Path, help="the graph's runs.db")
+    parser.add_argument("--key", required=True, type=Path, help="the ledger key file")
+    parser.add_argument("--config", default=Path("experiments/routing.toml"), type=Path)
+    parser.add_argument("--repo", default=Path("."), type=Path)
+    args = parser.parse_args(argv)
+    try:
+        result = propose(args.repo, args.runs, args.key, args.config)
+    except (RoutingError, FileNotFoundError) as err:
+        print(f"routing: {err}", file=sys.stderr)
+        return 1
+    print(result.message)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,6 +4,10 @@ Each `FakeRun` becomes the run records a scripted graph run writes (one ok call 
 node), so a schema change upstream breaks these tests at re-vendor rather than
 letting hand-written SQL drift from it. `test_fixture_matches_a_real_graph_run`
 checks the shape against a real scripted run.
+
+With a ledger key it also signs the stage rows the gates would sign
+(`registry.Registry.sign`), up to the stage the run stopped at; routing and ablation
+read only those. `tests/graph/test_ledger.py` checks the gates sign the same events.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from agentgraph.core.records import RunRecords
+from agentgraph.core.store import Store
 
 from experiment_graph.registry import Registry
 
@@ -33,16 +38,59 @@ class FakeRun:
     refusals: int = 0  # invalid_action calls by the implementer before its ok call
     verifier_outcome: str = "ok"  # how the verifier call ended (a rejected call keeps its fields)
     run_id: str = ""
+    seed: int = 0  # the routing plan's seed (ablation pairs runs by seed and implementer)
+    # How far the signed ledger goes: "proposer" (nothing signed), "implementer" (approved
+    # only), "refused" (handoff refused), "job" (verify failed on the code), "verifier"
+    # (job passed, no gate) or "gate". Empty: "gate" when `gate` is set, else "verifier".
+    stage: str = ""
+    signed_arm: str | None = None  # the arm the gates sign; None: the planned arm
+
+    @property
+    def signed_stage(self) -> str:
+        return self.stage or ("gate" if self.gate is not None else "verifier")
 
 
-def write_runs(path: Path, runs: Iterable[FakeRun]) -> list[str]:
+def key_file(tmp: Path) -> Path:
+    """A ledger key outside any work tree (pytest's tmp dirs are)."""
+    path = tmp / "keys" / "ledger.key"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_bytes(b"t" * 32)
+    return path
+
+
+def _sign(registry: Registry, run_id: str, run: FakeRun, arm: str) -> None:
+    stage = run.signed_stage
+    if stage == "proposer":
+        return
+    registry.sign(run_id, "approved", arm=arm if run.signed_arm is None else run.signed_arm,
+                  digest="d" * 64)  # fmt: skip
+    if stage == "implementer":
+        return
+    if stage == "refused":
+        registry.sign(run_id, "handoff", result="refused", reason="changes protected paths")
+        return
+    registry.sign(run_id, "handoff", result="accepted", sha="c" * 40)
+    if stage == "job":
+        registry.sign(run_id, "job", result="fail", reason="FAIL: verify train failed")
+        return
+    registry.sign(run_id, "job", result="pass")
+    if stage == "gate":
+        registry.sign(run_id, "gate", result=run.gate, code_sha="c" * 40,
+                      mean_improvement=run.mean_improvement)  # fmt: skip
+
+
+def write_runs(
+    path: Path, runs: Iterable[FakeRun], key: Path | None = None, arm: str = ""
+) -> list[str]:
     records = RunRecords(str(path))
-    registry = Registry(path)
+    registry = Registry(path, key_file=key)
     ids = []
     try:
         for run in runs:
             run_id = run.run_id or f"run{next(_ids):04d}"
             ids.append(run_id)
+            _sign(registry, run_id, run, arm)
 
             def call(
                 agent: str,
@@ -100,19 +148,48 @@ def write_runs(path: Path, runs: Iterable[FakeRun]) -> list[str]:
     return ids
 
 
+def mailbox(path: Path) -> Path:
+    """The orchestrator store beside runs.db: routing.record checks a run exists there."""
+    return path.parent / "mailbox.db"
+
+
+def start(path: Path, run_id: str) -> None:
+    """Put `run_id` in the store as Control.start_run does (its ids are random, so a
+    fixture that names its runs writes the row itself)."""
+    store = Store(str(mailbox(path)))
+    with store.tx() as db:  # type: ignore[no-untyped-call]
+        db.execute(
+            "INSERT OR IGNORE INTO runs(id, goal, status, updated) VALUES(?, ?, ?, ?)",
+            (run_id, "fixture", "done", 0.0),
+        )
+    store.db.close()
+
+
+def record_plan(
+    path: Path, run_id: str, implementer: tuple[str, str], arm: str = "", seed: int = 0
+) -> None:
+    """Record a routing plan for `run_id` that chose `implementer`, as a launcher would."""
+    from experiment_graph import routing
+
+    start(path, run_id)
+    roles = {r: routing.Choice("fixed", "m", "fixed by config") for r in routing.ROLES}
+    roles["implementer"] = routing.Choice(*implementer, "test")
+    plan = routing.Plan(roles, seed, arm, "f" * 64)
+    routing.record(path, run_id, plan, code_sha="c" * 40, mailbox=mailbox(path))
+
+
 def write_planned(path: Path, runs: Iterable[FakeRun], arm: str = "") -> list[str]:
-    """write_runs, plus the routing plan each run was started from (its implementer as
-    the plan chose it), the way a routed launcher records them."""
+    """write_runs with signed ledger rows (key `key_file(path.parent)`), plus the routing
+    plan each run was started from (its implementer as the plan chose it)."""
     from experiment_graph import routing
 
     runs = list(runs)
-    ids = write_runs(path, runs)
+    ids = write_runs(path, runs, key_file(path.parent), arm)
     if not ids:
         with sqlite3.connect(path) as db:
             db.executescript(routing.SCHEMA)
+        db.close()
         return ids
     for run_id, run in zip(ids, runs, strict=True):
-        roles = {r: routing.Choice("fixed", "m", "fixed by config") for r in routing.ROLES}
-        roles["implementer"] = routing.Choice(*run.implementer, "test")
-        routing.record(path, run_id, routing.Plan(roles, 0, arm))
+        record_plan(path, run_id, run.implementer, arm, run.seed)
     return ids

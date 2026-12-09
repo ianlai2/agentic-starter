@@ -1,9 +1,13 @@
 """The experiment lifecycle graph: a strict pipeline (design G3).
 
     from experiment_graph.graph import build
-    nodes = build(make, repo=".", change="my-change", registry=Registry(state / "runs.db"))
+    registry = Registry(state / "runs.db", key_file=state / "ledger.key")
+    nodes = build(make, repo=".", change="my-change", registry=registry)
 
-``state`` is a directory outside any git work tree (routing refuses a registry inside one).
+``state`` is a directory outside any git work tree (routing refuses a registry inside one,
+and the registry refuses a key inside one). Every gate signs its stage outcome to the
+registry's ledger; routing and ablation read only those rows. ``arm`` names an ablation
+arm: the proposer gate signs it at approval, but no component is switched off by it yet.
 
 ``make(agent, permission) -> runner`` builds each agent's runner (for real CLIs, use
 ``agentgraph.runners.specs.make_runner``). The job node is code, not an agent.
@@ -122,6 +126,7 @@ def build(
     protected: tuple[str, ...] = PROTECTED,
     live_agents: bool = False,
     offline_runners: tuple[type, ...] = (),
+    arm: str = "",
     max_calls: int | None = None,
 ) -> list[Node]:
     """The experiment graph's nodes. ``max_calls`` is the run's own call bound (the live
@@ -143,7 +148,7 @@ def build(
     work = str(root)
     e = EDGES
     implementer = ImplementerHandoff(checked("implementer", "edit"), change)
-    return [
+    nodes = [
         Node(
             "coordinator",
             Gate(checked("coordinator", "read-only"), e["coordinator"]),
@@ -153,7 +158,7 @@ def build(
         ),
         Node(
             "proposer",
-            ProposerGate(checked("proposer", "read-only"), e["proposer"], root, max_calls),
+            ProposerGate(checked("proposer", "read-only"), e["proposer"], root, arm, max_calls),
             PROPOSER if max_calls is None else PROPOSER + bound(max_calls),
             e["proposer"],
             workdir=work,
@@ -194,3 +199,6 @@ def build(
             workdir=work,
         ),
     ]
+    for node in nodes:  # every gate signs its stage outcome to the registry's ledger
+        node.runner.ledger = registry  # type: ignore[attr-defined]
+    return nodes

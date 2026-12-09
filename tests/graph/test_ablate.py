@@ -1,55 +1,74 @@
-"""experiment_graph.ablate: compare ablation arms from runs.db, and only propose."""
+"""experiment_graph.ablate: paired, stratified comparison from signed rows; only proposes."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
-from runs_fixture import FakeRun, write_runs
+from runs_fixture import FakeRun, key_file, record_plan, write_planned, write_runs
 from test_reflect import DATE, _repo, _status
 
 from experiment_graph import ablate, routing
 
-PLAN = routing.Plan(
-    {r: routing.Choice("A", "a1", "fixed by config") for r in routing.ROLES}, seed=0
-)
+A, B = ("A", "a1"), ("B", "b1")
 
 
-def _arm(db: Path, arm: str, runs: list[FakeRun]) -> None:
-    for run_id in write_runs(db, runs):
-        routing.record(db, run_id, routing.Plan(PLAN.roles, 0, arm))
+def _pairs(
+    db: Path,
+    arm: str,
+    arm_runs: list[FakeRun],
+    normal_runs: list[FakeRun],
+    first_seed: int = 0,
+) -> None:
+    """Normal and `arm` runs, the i-th of each sharing seed first_seed + i."""
+
+    def seeded(runs: list[FakeRun]) -> list[FakeRun]:
+        return [dataclasses.replace(r, seed=first_seed + i) for i, r in enumerate(runs)]
+
+    write_planned(db, seeded(normal_runs))
+    write_planned(db, seeded(arm_runs), arm=arm)
 
 
-def _runs(passes: int, fails: int, gain: float = 0.3) -> list[FakeRun]:
-    return [FakeRun(gate="pass", mean_improvement=gain)] * passes + [FakeRun(gate="fail")] * fails
+def _runs(passes: int, fails: int, gain: float = 0.3, impl: tuple[str, str] = A) -> list[FakeRun]:
+    return [FakeRun(implementer=impl, gate="pass", mean_improvement=gain)] * passes + [
+        FakeRun(implementer=impl, gate="fail", mean_improvement=-0.1)
+    ] * fails
+
+
+def run_ablate(repo: Path, db: Path) -> ablate.Result:
+    return ablate.ablate(repo, db, key_file(db.parent), date=DATE)
+
+
+def compare(db: Path) -> ablate.Comparison:
+    return ablate.compare(db, key_file(db.parent))
 
 
 @pytest.mark.scenario("Too few runs")
-def test_too_few_runs(tmp_path: Path) -> None:
+def test_too_few_pairs(tmp_path: Path) -> None:
     repo, db = _repo(tmp_path), tmp_path / "runs.db"
-    _arm(db, "", _runs(5, 1))
-    _arm(db, "no-skill-x", _runs(2, 1))
-    result = ablate.ablate(repo, db, date=DATE)
+    _pairs(db, "no-skill-x", _runs(2, 1), _runs(3, 0))
+    result = run_ablate(repo, db)
     assert result.proposal is None
-    assert "no-skill-x has 3 finished run(s); at least 5 are needed" in result.message
+    assert "no-skill-x has 3 counted pair(s); at least 5 are needed" in result.message
     assert _status(repo) == []
 
 
 @pytest.mark.scenario("Enough runs")
-def test_enough_runs(tmp_path: Path) -> None:
+def test_enough_pairs(tmp_path: Path) -> None:
     repo, db = _repo(tmp_path), tmp_path / "runs.db"
-    _arm(db, "", _runs(4, 2, gain=0.30))
-    _arm(db, "no-skill-x", _runs(5, 0, gain=0.25))
-    result = ablate.ablate(repo, db, date=DATE)
+    _pairs(db, "no-skill-x", _runs(5, 0, gain=0.25), _runs(4, 1, gain=0.30))
+    result = run_ablate(repo, db)
     change = f"openspec/changes/ablate-{DATE}"
-    assert result.proposal == repo / change / "proposal.md"
+    assert result.proposal == repo / change / "proposal.md", result.message
     assert _status(repo) == [f"{change}/.openspec.yaml", f"{change}/proposal.md"]
     text = result.proposal.read_text(encoding="utf-8")
-    assert "| (normal) | 6 | 6 | 4 | 0.67 | +0.3000 |" in text, text
-    assert "| no-skill-x | 5 | 5 | 5 | 1.00 | +0.2500 |" in text, text
+    # differences: four pairs pass/pass (0.25 - 0.30), one pass/fail (0.25 - -0.1)
+    assert "| no-skill-x | A/a1 | 5 | 5 | 5 | 4 | +0.0300 (5) |" in text, text
     assert "no significance claim" in text
     openspec = shutil.which("openspec")
     assert openspec, "openspec CLI not on PATH"
@@ -61,102 +80,152 @@ def test_enough_runs(tmp_path: Path) -> None:
         env={**os.environ, "OPENSPEC_TELEMETRY": "0"},
     )
     assert valid.returncode == 0, valid.stdout + valid.stderr
-    again = ablate.ablate(repo, db, date=DATE)
+    again = run_ablate(repo, db)
     assert again.proposal == repo / f"{change}-2" / "proposal.md"  # never overwrites
-
-
-def test_runs_without_routing_rows_are_counted_as_left_out(tmp_path: Path) -> None:
-    db = tmp_path / "runs.db"
-    _arm(db, "", _runs(5, 0))
-    _arm(db, "no-skill-x", _runs(5, 0))
-    write_runs(db, _runs(1, 1))  # wired by hand: no routing rows
-    write_runs(db, [FakeRun(finished=False)])  # still running: not finished, not left out
-    comparison = ablate.compare(db)
-    assert comparison.left_out == 2
-    assert {a.arm: a.finished for a in comparison.arms} == {"": 5, "no-skill-x": 5}
 
 
 @pytest.mark.scenario("No normal runs to compare with")
 def test_an_ablation_without_normal_runs_proposes_nothing(tmp_path: Path) -> None:
-    """Review blocker 1: there must be a normal arm to compare with."""
+    """Review blocker 1: there must be a normal run to compare with, pair by pair."""
     repo, db = _repo(tmp_path), tmp_path / "runs.db"
-    _arm(db, "no-skill-x", _runs(6, 0))
-    result = ablate.ablate(repo, db, date=DATE)
+    write_planned(db, _runs(6, 0), arm="no-skill-x")
+    result = run_ablate(repo, db)
     assert result.proposal is None, result.message
-    assert "(normal) has 0 finished run(s)" in result.message
-    assert result.comparison.arms[0].arm == "" and result.comparison.arms[0].planned == 0
+    assert "no-skill-x has 0 counted pair(s)" in result.message
+    assert result.comparison.unpaired == {"no-skill-x": 6}
     assert _status(repo) == []
 
 
-def test_planned_runs_that_never_finished_are_shown_and_count_as_failed(tmp_path: Path) -> None:
-    """Review blocker 1: an arm whose runs all stopped early is visible, and short."""
-    repo, db = _repo(tmp_path), tmp_path / "runs.db"
-    _arm(db, "", _runs(5, 0))
-    _arm(db, "no-skill-x", [FakeRun(gate=None, finished=False)] * 6)
-    result = ablate.ablate(repo, db, date=DATE)
-    arms = {a.arm: a for a in result.comparison.arms}
-    assert (arms["no-skill-x"].planned, arms["no-skill-x"].finished) == (6, 0)
-    assert arms["no-skill-x"].passed == 0
-    assert result.proposal is None and "no-skill-x has 0 finished run(s)" in result.message
-    _arm(db, "no-skill-x", _runs(5, 0))
-    arms = {a.arm: a for a in ablate.compare(db).arms}
-    assert (arms["no-skill-x"].planned, arms["no-skill-x"].passed) == (11, 5)
+@pytest.mark.scenario("Pairs share a seed and an implementer")
+def test_pairs_share_a_seed_and_an_implementer(tmp_path: Path) -> None:
+    """batch-5 item 6 (ablate.py): an ablation run is compared only with a normal run of
+    the same seed and implementer, and results are reported per implementer."""
+    db = tmp_path / "runs.db"
+    _pairs(db, "no-skill-x", _runs(3, 0, impl=A), _runs(3, 0, impl=A))
+    _pairs(db, "no-skill-x", _runs(2, 0, impl=B), _runs(0, 2, impl=B), first_seed=10)
+    write_planned(db, [FakeRun(implementer=A, seed=99)], arm="no-skill-x")  # no seed 99
+    write_planned(db, [FakeRun(implementer=A, seed=5)])  # a normal run of A's at seed 5
+    write_planned(db, [FakeRun(implementer=B, seed=5)], arm="no-skill-x")  # not B's: unpaired
+    c = compare(db)
+    got = {(s.arm, s.implementer): (s.pairs, s.arm_passes, s.normal_passes) for s in c.strata}
+    assert got == {("no-skill-x", A): (3, 3, 3), ("no-skill-x", B): (2, 2, 0)}
+    assert c.unpaired == {"no-skill-x": 2}
+
+
+@pytest.mark.scenario("Differences include failing runs")
+def test_the_paired_difference_is_over_every_gated_pair(tmp_path: Path) -> None:
+    """batch-5 item 6: no passing-only means. A failing run's gate improvement counts."""
+    db = tmp_path / "runs.db"
+    _pairs(
+        db, "no-skill-x",
+        [FakeRun(implementer=A, gate="fail", mean_improvement=-0.2)],
+        [FakeRun(implementer=A, gate="pass", mean_improvement=0.3)],
+    )  # fmt: skip
+    (stratum,) = compare(db).strata
+    assert stratum.mean_difference == pytest.approx(-0.5) and stratum.differences == 1
+
+
+@pytest.mark.scenario("The arm switch is verified")
+def test_a_run_whose_signed_arm_isnt_its_plan_is_left_out(tmp_path: Path) -> None:
+    """batch-5 item 6: the arm the gates signed at approval must be the planned arm, or
+    the run can't be shown to have switched anything off."""
+    db = tmp_path / "runs.db"
+    _pairs(db, "no-skill-x", [FakeRun(implementer=A, signed_arm="")], [FakeRun(implementer=A)])
+    c = compare(db)
+    assert len(c.mismatched) == 1 and c.strata == () and c.unpaired == {}
+
+
+def test_stage_rules_decide_counted_pairs(tmp_path: Path) -> None:
+    """A pair counts only when both runs count by routing.outcome (signed rows)."""
+    db = tmp_path / "runs.db"
+    _pairs(
+        db, "no-skill-x",
+        [FakeRun(implementer=A, stage="verifier"), FakeRun(implementer=A, stage="refused")],
+        [FakeRun(implementer=A), FakeRun(implementer=A)],
+    )  # fmt: skip
+    (stratum,) = compare(db).strata
+    assert (stratum.pairs, stratum.counted, stratum.arm_passes) == (2, 1, 0)
+
+
+def test_unsigned_runs_dont_count(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    for seed, arm in ((0, ""), (0, "no-skill-x")):
+        (run_id,) = write_runs(db, [FakeRun(implementer=A)])  # no key: nothing signed
+        record_plan(db, run_id, A, arm, seed)
+    (stratum,) = compare(db).strata
+    assert (stratum.pairs, stratum.counted, stratum.differences) == (1, 0, 0)
+
+
+def test_a_forged_row_refuses_the_comparison(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    _pairs(db, "no-skill-x", _runs(1, 0), _runs(1, 0))
+    with sqlite3.connect(db) as raw:
+        raw.execute("DELETE FROM ledger WHERE id = 2")
+    raw.close()
+    with pytest.raises(ablate.AblationError, match="integrity check"):
+        compare(db)
 
 
 def test_a_run_planned_twice_is_refused(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    (run_id,) = write_runs(db, _runs(1, 0))
-    routing.record(db, run_id, PLAN)
+    (run_id,) = write_planned(db, _runs(1, 0))
     with pytest.raises(routing.RoutingError, match="already has a routing plan"):
-        routing.record(db, run_id, routing.Plan(PLAN.roles, 0, "no-skill-x"))
-    import sqlite3
-
+        record_plan(db, run_id, A, "no-skill-x")
     with sqlite3.connect(db) as raw:  # written around routing.record, by hand
         raw.execute(
-            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, ts)"
-            " VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand', 0)",
+            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
+            " config_digest, ts) VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand',"
+            " 0, 'c', 'f', 0)",
             (run_id,),
         )
     raw.close()
     with pytest.raises(ablate.AblationError, match="exactly one routing plan"):
-        ablate.compare(db)
+        compare(db)
     with pytest.raises(routing.RoutingError, match="exactly one routing plan"):
-        routing.rewards(db)
+        routing.rewards(db, key_file(tmp_path))
 
 
 def test_an_empty_routing_table_is_not_a_missing_one(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(db, _runs(1, 0))
-    import sqlite3
-
-    with sqlite3.connect(db) as raw:
-        raw.executescript(routing.SCHEMA)
-    raw.close()
+    write_planned(db, [])
     with pytest.raises(ablate.AblationError, match="no plans in it yet"):
-        ablate.compare(db)
+        compare(db)
+
+
+def test_an_old_routing_table_is_refused(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    with sqlite3.connect(db) as raw:
+        raw.execute(
+            "CREATE TABLE routing(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, role TEXT,"
+            " vendor TEXT, model TEXT, arm TEXT, reason TEXT, ts REAL)"
+        )
+        raw.execute("INSERT INTO routing VALUES(1, 'r', 'implementer', 'A', 'a1', '', 'x', 0)")
+    raw.close()
+    with pytest.raises(ablate.AblationError, match="predates"):
+        compare(db)
 
 
 def test_no_ablation_arm_proposes_nothing(tmp_path: Path) -> None:
     repo, db = _repo(tmp_path), tmp_path / "runs.db"
-    _arm(db, "", _runs(6, 0))
-    result = ablate.ablate(repo, db, date=DATE)
+    write_planned(db, _runs(6, 0))
+    result = run_ablate(repo, db)
     assert result.proposal is None and "no ablation arm" in result.message
 
 
-def test_without_routing_rows_or_records_it_fails(tmp_path: Path) -> None:
+def test_without_routing_rows_it_fails(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     write_runs(db, _runs(1, 0))
     with pytest.raises(ablate.AblationError, match="no routing table"):
-        ablate.compare(db)
+        compare(db)
     with pytest.raises(ablate.AblationError, match="not found"):
-        ablate.compare(tmp_path / "missing.db")
+        compare(tmp_path / "missing.db")
 
 
 def test_ablate_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo, db = _repo(tmp_path), tmp_path / "runs.db"
-    _arm(db, "", _runs(1, 0))
-    _arm(db, "no-skill-x", _runs(1, 0))
-    assert ablate.main(["--runs", str(db), "--repo", str(repo)]) == 0
+    _pairs(db, "no-skill-x", _runs(1, 0), _runs(1, 0))
+    k = str(key_file(tmp_path))
+    assert ablate.main(["--runs", str(db), "--key", k, "--repo", str(repo)]) == 0
     assert "at least 5 are needed" in capsys.readouterr().out
-    assert ablate.main(["--runs", str(tmp_path / "missing.db"), "--repo", str(repo)]) == 1
+    assert ablate.main(["--runs", str(tmp_path / "missing.db"), "--key", k]) == 1
     assert "not found" in capsys.readouterr().err

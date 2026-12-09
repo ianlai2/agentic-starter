@@ -22,22 +22,33 @@ A missing file, a database without `run_records`, or no rows raises an error tha
 - Rejected: **adding metrics to `graph status --json`.** That is upstream code; editing it here breaks the vendoring rule.
 - Rejected: **an empty report on no data.** That passes silently, which the template's fail-closed rule forbids.
 
-### T2. Only the implementer is routed by outcome
+### T2. Only implementer-stage outcomes, from signed rows (revised in batch 5)
 
-The reward is the code-made gate result of each run routing planned (revised after review; `metrics.planned_runs`):
+Results come only from the gates' signed ledger (`registry.py`): each gate signs its stage outcome for the run (`approved` with the arm, `handoff` accepted or refused, `job` pass or fail, `gate` with the code-made result and mean improvement) with HMAC-SHA256, using a key read from a file outside every git work tree, each row chained to the one before. `read_ledger` re-checks the chain and refuses the whole ledger on any row written, edited, reordered or removed in the middle without the key. Run records, the `experiments` table and agents' verdicts never count.
 
-- 1 if the run finished and an `ok` verifier row says `gate_result = pass`;
-- 0 if it says `fail`, if the run finished without reaching the verifier (for example a leaky split), or if the run never finished (budget, dead letter, watchdog, or still in progress), including before any run record has landed.
+`routing.outcome` attributes a run to the stage it stopped at, and only implementer-stage outcomes count against the implementer:
 
-The implementer is the one the plan chose, not what its runner reported. Ablation runs earn no reward.
+| Signed rows for the run | Counts as |
+|---|---|
+| last `gate` is pass / fail | pass / fail |
+| last `gate` is inconclusive | not counted |
+| no gate; `job` failed, or the handoff was refused | fail |
+| approved, no handoff | fail |
+| handed off, job passed, no gate | not counted (stopped at the verifier) |
+| never approved | not counted (stopped before the implementer) |
+
+The implementer is the one the plan chose, not what its runner reported. Ablation runs earn no reward, nor does a run whose signed arm isn't its planned arm.
 - Rejected: **routing the verifier by its agreement with the gate.** That would learn to pick lenient verifiers.
 - Rejected: **routing other roles by run outcome.** Their effect on the outcome isn't separable with the few runs a project has.
+- Rejected: **counting every unfinished run as a failure** (the first version). A run stopped by the proposer, the human or the verifier said nothing about the implementer.
 
-### T3. Thompson sampling, seeded, with untried candidates first
+### T3. Plans draw from configured shares; results only feed bounded proposals (revised in batch 5)
 
-Each candidate gets Beta(1 + passes, 1 + failures). The router draws from each with `random.Random(seed)` and picks the highest draw. Candidates with no planned runs are tried first, in config order, so every candidate gets data. The same records and seed give the same choice.
-- Rejected: **epsilon-greedy.** It needs a tuned epsilon, and it keeps exploring a candidate that is clearly worse.
-- Rejected: **UCB.** It is fine, but it is deterministic, so with many runs in flight every run would make the same pick.
+`routing.plan(config, seed, arm)` draws the implementer from the `share` of each `[[implementer]]` with `random.Random(seed)`; it reads no results, so the same config and seed give the same plan. `routing.propose` (and `python -m experiment_graph.routing`) reads the rewards and writes a proposal-only OpenSpec change: it moves at most `max_shift` of share from the lowest pass rate to the highest (one change per proposal), never below `exploration_floor`, and proposes nothing until every implementer has `min_runs` counted runs or when pass rates are equal. It never edits `routing.toml`; a human applies a proposal by editing it. All three bounds are required keys under `[routing]`.
+
+`graph.build` doesn't call `plan`; nothing in the graph imports routing. Routing is built and tested but changes no real run until a launcher a human writes calls it.
+- Rejected: **Thompson sampling that learns on every plan** (the first version). It changed the routing table with no human gate and no bounds.
+- Rejected: **a significance test before proposing.** `stats-verdict` sits above this change; the proposal says it makes no significance claim and a human decides.
 
 ### T4. The verifier is chosen by rule, never learned
 
@@ -45,20 +56,22 @@ The verifier is the first candidate in `[roles.verifier]` whose vendor differs f
 
 ### T5. Decisions are recorded, with the arm
 
-`routing.record(runs_db, run_id, plan)` writes one row per role to a `routing` table: `run_id`, `role`, `vendor`, `model`, `arm`, `reason`, `ts`. The reason holds the draws, or "untried", or "fixed by config". `arm` is empty for a normal run, or names the component an ablation run switches off. `metrics` and `ablate` can then explain a choice and group runs.
+`routing.record(runs_db, run_id, plan, code_sha=..., mailbox=...)` writes one row per role to a `routing` table: `run_id`, `role`, `vendor`, `model`, `arm`, `reason`, `seed`, `code_sha`, `config_digest` (sha256 of the routing config), `ts`. It refuses a run the orchestrator's store (`mailbox`) doesn't have, a code SHA that isn't 40 hex, and a routing table from before these columns. The reason holds the seed, the draw and the shares, or "fixed by config". `arm` is empty for a normal run, or names the component an ablation run switches off. `metrics` and `ablate` can then explain a choice and group runs.
 
-### T6. Ablation compares arms, and proposes only
+### T6. Ablation compares paired runs, and proposes only (revised in batch 5)
 
-`ablate.compare(runs_db)` groups planned runs by the arm in their routing rows; the normal arm is always listed (revised after review). For each arm it reports planned and finished counts, passes, failures (from the verifier's `gate_result`, as in T2) and the mean improvement of passing runs (from the registry). With fewer than `MIN_RUNS = 5` finished runs in any arm, the normal one included, it reports "not enough runs" and writes nothing. Otherwise it writes `openspec/changes/ablate-<date>/` (`proposal.md` and `.openspec.yaml` with `skip_specs: true`), using `reflect`'s folder rule.
-- Rejected: **an `arm` column on the registry.** The registry holds only passing runs, so it can't count an arm's failures.
-- Rejected: **removing a component automatically when its arm does as well.** That decision is the human's.
-- Rejected: **a significance test.** That is `stats-verdict`. The report says it makes no significance claim.
+`ablate.compare(runs_db, key_file)` pairs each ablation run with a normal run that has the same seed and the same planned implementer, and reports per arm and implementer (strata): pairs, counted pairs (both runs count by T2), passes on each side, and the mean paired difference of the signed gate mean improvement over every pair with two gate results, passing or not. A run whose signed arm isn't its planned arm is left out and listed. With fewer than `MIN_PAIRS = 5` counted pairs in any arm it writes nothing; otherwise it writes `openspec/changes/ablate-<date>/` using `reflect`'s folder rule. It never says a component "helps".
+
+`graph.build(arm=...)` records the arm (the proposer gate signs it at approval) but switches no component off by arm yet: today an ablation arm differs from a normal run only in its label. Wiring a real switch per component is a follow-up.
+- Rejected: **means over passing runs only** (the first version). They hide the failures an ablation causes.
+- Rejected: **comparing arms as unpaired groups** (the first version). The implementer and seed mix would dominate any component effect.
+- Rejected: **removing a component automatically.** That decision is the human's.
 
 ## Riskiest assumption
 
-That the reward can't be gamed: an implementer can't raise its pass rate without passing the real gate. The reward comes only from the verifier row's `gate_result`, which the verifier gate writes from code. `test_reward_ignores_agent_verdicts` gives a candidate whose verifier agent always says "pass" on a failing gate, and asserts its reward stays 0.
+That the reward can't be gamed: an implementer can't raise its pass rate without passing the real gate. The reward comes only from rows the gates sign with a key the implementer can't reach (`test_a_forged_ledger_row_refuses_the_rewards`, `test_run_records_without_signed_rows_earn_nothing`), and an agent's verdict never counts (`test_reward_ignores_agent_verdicts`). Known limits: removing rows from the end of the ledger leaves a valid chain (those runs then count less or not at all, never more), and an agent running as the same OS user with unrestricted reads could read the key file; keep it where the implementer's sandbox can't read.
 
 ## Risks
 
-- **Few runs make the bandit noisy.** Untried-first and Beta(1, 1) priors keep it exploring. With so few runs the choice is a preference, not a conclusion, and `metrics` shows the counts.
-- **A run with no routing rows** (wired by hand) has no arm, and ablation leaves it out. The report says how many finished runs it left out.
+- **Few runs make pass rates noisy.** `min_runs`, `max_shift` and `exploration_floor` bound what one proposal can do, and a human decides each one.
+- **A run with no routing rows** (wired by hand) has no plan, so neither routing nor ablation counts it.

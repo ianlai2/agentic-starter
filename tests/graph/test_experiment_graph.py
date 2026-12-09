@@ -267,11 +267,13 @@ def run_graph(
     protected: tuple[str, ...] = gates.PROTECTED,
     max_calls: int | None = None,
     scripted: dict[str, Agent] | None = None,
+    key_file: Path | None = None,
+    arm: str = "",
 ) -> Run:
     """Run the graph once; `scripted` gives the agents themselves (else one per fn)."""
     if scripted is None:
         scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
-    registry = Registry(tmp / "runs.db")
+    registry = Registry(tmp / "runs.db", key_file=key_file)
     nodes = build(
         lambda agent, permission: scripted[agent],
         repo=project.root,
@@ -280,6 +282,7 @@ def run_graph(
         python=sys.executable,
         protected=protected,
         offline_runners=(Agent,),
+        arm=arm,
         max_calls=max_calls,
     )
     # allow_full: the job node runs the implementer's commit, which agentgraph counts as full.

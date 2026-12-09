@@ -40,7 +40,7 @@ This also installs:
 - the `ml-experiment` OpenSpec schema, which requires a pre-registration (`experiment.md`) before tasks
 - the governance check (`scripts/governance.py`)
 
-- the orchestrator: `graph/` (vendored from agentgraph, recorded in `vendor/graph.json`) and `experiment_graph/`, the experiment lifecycle on top of it, with `reflect` (`python -m experiment_graph.reflect --runs data/runs.db`), and self-tuning from the run records: `metrics`, gate-only `routing` (`experiments/routing.toml`) and `ablate` (see AGENTS.md, Orchestrated mode)
+- the orchestrator: `graph/` (vendored from agentgraph, recorded in `vendor/graph.json`) and `experiment_graph/`, the experiment lifecycle on top of it, with `reflect` (`python -m experiment_graph.reflect --runs data/runs.db`), and self-tuning tools: `metrics` from the run records, and `routing` (`experiments/routing.toml`; proposes, never applies, and isn't wired into the graph) and paired `ablate`, both from the gates' signed ledger (see AGENTS.md, Orchestrated mode)
 
 > **Don't run the graph with real agent CLIs yet.** `graph/` is vendored at
 > upstream's `runner-hardening` with open findings (a FAIL verdict at that commit,

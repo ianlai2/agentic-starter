@@ -74,7 +74,7 @@ def findings(runs_db: Path) -> list[Finding]:
                     f"{quoted(r['outcome'], 40)}: {quoted(r['detail'])}",
                 )
             )
-        if r["gate_result"] == "fail" or r["verdict"] == "fail":
+        if r["gate_result"] not in (None, "pass") or r["verdict"] == "fail":
             found.append(
                 Finding(
                     quoted(r["run_id"], 60),

@@ -11,12 +11,13 @@
   - the share of finished runs whose gate passed
 
   It fails closed: a missing database, or one with no run records, is an error, not an empty report.
-- **Routing:** `experiment_graph.routing` picks the implementer for the next run from candidates in `experiments/routing.toml`, with a seeded Thompson-sampling bandit.
-  - **What it learns from:** the gate's code-made result for each finished run, never an agent's verdict.
+- **Routing:** `experiment_graph.routing` draws the implementer for a run from the shares in `experiments/routing.toml`, with a seed. It is built and tested, but the graph doesn't call it, so it changes no real run until a human wires a launcher.
+  - **What can change it:** only a human editing the shares. `python -m experiment_graph.routing` proposes a bounded change (an OpenSpec change) from the gates' signed results, counting only implementer-stage outcomes; it never edits the config.
   - **What it never learns:** who verifies. It picks the first configured verifier whose vendor differs from the chosen implementer's, and refuses if there is none (unless `allow_same_vendor`).
-  - **Every decision is written to a `routing` table in `runs.db`,** with the numbers behind it.
-- **Ablation report:** `python -m experiment_graph.ablate --runs data/runs.db` compares gate outcomes between runs planned with an ablation arm (a component switched off, recorded with the routing plan) and runs without one.
-  - Below a minimum number of finished runs per arm, it says so and proposes nothing.
+  - **Every plan is written to a `routing` table in `runs.db`,** with its seed, code SHA and config digest, for a run the orchestrator started.
+- **Signed ledger:** the gates sign each stage outcome with a key kept outside every git work tree; routing and ablation read only rows that pass the integrity check.
+- **Ablation report:** `python -m experiment_graph.ablate --runs <runs.db> --key <ledger.key>` pairs runs planned with an ablation arm with normal runs of the same seed and implementer, and compares their signed gate outcomes.
+  - Below a minimum number of counted pairs per arm, it says so and proposes nothing.
   - Otherwise it writes a proposal-only OpenSpec change, like `reflect`. It never applies anything.
   - Scheduling it weekly is the user's own scheduled task; the graph doesn't schedule itself.
 
@@ -31,4 +32,4 @@
 ## Impact
 
 - New: `experiment_graph/metrics.py`, `routing.py`, `ablate.py`; tests in `tests/graph/`; `experiments/routing.toml` template (installed by `--with-graph`).
-- Changed: `AGENTS.md` and the README describe the commands. The registry schema is unchanged.
+- Changed: `AGENTS.md` and the README describe the commands. The registry gains a `ledger` table; `experiments` is unchanged. `graph.build` takes an `arm`, and every gate signs its stage outcome.
