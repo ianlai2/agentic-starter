@@ -6,9 +6,10 @@
 ``make(agent, permission) -> runner`` builds each agent's runner (for real CLIs, use
 ``agentgraph.runners.specs.make_runner``). The job node is code, not an agent.
 
-Until upstream's ``runner-containment`` is vendored, ``build`` refuses a runner that starts
-an agent CLI (one with a ``command`` method, as ``HeadlessRunner`` has) unless
-``live_agents=True`` is passed: run the graph with scripted or replay runners.
+Live agents aren't cleared yet (upstream's ``runner-containment`` review cleared only
+``claude`` on Linux), so ``build`` refuses a runner that starts an agent CLI (one with a
+``command`` method, as ``HeadlessRunner`` has) unless ``live_agents=True`` is passed: run
+the graph with scripted or replay runners.
 """
 
 from __future__ import annotations
@@ -89,9 +90,10 @@ def build(
         runner = make(agent, permission)
         if not live_agents and (isinstance(runner, HeadlessRunner) or hasattr(runner, "command")):
             raise LiveAgentsRefused(
-                f"{agent}: {type(runner).__name__} starts a real agent CLI. The vendored graph/"
-                " can't contain one yet (runner-containment); use scripted or replay runners,"
-                " or pass live_agents=True to accept that risk"
+                f"{agent}: {type(runner).__name__} starts a real agent CLI, and live agents"
+                " aren't cleared yet (runner-containment's review cleared only claude on"
+                " Linux); use scripted or replay runners, or pass live_agents=True to accept"
+                " that risk"
             )
         return runner
 

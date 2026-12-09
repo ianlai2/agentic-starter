@@ -42,11 +42,11 @@ This also installs:
 
 - the orchestrator: `graph/` (vendored from agentgraph, recorded in `vendor/graph.json`) and `experiment_graph/`, the experiment lifecycle on top of it, with `reflect` (`python -m experiment_graph.reflect --runs data/runs.db`)
 
-> **Don't run the graph with real agent CLIs yet.** The vendored `graph/` has
-> known containment gaps (edit mode isn't confined to the worktree, read-only
-> mode can read any file you can, and the test gate runs agent-written code as
-> you). They are being fixed upstream in `runner-containment`; until that is
-> vendored here, use scripted runners only.
+> **Don't run the graph with real agent CLIs yet.** `graph/` is vendored at
+> upstream's `runner-containment`, which confines agents more tightly, but its
+> review cleared only `claude` on Linux; the other CLIs and Windows are unverified.
+> Use scripted or replay runners until a human clears live agents; `build` refuses
+> a live runner unless you pass `live_agents=True`.
 
 ## What's in here
 

@@ -19,7 +19,7 @@ The template SHALL contain `graph/` exactly as the upstream tree at the commit r
 - **THEN** it fails and names the recorded upstream commit to re-vendor from
 
 ### Requirement: The lifecycle is a strict pipeline
-The experiment graph SHALL connect coordinator → proposer → (human, implementer) → job → verifier → (finisher, implementer), and only the finisher can finish. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. `build` SHALL refuse a runner that starts a real agent CLI unless `live_agents=True` is passed, until upstream's runner containment is vendored.
+The experiment graph SHALL connect coordinator → proposer → (human, implementer) → job → verifier → (finisher, implementer), and only the finisher can finish. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. `build` SHALL refuse a runner that starts a real agent CLI unless `live_agents=True` is passed. Vendoring `runner-containment` doesn't lift this: live agents stay off until a human clears them for each CLI and OS.
 
 #### Scenario: Coordinator messages the verifier
 - **GIVEN** a coordinator that sends the verifier a message
