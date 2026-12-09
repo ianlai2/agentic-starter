@@ -28,5 +28,5 @@
 ## Impact
 
 - New: `examples/toy-experiment/`, `tests/test_toy_experiment.py`.
-- CI: the test runs in the existing Linux job (scikit-learn is already a pinned dev dependency).
+- CI: the test runs in the existing test job on Linux and Windows (scikit-learn is already a pinned dev dependency, and a skipped test fails CI).
 - No change to `adopt.sh` or the kit, unless the end-to-end run finds a bug; any bug found is fixed with a test and logged as a correction.
