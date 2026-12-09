@@ -53,3 +53,6 @@ ignore_missing_imports = true
 # No installable package: `pip install -e ".[dev]"` only pulls the dev tools.
 [tool.setuptools]
 packages = []
+
+[tool.ruff.lint.isort]
+known-first-party = ["ml_checks", "paths", "conftest", "adopt_helpers", "corrections", "governance"]

@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
+
 from ml_checks.errors import CheckFailed
 
 # --- data schema (pandera) ---------------------------------------------------

@@ -8,6 +8,7 @@ can't be resolved (see the note in ml_checks/shapes.py).
 import numpy as np
 import pytest
 from jaxtyping import TypeCheckError
+
 from ml_checks.shapes import Float, shapecheck
 
 

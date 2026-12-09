@@ -5,6 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+
 from ml_checks.errors import CheckFailed
 from ml_checks.leakage import (
     assert_fit_excludes,
@@ -13,8 +16,6 @@ from ml_checks.leakage import (
     assert_temporal_order,
     fit_guard,
 )
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
 
 
 @pytest.fixture

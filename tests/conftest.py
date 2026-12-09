@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
 from paths import REPO_ROOT  # noqa: F401  (re-exported)
 
 

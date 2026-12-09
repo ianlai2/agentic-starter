@@ -32,8 +32,8 @@ before it is checked. Push after each task.
 
 ## 4. Experiment verification
 
-- [ ] 4.1 `ml_checks.verify` CLI: `doctor`, `launch` (with `launch_timeout`, default 120 s), `drive` (optional `baseline` on the same seeds), `evidence` (`schema_version`, `code_sha`), `check-evidence` (diff since `code_sha` limited to `experiments/runs/`), `cleanup`; evidence JSON schema. Tests: `tests/kit/test_verify.py` (dirty tree; 2 seeds rejected; complete evidence; baseline pairing; committed evidence accepted; code change refused; smoke-run timeout) on a toy project in a scratch repo
-- [ ] 4.2 `skills/verify-experiment/SKILL.md`, plus `experiments/README.md` and `verify.toml` templates. Test: `tests/test_skill.py` (frontmatter valid; every CLI step named in the skill exists)
+- [x] 4.1 `ml_checks.verify` CLI: `doctor`, `launch` (with `launch_timeout`, default 120 s), `drive` (optional `baseline` on the same seeds), `evidence` (`schema_version`, `code_sha`), `check-evidence` (diff since `code_sha` limited to `experiments/runs/`), `cleanup`; evidence JSON schema. Tests: `tests/kit/test_verify.py` (dirty tree; 2 seeds rejected; complete evidence; baseline pairing; committed evidence accepted; code change refused; smoke-run timeout) on a toy project in a scratch repo
+- [x] 4.2 `skills/verify-experiment/SKILL.md`, plus `experiments/README.md` and `verify.toml` templates. Test: `tests/test_skill.py` (frontmatter valid; every CLI step named in the skill exists)
 - [ ] 4.3 `ml-experiment` schema forked from `spec-driven`, with a `preregistration` artifact (`experiment.md`) required by `tasks`. Tests: `tests/test_schema.py::test_tasks_blocked_without_preregistration` (runs `openspec status`), `::test_fork_matches_upstream_except_preregistration`
 
 ## 5. Adoption with the flag

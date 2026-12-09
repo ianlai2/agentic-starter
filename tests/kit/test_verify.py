@@ -1,0 +1,244 @@
+"""ml_checks.verify: doctor, launch, drive, evidence, check-evidence, cleanup."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from paths import REPO_ROOT
+
+KIT = REPO_ROOT / "kits" / "ml"
+
+TRAIN = textwrap.dedent(
+    """
+    import json, sys, time
+    args = dict(a.split("=", 1) for a in sys.argv[1:])
+    if args.get("mode") == "hang":
+        time.sleep(60)
+    if args.get("mode") == "smoke":
+        print("smoke ok"); sys.exit(0)
+    seed = int(args["seed"])
+    bonus = float(args.get("bonus", "0.05"))
+    json.dump({"accuracy": 0.80 + bonus + seed * 0.001}, open(args["out"], "w"))
+    """
+)
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _toml(seeds: list[int], baseline: bool = True, timeout: int = 30, smoke: str = "smoke") -> str:
+    py = Path(sys.executable).as_posix()
+    lines = [
+        "[verify]",
+        f'smoke = "{py} train.py mode={smoke}"',
+        f'eval = "{py} train.py seed={{seed}} out={{out}}"',
+        f"seeds = {seeds}",
+        f"launch_timeout = {timeout}",
+        'data = ["data/train.csv"]',
+        'config = "configs/run.toml"',
+        'cleanup = ["outputs/tmp"]',
+        'required_packages = ["numpy"]',
+    ]
+    if baseline:
+        lines.append(f'baseline = "{py} train.py seed={{seed}} out={{out}} bonus=0.0"')
+    return "\n".join(lines) + "\n"
+
+
+@pytest.fixture
+def project(scratch_repo: Path) -> Path:
+    (scratch_repo / "train.py").write_text(TRAIN)
+    (scratch_repo / "data").mkdir()
+    (scratch_repo / "data" / "train.csv").write_text("x,y\n1,0\n2,1\n")
+    (scratch_repo / "configs").mkdir()
+    (scratch_repo / "configs" / "run.toml").write_text("learning_rate = 0.1\n")
+    (scratch_repo / "experiments").mkdir()
+    (scratch_repo / "experiments" / "verify.toml").write_text(_toml([0, 1, 2]))
+    _git(scratch_repo, "add", "-A")
+    _git(scratch_repo, "commit", "-qm", "toy project")
+    return scratch_repo
+
+
+def verify(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "ml_checks.verify", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(KIT)},
+        check=False,
+    )
+
+
+def _evidence(repo: Path) -> dict:  # type: ignore[type-arg]
+    sha = _git(repo, "rev-parse", "HEAD")
+    path = repo / "experiments" / "runs" / sha / "evidence.json"
+    return json.loads(path.read_text())  # type: ignore[no-any-return]
+
+
+# --- doctor ------------------------------------------------------------------
+
+
+def test_doctor_passes_on_a_clean_project(project: Path) -> None:
+    result = verify(project, "doctor")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_doctor_names_the_fix_for_a_dirty_tree(project: Path) -> None:
+    (project / "train.py").write_text(TRAIN + "\n# edit\n")
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "commit or stash" in result.stdout + result.stderr
+
+
+def test_doctor_requires_three_seeds(project: Path) -> None:
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 1]))
+    _git(project, "commit", "-qam", "two seeds")
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "at least 3 seeds" in result.stdout + result.stderr
+
+
+def test_doctor_reports_missing_data(project: Path) -> None:
+    _git(project, "rm", "-q", "data/train.csv")
+    _git(project, "commit", "-qm", "drop data")
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "data/train.csv" in result.stdout + result.stderr
+
+
+# --- launch ------------------------------------------------------------------
+
+
+def test_launch_runs_the_smoke_command(project: Path) -> None:
+    result = verify(project, "launch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "smoke ok" in result.stdout
+
+
+def test_launch_times_out(project: Path) -> None:
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 1, 2], timeout=1, smoke="hang"))
+    _git(project, "commit", "-qam", "hang")
+    result = verify(project, "launch")
+    assert result.returncode == 1
+    assert "timed out" in result.stdout + result.stderr
+
+
+# --- drive + evidence ----------------------------------------------------------
+
+
+def test_drive_rejects_two_seeds(project: Path) -> None:
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 1]))
+    _git(project, "commit", "-qam", "two seeds")
+    result = verify(project, "drive")
+    assert result.returncode == 1
+    assert "at least 3 seeds" in result.stdout + result.stderr
+
+
+def test_full_run_writes_complete_evidence(project: Path) -> None:
+    for step in ["doctor", "launch", "drive", "evidence"]:
+        result = verify(project, step)
+        assert result.returncode == 0, f"{step}: {result.stdout}{result.stderr}"
+    ev = _evidence(project)
+    sha = _git(project, "rev-parse", "HEAD")
+    assert ev["schema_version"] == 1
+    assert ev["code_sha"] == sha
+    assert ev["seeds"] == [0, 1, 2]
+    assert set(ev["metrics"]["per_seed"]) == {"0", "1", "2"}
+    summary = ev["metrics"]["summary"]["accuracy"]
+    assert summary["mean"] == pytest.approx(0.851)
+    assert summary["std"] > 0
+    assert ev["config"] == {"learning_rate": 0.1}
+    assert len(ev["data_hash"]) == 64
+    assert "train.py" in ev["commands"]["eval"]
+    assert "numpy" in ev["versions"]["packages"]
+    assert ev["versions"]["python"]
+
+
+def test_baseline_is_paired_by_seed(project: Path) -> None:
+    for step in ["drive", "evidence"]:
+        assert verify(project, step).returncode == 0
+    base = _evidence(project)["baseline"]["per_seed"]
+    assert set(base) == {"0", "1", "2"}
+    assert base["1"]["accuracy"] == pytest.approx(0.801)
+
+
+def test_evidence_refuses_without_drive(project: Path) -> None:
+    result = verify(project, "evidence")
+    assert result.returncode == 1
+    assert "run drive first" in result.stdout + result.stderr
+
+
+def test_evidence_refuses_stale_drive_results(project: Path) -> None:
+    assert verify(project, "drive").returncode == 0
+    (project / "train.py").write_text(TRAIN + "\n# changed model\n")
+    _git(project, "commit", "-qam", "change model")
+    result = verify(project, "evidence")
+    assert result.returncode == 1
+    out = result.stdout + result.stderr
+    assert "train.py" in out and "repeat" in out
+
+
+# --- check-evidence ------------------------------------------------------------
+
+
+def _commit_evidence(project: Path) -> str:
+    for step in ["drive", "evidence"]:
+        assert verify(project, step).returncode == 0
+    code_sha = _git(project, "rev-parse", "HEAD")
+    _git(project, "add", "experiments/runs")
+    _git(project, "commit", "-qm", "evidence")
+    return code_sha
+
+
+def test_committed_evidence_is_accepted(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    assert _git(project, "rev-parse", "HEAD") != code_sha
+    result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_code_change_after_runs_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    (project / "train.py").write_text(TRAIN + "\n# tweak\n")
+    _git(project, "commit", "-qam", "tweak")
+    result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+    assert result.returncode == 1
+    assert "train.py" in result.stdout + result.stderr
+
+
+def test_tampered_evidence_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    path = project / "experiments" / "runs" / code_sha / "evidence.json"
+    data = json.loads(path.read_text())
+    del data["data_hash"]
+    path.write_text(json.dumps(data))
+    result = verify(project, "check-evidence", path.relative_to(project).as_posix())
+    assert result.returncode == 1
+    assert "data_hash" in result.stdout + result.stderr
+
+
+# --- cleanup -------------------------------------------------------------------
+
+
+def test_cleanup_removes_listed_outputs_only_inside_repo(project: Path) -> None:
+    (project / "outputs" / "tmp").mkdir(parents=True)
+    (project / "outputs" / "tmp" / "x.bin").write_text("x")
+    assert verify(project, "cleanup").returncode == 0
+    assert not (project / "outputs" / "tmp").exists()
+
+    toml = (project / "experiments" / "verify.toml").read_text()
+    escape = toml.replace('cleanup = ["outputs/tmp"]', 'cleanup = ["../outside"]')
+    (project / "experiments" / "verify.toml").write_text(escape)
+    result = verify(project, "cleanup")
+    assert result.returncode == 1
+    assert "outside the repository" in result.stdout + result.stderr

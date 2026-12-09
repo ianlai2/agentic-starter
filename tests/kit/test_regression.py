@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+
 from ml_checks.errors import CheckFailed
 from ml_checks.regression import assert_deterministic, assert_golden_metric
 
