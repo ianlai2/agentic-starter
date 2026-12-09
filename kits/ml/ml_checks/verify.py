@@ -25,11 +25,18 @@ Only verify's own files under ``experiments/runs/<sha>/`` (``drive.json``,
 ``seed-*.json``, ``baseline-seed-*.json``, ``evidence.json``) are exempt; any
 other file there counts as code.
 
+check-evidence also requires the committed ``seed-*.json`` files to match the
+metrics in evidence, the summary to match the per-seed values, and the run
+folder to be unedited since it was committed. Config values under keys that look
+secret (token, secret, password, api_key, credential, private_key) are written
+as ``<redacted>``. A timeout kills the command and every process it started.
+
 Can't detect or prevent:
 
-* a smoke command that starts background processes: the timeout stops the
-  command itself, and a grandchild that keeps its output open can delay the
-  timeout report until it exits
+* changes to gitignored files: ``git status`` and ``git diff`` don't see them,
+  so a gitignored config or helper the eval reads can change without
+  invalidating evidence. List such inputs under ``data`` so they are hashed
+* secrets written into the commands themselves (only the config is redacted)
 * commands are split with POSIX shell rules (``shlex``), so on Windows write
   paths in ``verify.toml`` with forward slashes
 
@@ -41,14 +48,18 @@ pre-registered threshold.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.metadata
+import io
 import json
 import math
+import os
 import platform
 import re
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -160,20 +171,44 @@ def load_settings(root: Path) -> Settings:
     )
 
 
+def _kill_tree(proc: subprocess.Popen[str]) -> None:
+    """Kill the command and everything it started, so no grandchild keeps its pipes open."""
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False
+        )
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    proc.kill()
+
+
 def _run(root: Path, command: str, timeout: float, what: str) -> subprocess.CompletedProcess[str]:
+    group: dict[str, Any] = (
+        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+        if sys.platform == "win32"
+        else {"start_new_session": True}
+    )
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             shlex.split(command),
             cwd=root,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
-            check=False,
+            **group,
         )
-    except subprocess.TimeoutExpired:
-        raise VerifyError(f"{what} timed out after {timeout:g}s: {command}") from None
     except FileNotFoundError as err:
         raise VerifyError(f"{what} could not start: {err}") from None
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        # A process outside the tree may still hold the pipes; report the timeout anyway.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=5)
+        raise VerifyError(f"{what} timed out after {timeout:g}s: {command}") from None
+    result = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     if result.returncode != 0:
         tail = (result.stdout + result.stderr).strip().splitlines()[-15:]
         raise VerifyError(
@@ -201,12 +236,25 @@ def _hash_paths(root: Path, paths: list[str]) -> str:
     return digest.hexdigest()
 
 
+SECRET_KEY = re.compile(r"token|secret|passw(or)?d|api[_-]?key|credential|private[_-]?key", re.I)
+REDACTED = "<redacted>"
+
+
+def _redact(value: Any) -> Any:
+    """Replace values under secret-looking keys, so evidence can be committed safely."""
+    if isinstance(value, dict):
+        return {k: REDACTED if SECRET_KEY.search(str(k)) else _redact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
+
+
 def _resolved_config(root: Path, rel: str | None) -> Any:
     if rel is None:
         return None
     path = root / rel
     text = path.read_text(encoding="utf-8")
-    return tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+    return _redact(tomllib.loads(text) if path.suffix == ".toml" else json.loads(text))
 
 
 def _versions(packages: list[str]) -> dict[str, Any]:
@@ -285,7 +333,8 @@ def launch(root: Path) -> str:
 def _seed_metrics(root: Path, command: str, seed: int, out: Path, timeout: float, what: str) -> Any:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)
-    cmd = command.replace("{seed}", str(seed)).replace("{out}", out.as_posix())
+    # Quote the path: the command is split with shell rules, and a repo path can contain spaces.
+    cmd = command.replace("{seed}", str(seed)).replace("{out}", shlex.quote(out.as_posix()))
     _run(root, cmd, timeout, f"{what} (seed {seed})")
     if not out.is_file():
         raise VerifyError(f"{what} (seed {seed}) did not write metrics to {{out}}: {cmd}")
@@ -421,6 +470,9 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     if data.get("schema_version") not in (None, SCHEMA_VERSION):
         problems.append(f"unknown schema_version {data.get('schema_version')}")
     seeds = data.get("seeds") or []
+    if not isinstance(seeds, list) or any(type(s) is not int for s in seeds):
+        problems.append(f"seeds must be a list of integers, got {seeds!r}")
+        seeds = [s for s in seeds if type(s) is int] if isinstance(seeds, list) else []
     if seeds and len(set(seeds)) < MIN_SEEDS:
         problems.append(f"only {len(set(seeds))} seeds; at least {MIN_SEEDS} required")
     per_seed = (data.get("metrics") or {}).get("per_seed") or {}
@@ -429,13 +481,93 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
         problems.append(f"metrics missing for seeds {missing}")
     problems += _non_finite(per_seed, "metric")
     problems += _identical_across_seeds(per_seed, "metric")
+    problems += _uneven_metrics(per_seed, "metric")
+    problems += _summary_mismatch(data.get("metrics") or {}, "metrics")
     if "baseline" in data:
-        base = data["baseline"].get("per_seed", {})
+        baseline = data["baseline"] if isinstance(data["baseline"], dict) else {}
+        base = baseline.get("per_seed", {})
         unpaired = [str(s) for s in seeds if str(s) not in base]
         if unpaired:
             problems.append(f"baseline missing for seeds {unpaired}")
         problems += _non_finite(base, "baseline")
+        problems += _uneven_metrics(base, "baseline")
+        problems += _summary_mismatch(baseline, "baseline")
+    versions = data.get("versions")
+    packages = versions.get("packages") if isinstance(versions, dict) else None
+    if isinstance(packages, dict):
+        absent = sorted(name for name, version in packages.items() if not version)
+        if absent:
+            problems.append(f"required packages with no recorded version: {absent}")
     return problems
+
+
+def _uneven_metrics(per_seed: dict[str, Any], what: str) -> list[str]:
+    """Every seed must report the same metrics, or the summary compares unlike things."""
+    if not per_seed:
+        return []
+    names = [set(m or {}) for m in per_seed.values()]
+    every = set.union(*names)
+    partial = sorted(every - set.intersection(*names))
+    return [f"{what} {name} is missing for some seeds" for name in partial]
+
+
+def _summary_mismatch(block: dict[str, Any], what: str) -> list[str]:
+    """The stored summary must be the one the per-seed metrics give (no hand edits)."""
+    per_seed = block.get("per_seed") or {}
+    stored = block.get("summary")
+    if not per_seed or _non_finite(per_seed, what) or _uneven_metrics(per_seed, what):
+        return []
+    expected = _summary(per_seed)
+    ok = isinstance(stored, dict) and set(stored) == set(expected)
+    if isinstance(stored, dict) and ok:
+        for name, stats in expected.items():
+            got = stored[name] if isinstance(stored[name], dict) else {}
+            ok = ok and all(
+                isinstance(got.get(k), int | float) and math.isclose(got[k], v, abs_tol=1e-12)
+                for k, v in stats.items()
+            )
+    return [] if ok else [f"{what} summary doesn't match the per-seed values; don't edit evidence"]
+
+
+def _require_seed_files_match(run_dir: Path, data: dict[str, Any]) -> None:
+    """The per-seed metrics in evidence must be the ones the runs wrote."""
+    blocks = [("seed", data["metrics"]["per_seed"])]
+    if "baseline" in data:
+        blocks.append(("baseline-seed", data["baseline"]["per_seed"]))
+    for prefix, per_seed in blocks:
+        for seed in data["seeds"]:
+            name = f"{prefix}-{seed}.json"
+            file = run_dir / name
+            if not file.is_file():
+                raise VerifyError(
+                    f"{name} is missing next to evidence.json, so its metrics can't be checked. "
+                    f"Commit the whole {RUNS_DIR}/<code_sha>/ folder"
+                )
+            try:
+                written = json.loads(file.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as err:
+                raise VerifyError(f"{name} is not valid JSON ({err})") from None
+            if written != per_seed[str(seed)]:
+                raise VerifyError(
+                    f"evidence.json and {name} disagree on the metrics for seed {seed}: "
+                    "one was edited. Repeat drive and evidence"
+                )
+
+
+def _require_unedited_since_commit(root: Path, path: Path) -> None:
+    """Once evidence is committed, the copy being checked must be the committed one."""
+    rel = path.resolve().relative_to(root.resolve()).as_posix()
+    tracked = subprocess.run(
+        ["git", "ls-files", "--error-unmatch", "--", rel], cwd=root, capture_output=True
+    )
+    if tracked.returncode != 0:
+        return  # not committed yet: the checks above are all there is
+    edited = _git(root, "status", "--porcelain", "--", f"{Path(rel).parent.as_posix()}/")
+    if edited:
+        raise VerifyError(
+            f"the run folder of {rel} differs from the committed copy: {edited.splitlines()[:5]}. "
+            "Evidence is never edited by hand; repeat drive and evidence"
+        )
 
 
 def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> dict[str, Any]:
@@ -460,6 +592,8 @@ def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> d
             f"{path} records code_sha {data['code_sha'][:12]}, but its directory is "
             f"{path.resolve().parent.name[:12]}. Evidence lives in {RUNS_DIR}/<code_sha>/"
         )
+    _require_seed_files_match(path.parent, data)
+    _require_unedited_since_commit(root, path)
     changed = _changed_since(root, data["code_sha"]) + _dirty_outside_runs(root)
     if changed:
         raise VerifyError(
@@ -521,6 +655,10 @@ def main(argv: list[str] | None = None) -> int:
         help="check-evidence: don't re-hash the data (for CI without the dataset)",
     )
     args = parser.parse_args(argv)
+    # Windows pipes default to a legacy code page without ✓ and ✗; never crash on output.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     root = Path(args.root)
     try:
         if args.step == "doctor":

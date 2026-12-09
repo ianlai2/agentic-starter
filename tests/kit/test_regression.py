@@ -86,3 +86,22 @@ def _shared_buffer(seed: int) -> np.ndarray:
 def test_shared_output_buffer_is_not_compared_with_itself() -> None:
     with pytest.raises(CheckFailed, match="differ"):
         assert_deterministic(_shared_buffer, seed=0)
+
+
+@pytest.mark.proves("assert_deterministic")
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        [np.float32(0.5), np.float32(0.5000001)],
+        [np.array([1, 2]), np.array([1.0000001, 2.0])],
+        [{"loss": np.float32(1.0)}, {"loss": np.float32(1.0000001)}],
+    ],
+    ids=["float32-scalar", "int-first-array", "float32-in-dict"],
+)
+def test_tolerance_applies_to_float32_and_int_first_arrays(outputs: list) -> None:  # type: ignore[type-arg]
+    """Review risk 15: the tolerance must not be dropped for these types (GPU noise)."""
+    calls = iter(outputs)
+    assert_deterministic(lambda _seed: next(calls), seed=0, atol=1e-5)
+    calls = iter(outputs)
+    with pytest.raises(CheckFailed, match="differ"):
+        assert_deterministic(lambda _seed: next(calls), seed=0)

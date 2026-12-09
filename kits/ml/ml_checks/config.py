@@ -6,6 +6,10 @@ or JSON. Configs are frozen, so a run can't change its own settings midway.
 Nested sections must subclass ``RunConfig`` too: a section that is a plain
 pydantic ``BaseModel`` accepts unknown keys, so a typo inside it passes.
 
+Frozen is shallow: a ``list`` or ``dict`` field can still be changed in place
+(``cfg.layers.append(4)``). Declare such fields as ``tuple`` or a nested
+``RunConfig`` when a run must not change them.
+
 Can't detect: a key that's spelled right but set to the wrong value.
 """
 

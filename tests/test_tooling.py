@@ -34,3 +34,25 @@ def test_shell_scripts_keep_lf_endings() -> None:
         check=True,
     ).stdout
     assert out.count("eol: lf") == 2, out
+
+
+def test_workflow_actions_are_pinned_by_commit_sha() -> None:
+    """Review risk 25: a tag like @v4 can be moved to different code; a commit SHA can't."""
+    import re
+
+    from paths import REPO_ROOT
+
+    unpinned = []
+    for workflow in sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml")):
+        for n, line in enumerate(workflow.read_text().splitlines(), 1):
+            m = re.match(r"\s*-?\s*uses:\s*(\S+)", line)
+            if (
+                m
+                and not m.group(1).startswith("./")
+                and not re.search(r"@[0-9a-f]{40}$", m.group(1))
+            ):
+                unpinned.append(f"{workflow.name}:{n}: {m.group(1)}")
+    assert not unpinned, (
+        "pin each action to a full commit SHA, with the tag in a comment, e.g. "
+        "`uses: actions/checkout@<sha>  # v4.4.0`: " + ", ".join(unpinned)
+    )

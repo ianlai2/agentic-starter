@@ -287,6 +287,25 @@ def test_dangling_symlink_stops_adopt_before_any_write(
     assert tracked_files(scratch_repo) == before, "adopt.sh wrote files before refusing"
 
 
+@pytest.mark.parametrize(
+    "directory", [".claude", ".claude/skills", ".agents", "openspec", "scripts", "ml_checks"]
+)
+def test_symlinked_directory_is_refused(scratch_repo: Path, tmp_path: Path, directory: str) -> None:
+    """Review risk 20: a symlinked directory would let adopt's writes land outside the project."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = scratch_repo / directory
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not available")
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode != 0
+    assert directory in result.stderr and "symlink" in result.stderr
+    assert list(outside.iterdir()) == [], "adopt.sh wrote through the directory symlink"
+
+
 def test_symlinked_gitignore_is_refused(scratch_repo: Path, tmp_path: Path) -> None:
     outside = tmp_path / "outside.gitignore"
     outside.write_text("node_modules/\n")

@@ -485,3 +485,142 @@ def test_identical_metrics_across_seeds_are_refused(project: Path) -> None:
     result = verify(project, "evidence")
     assert result.returncode == 1
     assert "identical across all seeds" in result.stdout + result.stderr
+
+
+# --- review risks 8, 10-13 -------------------------------------------------------
+
+
+def test_hand_edited_committed_metrics_are_refused(project: Path) -> None:
+    """Risk 8: edit a metric in committed evidence; the seed files disagree."""
+    code_sha = _commit_evidence(project)
+    path = project / "experiments" / "runs" / code_sha / "evidence.json"
+    data = json.loads(path.read_text())
+    data["metrics"]["per_seed"]["0"]["accuracy"] = 0.99
+    path.write_text(json.dumps(data))
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "evidence.json" in result.stdout + result.stderr
+
+
+def test_metrics_edited_consistently_with_seed_file_are_refused(project: Path) -> None:
+    """Risk 8: edit both the seed file and evidence and commit; the summary must match."""
+    code_sha = _commit_evidence(project)
+    run = project / "experiments" / "runs" / code_sha
+    data = json.loads((run / "evidence.json").read_text())
+    data["metrics"]["per_seed"]["0"]["accuracy"] = 0.99
+    (run / "evidence.json").write_text(json.dumps(data))
+    (run / "seed-0.json").write_text(json.dumps({"accuracy": 0.99}))
+    _git(project, "commit", "-qam", "edit metrics")
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "summary" in result.stdout + result.stderr
+
+
+def test_seed_file_disagreeing_with_evidence_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    run = project / "experiments" / "runs" / code_sha
+    (run / "seed-1.json").write_text(json.dumps({"accuracy": 0.5}))
+    _git(project, "commit", "-qam", "edit seed")
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "seed-1.json" in result.stdout + result.stderr
+
+
+def test_timeout_kills_grandchildren_holding_the_output(project: Path) -> None:
+    """Risk 10: a grandchild keeps stdout open; the timeout still reports promptly."""
+    import time
+
+    (project / "spawn.py").write_text(
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(40)'])\n"
+        "time.sleep(40)\n"
+    )
+    py = Path(sys.executable).as_posix()
+    toml = _toml([0, 1, 2], timeout=1).replace(f"{py} train.py mode=smoke", f"{py} spawn.py")
+    (project / "experiments" / "verify.toml").write_text(toml)
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "spawner")
+    start = time.monotonic()
+    result = verify(project, "launch")
+    assert result.returncode == 1
+    assert "timed out" in result.stdout + result.stderr
+    assert time.monotonic() - start < 20
+
+
+def test_secret_looking_config_values_are_redacted(project: Path) -> None:
+    """Risk 11: a token in the run config must not land in committed evidence."""
+    (project / "configs" / "run.toml").write_text(
+        'learning_rate = 0.1\napi_token = "sk-live-123"\n[db]\npassword = "hunter2"\n'
+    )
+    _git(project, "commit", "-qam", "config with secrets")
+    for step in ["drive", "evidence"]:
+        result = verify(project, step)
+        assert result.returncode == 0, result.stdout + result.stderr
+    text = json.dumps(_evidence(project))
+    assert "sk-live-123" not in text and "hunter2" not in text
+    config = _evidence(project)["config"]
+    assert config["learning_rate"] == 0.1
+    assert config["api_token"] == config["db"]["password"] == "<redacted>"
+
+
+@pytest.mark.parametrize(
+    ("edit", "expect"),
+    [
+        (lambda d: d["versions"]["packages"].update(numpy=None), "numpy"),
+        (lambda d: d.update(seeds=["0", 1, 2]), "seeds"),
+        (lambda d: d["metrics"]["per_seed"]["1"].update(loss=0.3), "loss"),
+    ],
+    ids=["null-version", "string-seed", "metric-in-one-seed"],
+)
+def test_validation_rejects_partial_evidence(edit, expect: str) -> None:  # type: ignore[no-untyped-def]
+    """Risk 12."""
+    sys.path.insert(0, str(KIT))
+    from ml_checks.verify import validate_evidence
+
+    data = {
+        "schema_version": 1,
+        "code_sha": "a" * 40,
+        "seeds": [0, 1, 2],
+        "metrics": {
+            "per_seed": {str(s): {"accuracy": 0.8 + s / 100} for s in range(3)},
+            "summary": {},
+        },
+        "config": {"x": 1},
+        "data_hash": "b" * 64,
+        "commands": {"eval": "e"},
+        "versions": {"python": "3.12", "packages": {"numpy": "2.0"}},
+    }
+    edit(data)
+    problems = validate_evidence(data)
+    assert any(expect in p for p in problems), problems
+
+
+def test_paths_with_spaces_reach_the_command_intact(scratch_repo: Path, tmp_path: Path) -> None:
+    """Risk 13: {out} under a repo path with spaces must reach the command as one argument."""
+    spaced = tmp_path / "my project"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(spaced)], check=True)
+    (spaced / "train.py").write_text(TRAIN)
+    (spaced / "data").mkdir()
+    (spaced / "data" / "train.csv").write_text("x\n1\n")
+    (spaced / "configs").mkdir()
+    (spaced / "configs" / "run.toml").write_text("lr = 1\n")
+    (spaced / "experiments").mkdir()
+    (spaced / "experiments" / "verify.toml").write_text(_toml([0, 1, 2]))
+    _git(spaced, "add", "-A")
+    _git(spaced, "commit", "-qm", "spaced")
+    result = verify(spaced, "--root", str(spaced), "drive")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_cli_output_survives_a_non_utf8_console(project: Path) -> None:
+    """Windows pipes default to cp1252, which has no ✓ or ✗: the CLI must not crash on them."""
+    for step in ["doctor", "launch"]:
+        result = subprocess.run(
+            [sys.executable, "-m", "ml_checks.verify", step],
+            cwd=project,
+            capture_output=True,
+            env={**os.environ, "PYTHONPATH": str(KIT), "PYTHONIOENCODING": "cp1252"},
+            check=False,
+        )
+        assert b"UnicodeEncodeError" not in result.stderr, result.stderr.decode(errors="replace")
+        assert result.returncode == 0, result.stdout + result.stderr

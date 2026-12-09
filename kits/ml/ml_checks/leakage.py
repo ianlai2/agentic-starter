@@ -49,6 +49,14 @@ def _require_test_rows(n: int, what: str) -> None:
         )
 
 
+def _require_train_rows(n: int, what: str) -> None:
+    if n == 0:
+        raise CheckFailed(
+            f"{what}: the train set is empty, so the check would pass on nothing. "
+            "Pass the real train split (did a filter drop every row?)."
+        )
+
+
 def _require_present(values: pd.Series, what: str) -> None:
     missing = int(values.isna().sum())
     if missing:
@@ -63,6 +71,7 @@ def assert_no_row_overlap(
 ) -> None:
     """Fail if a test row also appears in train: identical rows, or equal ``key`` columns."""
     _require_test_rows(len(test), "assert_no_row_overlap")
+    _require_train_rows(len(train), "assert_no_row_overlap")
     cols = key or list(test.columns)
     missing = [c for c in cols if c not in train.columns or c not in test.columns]
     if missing:
@@ -85,6 +94,7 @@ def assert_no_group_overlap(train_groups: Iterable[Any], test_groups: Iterable[A
     train = pd.Series(list(train_groups), dtype=object)
     test = pd.Series(list(test_groups), dtype=object)
     _require_test_rows(len(test), "assert_no_group_overlap")
+    _require_train_rows(len(train), "assert_no_group_overlap")
     _require_present(train, "train group ids")
     _require_present(test, "test group ids")
     overlap = set(train.unique().tolist()) & set(test.unique().tolist())
@@ -102,6 +112,7 @@ def assert_temporal_order(
     train = pd.Series(list(train_times))
     test = pd.Series(list(test_times))
     _require_test_rows(len(test), "assert_temporal_order")
+    _require_train_rows(len(train), "assert_temporal_order")
     _require_present(train, "train times")
     _require_present(test, "test times")
     earliest = test.min()

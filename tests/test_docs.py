@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 
+from adopt_helpers import bash
 from paths import REPO_ROOT
 
 README = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -19,7 +20,7 @@ def test_adopt_flags_exist() -> None:
     flags = set(re.findall(r"adopt\.sh (--[\w-]+)", README))
     assert flags == {"--with-graph"}
     usage = subprocess.run(
-        ["bash", str(REPO_ROOT / "scripts" / "adopt.sh"), "--help"],
+        [bash(), (REPO_ROOT / "scripts" / "adopt.sh").as_posix(), "--help"],
         capture_output=True,
         text=True,
         check=True,

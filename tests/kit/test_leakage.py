@@ -168,3 +168,16 @@ def test_reset_index_cannot_hide_test_rows(frame: pd.DataFrame) -> None:
     scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
     with pytest.raises((CheckFailed, ValueError), match="ids="):
         scaler.fit(leaky.iloc[len(X_train) // 2 :].reset_index(drop=True))
+
+
+@pytest.mark.proves("assert_no_group_overlap")
+@pytest.mark.proves("assert_temporal_order")
+@pytest.mark.proves("assert_no_row_overlap")
+def test_empty_train_set_fails() -> None:
+    """Review risk 14: an empty train set (a filter that dropped everything) can't pass."""
+    with pytest.raises(CheckFailed, match="train set is empty"):
+        assert_no_group_overlap([], ["a", "b"])
+    with pytest.raises(CheckFailed, match="train set is empty"):
+        assert_temporal_order([], [5, 6])
+    with pytest.raises(CheckFailed, match="train set is empty"):
+        assert_no_row_overlap(pd.DataFrame({"x": []}), pd.DataFrame({"x": [1, 2]}))

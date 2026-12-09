@@ -70,10 +70,18 @@ for rel in AGENTS.md CLAUDE.md .gitignore .gemini/settings.json \
     unsafe+=(".gitignore is a symlink, and adopt.sh appends to it")
   fi
 done
+# A symlinked directory that adopt (or openspec init) writes into would put the
+# new files wherever the link points, possibly outside the project.
+for rel in .agents .agents/skills .claude .claude/skills .gemini openspec openspec/schemas \
+  scripts experiments ml_checks graph; do
+  if [[ -L "$TARGET/$rel" ]]; then
+    unsafe+=("$rel is a symlinked directory, and adopt.sh writes into it")
+  fi
+done
 if [[ ${#unsafe[@]} -gt 0 ]]; then
   printf 'adopt.sh: refusing to run, nothing was changed:\n' >&2
   printf '  - %s\n' "${unsafe[@]}" >&2
-  echo "Replace the symlink with a regular file (or remove it), then run adopt.sh again." >&2
+  echo "Replace the symlink with a regular file or directory (or remove it), then run adopt.sh again." >&2
   exit 1
 fi
 

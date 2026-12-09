@@ -55,6 +55,11 @@ def assert_golden_metric(
         )
 
 
+def _is_inexact(value: Any) -> bool:
+    """Python floats and NumPy float/complex scalars (np.float32 is not a ``float``)."""
+    return isinstance(value, float | complex | np.inexact)
+
+
 def _first_difference(a: Any, b: Any, path: str, atol: float, rtol: float) -> str | None:
     if isinstance(a, Mapping) and isinstance(b, Mapping):
         if set(a) != set(b):
@@ -70,7 +75,7 @@ def _first_difference(a: Any, b: Any, path: str, atol: float, rtol: float) -> st
             return f"{path} (shape {x.shape} vs {y.shape})"
         same = (
             np.isclose(x, y, atol=atol, rtol=rtol, equal_nan=True)
-            if x.dtype.kind in "fc"
+            if x.dtype.kind in "fc" or y.dtype.kind in "fc"
             else x == y
         )
         if not np.all(same):
@@ -85,7 +90,7 @@ def _first_difference(a: Any, b: Any, path: str, atol: float, rtol: float) -> st
             if found:
                 return found
         return None
-    if isinstance(a, float) or isinstance(b, float):
+    if _is_inexact(a) or _is_inexact(b):
         if not np.isclose(a, b, atol=atol, rtol=rtol, equal_nan=True):
             return f"{path} ({a!r} vs {b!r})"
         return None
