@@ -46,6 +46,8 @@
 
 ## Decisions made while user away
 
+- Archived by steering's order C: `openspec archive graph-self-tuning` merged its spec delta into `openspec/specs/`; no later branch edits this change. The user's amendment of 2026-12-09 confirms the routing decision above: routing changes are proposed as human-gated OpenSpec changes, never applied.
+
 - Steering relayed the user's approval of all proposals until 13:00 UTC ("i approve everything until then"), so this change goes from proposal straight to implementation, without stopping for review. Its precondition, steering's end-to-end bar for `experiment-graph`, is recorded in that change's `notes.md`.
 - Metrics in upstream's `graph status --json` stay an upstream request: `graph/` is vendored and has one writer.
 - Only the implementer is routed by outcome (design T2): routing a verifier by agreement with the gate would learn to pick lenient verifiers.
