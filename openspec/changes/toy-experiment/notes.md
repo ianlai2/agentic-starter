@@ -13,6 +13,7 @@
 - [missing-test] The by-hand run's numbers had no committed evidence behind them (batch-2 item 13) → the confirmatory run's evidence and the scratch project's commit log are in `evidence/`
 - [masked-failure] Steering's batch 4/5: the judge had no metric direction, so a loss 0.4 higher than the baseline passed as a 0.4 gain → `threshold.toml` must declare `higher_is_better`, the judge refuses one that doesn't, and flips the sign once for a lower-is-better metric; `test_a_loss_that_got_worse_fails_the_judge`, `test_judge_fails_closed[no-direction|direction-not-a-bool]`.
 - [config] Steering's batch 5, item 2: the toy's candidate knob and its evaluation (`test_size`) shared `configs/run.toml`, so nothing could protect the evaluation without freezing the candidate → split into `configs/model.toml` (tunable) and `configs/eval.toml` (protected), with `protected` in `verify.toml` listing `train.py`, `configs/eval.toml`, `data/` and `make_data.py`; `test_the_scoring_path_is_declared_protected`. The experiment graph enforces the list.
+- [masked-failure] The judge counted a repeated seed once and needed only 3 distinct seeds, below what a paired sign-flip test needs to reach alpha 0.05 (PR 5's finding 6 and the user's seed amendment) → it refuses a seed listed more than once, naming it, and needs 5 distinct seeds. `tests/test_toy_experiment.py::test_judge_fails_closed[four-seeds]`, `[repeated-seed]`.
 
 ## Proofs that checks fail
 
@@ -23,6 +24,7 @@
 
 - Batch-2 review: the old judge printed `PASS … over 1 seeds` for seeds `[0]` and `PASS … over 3 seeds` for `[0, 0, 0]`. With the old judge, `test_judge_runs_check_evidence` (edited metrics: `PASS … +0.4567`) and `test_threshold_committed_with_the_code_is_refused` (`PASS … min_improvement 0.14`) failed. With `experiment.md` stating 0.1 instead of 0.15, the new `test_threshold_is_preregistered_in_experiment_md` fails (`[0.1] == [0.15]`); the old substring test passed it. All pass after.
 - Direction, before the fix: `test_a_loss_that_got_worse_fails_the_judge` failed with `Failed: DID NOT RAISE CheckFailed` (candidate loss 0.9 against baseline 0.5 passed), and the two `fails_closed` direction cases passed a threshold with no `higher_is_better`.
+- **Seed floor:** the new judge cases with the old `judge.py`: `2 failed` (`test_judge_fails_closed[four-seeds]`, `[repeated-seed]`).
 
 ## Confirmatory run (batch-2, item 13)
 
@@ -77,6 +79,7 @@ PASS: mean paired improvement in accuracy over 3 seeds: +0.3542 (per seed +0.325
 ```
 
 Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n = 3); config `C = 1.0, max_iter = 200, test_size = 0.25`; numpy 2.5.5, pandas 3.1.2, scikit-learn 1.9.1, Python 3.12.3. Nothing in the skill or README was wrong or confusing on this path.
+- `experiment.md` still says "at least 3 distinct seeds": it is the committed pre-registration, and changing it after the runs would make `check-evidence` refuse them. The run used 5 fresh seeds, so the stricter judge gives the same verdict on it.
 
 ## Decisions made while user away
 

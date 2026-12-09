@@ -219,9 +219,9 @@ def test_threshold_moved_after_runs_is_refused(clean_run: tuple, tmp_path: Path)
 
 def _evidence(**changes: object) -> dict:  # type: ignore[type-arg]
     data: dict = {  # type: ignore[type-arg]
-        "seeds": [0, 1, 2],
-        "metrics": {"per_seed": {str(s): {"accuracy": 0.85 + s / 100} for s in range(3)}},
-        "baseline": {"per_seed": {str(s): {"accuracy": 0.5} for s in range(3)}},
+        "seeds": [0, 1, 2, 3, 4],
+        "metrics": {"per_seed": {str(s): {"accuracy": 0.85 + s / 100} for s in range(5)}},
+        "baseline": {"per_seed": {str(s): {"accuracy": 0.5} for s in range(5)}},
     }
     data.update(changes)
     return data
@@ -246,14 +246,23 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better 
             marks=pytest.mark.scenario("Baseline missing"),
         ),
         (_evidence(baseline={"per_seed": {"0": {"accuracy": 0.5}}}), GOOD_THRESHOLD, "seed 1"),
-        (_evidence(metrics={"per_seed": {"0": {}, "1": {}, "2": {}}}), GOOD_THRESHOLD, "accuracy"),
-        pytest.param(
-            _evidence(seeds=[0]),
+        (
+            _evidence(metrics={"per_seed": {str(s): {} for s in range(5)}}),
             GOOD_THRESHOLD,
-            "3 distinct seeds",
+            "accuracy",
+        ),
+        pytest.param(
+            _evidence(seeds=[0, 1, 2, 3]),
+            GOOD_THRESHOLD,
+            "5 distinct seeds",
             marks=pytest.mark.scenario("Too few distinct seeds"),
         ),
-        (_evidence(seeds=[0, 0, 0]), GOOD_THRESHOLD, "3 distinct seeds"),
+        pytest.param(
+            _evidence(seeds=[0, 1, 2, 3, 4, 4]),
+            GOOD_THRESHOLD,
+            "seed 4 is listed more than once",
+            marks=pytest.mark.scenario("The judge refuses a repeated seed"),
+        ),
         ("not an object", GOOD_THRESHOLD, "not an object"),
         (_evidence(), "", "metric"),
         (_evidence(), GOOD_THRESHOLD.replace("0.15", "nan"), "nan"),
@@ -265,7 +274,7 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better 
         "no-baseline",
         "missing-pair",
         "missing-metric",
-        "one-seed",
+        "four-seeds",
         "repeated-seed",
         "not-an-object",
         "empty-threshold",
@@ -286,8 +295,8 @@ def test_judge_fails_closed(tmp_path: Path, evidence: object, threshold: str, ex
 
 def _losses(candidate: float, baseline: float) -> dict:  # type: ignore[type-arg]
     return _evidence(
-        metrics={"per_seed": {str(s): {"loss": candidate + s / 100} for s in range(3)}},
-        baseline={"per_seed": {str(s): {"loss": baseline} for s in range(3)}},
+        metrics={"per_seed": {str(s): {"loss": candidate + s / 100} for s in range(5)}},
+        baseline={"per_seed": {str(s): {"loss": baseline} for s in range(5)}},
     )
 
 
@@ -300,7 +309,7 @@ def test_a_loss_that_got_worse_fails_the_judge(tmp_path: Path) -> None:
     with pytest.raises(JUDGE.CheckFailed, match="below the pre-registered bar"):  # type: ignore[attr-defined]
         JUDGE.decide(_losses(0.9, 0.5), _threshold(tmp_path, LOSS_THRESHOLD))  # type: ignore[attr-defined]
     summary = JUDGE.decide(_losses(0.3, 0.6), _threshold(tmp_path, LOSS_THRESHOLD))  # type: ignore[attr-defined]
-    assert "+0.2900" in summary, summary  # baseline - candidate: the improvement, once
+    assert "+0.2800" in summary, summary  # baseline - candidate: the improvement, once
 
 
 def test_the_scoring_path_is_declared_protected() -> None:

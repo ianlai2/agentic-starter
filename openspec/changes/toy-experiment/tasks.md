@@ -18,7 +18,7 @@
 ## 3b. Batch-2 review
 
 - [x] 3.2 Pre-registration order (item 10): honest `experiment.md`, fresh seeds 3–5, `preregistration` in `verify.toml`, confirmatory run with evidence committed (item 13). Tests: `test_threshold_committed_with_the_code_is_refused`, `test_clean_experiment_passes_end_to_end` (pre-registration committed first).
-- [x] 3.3 Judge: 3 distinct seeds (item 9) and `check-evidence` inside the judge (item 11). Tests: `test_judge_fails_closed[one-seed]`, `[repeated-seed]`, `test_judge_runs_check_evidence`, `test_judge_refuses_unparseable_evidence`.
+- [x] 3.3 Judge: 5 distinct seeds, none repeated (item 9; floor raised from 3 by the user's seed amendment) and `check-evidence` inside the judge (item 11). Tests: `test_judge_fails_closed[four-seeds]`, `[repeated-seed]`, `test_judge_runs_check_evidence`, `test_judge_refuses_unparseable_evidence`.
 - [x] 3.4 Threshold test compares floats (item 12): `test_threshold_is_preregistered_in_experiment_md`.
 
 ## 4. Verification

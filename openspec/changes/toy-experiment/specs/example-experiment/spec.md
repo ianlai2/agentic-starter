@@ -24,7 +24,7 @@ The train script SHALL split by patient and check, before training, that no pati
 - **THEN** it exits non-zero, the output names the patients found in both splits, and `verify evidence` refuses because there are no complete drive results
 
 ### Requirement: The judge applies the pre-registered threshold and fails closed
-The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean improvement over at least 3 distinct seeds for the metric named in `threshold.toml` (candidate − baseline when `higher_is_better` is true, baseline − candidate when it is false), and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 3 distinct seeds, when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing, incomplete or doesn't declare `higher_is_better`. The example's `verify.toml` SHALL list everything that scores the candidate under `protected`, and the candidate's tunable settings SHALL live in a file outside that list.
+The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean improvement over at least 5 distinct seeds for the metric named in `threshold.toml` (candidate − baseline when `higher_is_better` is true, baseline − candidate when it is false), and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 5 distinct seeds, with a seed listed more than once, when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing, incomplete or doesn't declare `higher_is_better`. The example's `verify.toml` SHALL list everything that scores the candidate under `protected`, and the candidate's tunable settings SHALL live in a file outside that list.
 
 #### Scenario: Weak model
 - **GIVEN** the adopted example with its eval command changed to `--features noise` (noise features only) and committed
@@ -47,9 +47,14 @@ The judge SHALL first run `check-evidence` on the evidence and fail if it refuse
 - **THEN** it refuses and lists `threshold.toml`, because the threshold is part of what the runs were made against
 
 #### Scenario: Too few distinct seeds
-- **GIVEN** evidence whose seeds are `[0]`, or `[0, 0, 0]`
+- **GIVEN** evidence whose seeds are `[0, 1, 2, 3]`
 - **WHEN** the judge decides
-- **THEN** it fails and says at least 3 distinct seeds are needed
+- **THEN** it fails and says at least 5 distinct seeds are needed
+
+#### Scenario: The judge refuses a repeated seed
+- **GIVEN** evidence whose seeds are `[0, 1, 2, 3, 4, 4]`
+- **WHEN** the judge decides
+- **THEN** it fails and says seed 4 is listed more than once
 
 #### Scenario: Hand-edited evidence
 - **GIVEN** committed evidence whose metrics were then edited by hand

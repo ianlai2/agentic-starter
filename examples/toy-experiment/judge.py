@@ -30,7 +30,7 @@ from ml_checks.regression import assert_golden_metric
 from ml_checks.verify import VerifyError, check_evidence
 
 THRESHOLD = Path("threshold.toml")
-MIN_SEEDS = 3
+MIN_SEEDS = 5
 
 
 def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool]:
@@ -56,10 +56,15 @@ def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool]:
 
 def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
     seeds = evidence.get("seeds") or []
-    if len(set(map(str, seeds))) < MIN_SEEDS:
+    keys = list(map(str, seeds))
+    for seed in sorted({k for k in keys if keys.count(k) > 1}):
         raise CheckFailed(
-            f"evidence has seeds {seeds}: at least {MIN_SEEDS} distinct seeds are needed "
-            "to judge, and a repeated seed counts once"
+            f"seed {seed} is listed more than once: each seed is one candidate/baseline pair,"
+            " so a repeat would count it twice"
+        )
+    if len(set(keys)) < MIN_SEEDS:
+        raise CheckFailed(
+            f"evidence has seeds {seeds}: at least {MIN_SEEDS} distinct seeds are needed to judge"
         )
     candidate = (evidence.get("metrics") or {}).get("per_seed") or {}
     baseline = (evidence.get("baseline") or {}).get("per_seed") or {}
