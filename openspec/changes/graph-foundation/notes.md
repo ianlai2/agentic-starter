@@ -60,6 +60,7 @@
 - [masked-failure] Steering's batch-5 ledger: `preregistration = []` was accepted, and `_require_preregistered_first` returned early on an empty list, so one line in `verify.toml` switched the order check off → `load_settings` and the order check both refuse an empty list; `test_an_empty_preregistration_is_refused`, `test_the_order_check_refuses_an_empty_list` (mutant in experiment-graph's `tests/mutants.toml`, where the harness lives).
 - [ci-cost] Every push to the five stacked draft PRs ran the whole matrix (Windows included) with no concurrency cancel and no job timeouts, spending Actions minutes the account then ran out of (user, via steering) → ci.yml: concurrency per workflow and ref with cancel-in-progress, drafts run the Linux jobs only (full set when ready, on the `full-ci` label, and on main), docs-only commits skip the code jobs, pip/uv caches, `timeout-minutes` on every job; `tests/test_tooling.py::test_ci_keeps_its_cost_controls` fails if a control is dropped
 - [ci-cost] The user reversed part of that change (via steering): drafts ran Linux only, so a fix verified on Linux went red on Windows only after it was stacked (graph-self-tuning `9a849f7`, run 48395131090), and a `synchronize` event judged only the new commits (`BEFORE..AFTER`), so a docs-only push on a PR with code changes skipped the code jobs. Docs were matched by `^openspec/`, which counted `.openspec.yaml` (read by tests) as docs → every PR push runs both OSes again (no draft gate, no `full-ci` label; cancel-in-progress and main-only push kept); changed files always come from `PR_BASE...PR_HEAD`; docs are `*.md` by extension, except Markdown the template ships or tests read; timeouts set from measured durations. The guard test now parses the YAML and runs the `decide` script with `git` stubbed; `test_the_cost_check_catches_the_old_ci` keeps the draft-gated workflow as `tests/fixtures/ci_draft_gated.yml`.
+- [platform] The new CI guard test failed only on Windows (run 48403554493, `test (windows-latest)`, 2 failed): it started `["bash", "-c", ...]` by bare name, which Windows' CreateProcess can resolve to WSL's bash in System32 instead of Git Bash, and it wrote the changed-file list with `write_text`, which ends lines with CRLF there, so `README.md\r` never matches `\.md$`. Verified on Linux only before the push, the third such failure today; Windows on every PR push (order B) caught it on the first push → the test uses `adopt_helpers.bash()` (the full path), writes with `newline="\n"`, and reports bash's stderr; `test_tests_start_bash_by_its_full_path` fails on any test that starts bash by bare name. Not prevented by a check: a text file written by Python and read by a shell picks up CRLF on Windows (listed under "Failures not yet prevented").
 
 ## Proofs that checks fail
 
@@ -119,6 +120,10 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 ```
 ['concurrency group is ${{ github.workflow }}-${{ github.ref }}', 'the test job lists ubuntu-latest and windows-latest in its matrix', 'no draft or label gate (jobs run on every PR push): .concurrency.group', '... .jobs.changes.if', '... .jobs.changes.steps[1].env.DRAFT', '... .jobs.changes.steps[1].env.FULL_CI_LABEL', 'on pull_request, changed files come from `git diff --name-only base0...head0`, not `git diff --name-only before0..after0`', "changes ['openspec/changes/c/.openspec.yaml'] should run the code jobs", "changes ['.agents/skills/verify-experiment/SKILL.md'] should run the code jobs", "changes ['kits/ml/templates/experiment.md'] should run the code jobs", "changes ['AGENTS.md'] should run the code jobs", "changes ['graph/README.md'] should run the code jobs", "changes ['.github/pull_request_template.md'] should run the code jobs"]
 ```
+
+### Tests start bash by its full path (platform)
+
+`bare_bash_calls` on `tests/test_tooling.py` as it was committed at `41ab338`: `[120]`, the guard test's `["bash", "-c", ...]`. `test_the_bash_rule_catches_the_windows_mistake` keeps that call as a fixture.
 
 ## Decisions made while user away
 
@@ -193,3 +198,7 @@ Gaps that remain:
 - Done: 9.5 (risk 24: full suite on Windows, `FAIL_ON_SKIP=1`; two real Windows bugs it found) and 9.6 (risks 8, 10–15, 18, 20, 25 taken; 9, 16 documented). New class `supply-chain`; `[artifact]` reached two, so it has a check and a row.
 - Next: green CI on both OSes at the new head, refresh the PR #1 body, then `toy-experiment`.
 - Watch out: `test_timeout_kills_grandchildren_holding_the_output` only really exercises the Windows path; Linux passes either way.
+
+## Failures not yet prevented
+
+- [platform] A text file a test writes with `write_text` and a shell reads gets CRLF line ends on Windows. Fixed where it bit (`newline="\n"` in the CI guard test); no check finds the next one.

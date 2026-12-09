@@ -108,7 +108,9 @@ def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path)
     log, out, listing = tmp / "git.log", tmp / "out", tmp / "files"
     for f in (log, out):
         f.write_text("")
-    listing.write_text("".join(f"{f}\n" for f in files))
+    # newline="\n": on Windows write_text would end each name with \r, which no pattern
+    # in the script expects.
+    listing.write_text("".join(f"{f}\n" for f in files), newline="\n")
     env = {k: str(v) for k, v in (step.get("env") or {}).items() if "${{" not in str(v)}
     env.update(
         EVENT=event, ACTION="synchronize", BEFORE="before0", AFTER="after0", SHA="sha0",
@@ -116,10 +118,13 @@ def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path)
         GITHUB_OUTPUT=out.as_posix(), LOG=log.as_posix(), FILES=listing.as_posix(),
     )  # fmt: skip
     stub = 'git() { printf "%s\\n" "$*" >> "$LOG"; cat "$FILES"; [ -s "$FILES" ]; }\n'
-    subprocess.run(
-        ["bash", "-c", stub + str(step["run"])], env={**os.environ, **env}, check=True,
-        capture_output=True,
+    from adopt_helpers import bash  # Git Bash on Windows; a bare "bash" can be WSL's
+
+    ran = subprocess.run(
+        [bash(), "-c", stub + str(step["run"])], env={**os.environ, **env}, check=False,
+        capture_output=True, text=True,
     )  # fmt: skip
+    assert ran.returncode == 0, f"the decide script failed: {ran.stderr}"
     code = dict(line.split("=", 1) for line in out.read_text().split())
     return log.read_text().strip(), code.get("code", "")
 
@@ -205,3 +210,43 @@ def test_the_cost_check_catches_the_old_ci(tmp_path: Path) -> None:
     assert any(g.startswith("no draft or label gate") for g in gated), gated
     assert any(g.startswith("on pull_request, changed files come from") for g in gated), gated
     assert "changes ['openspec/changes/c/.openspec.yaml'] should run the code jobs" in gated
+
+
+def bare_bash_calls(source: str) -> list[int]:
+    """Lines that start a process as `["bash", ...]`. On Windows a bare "bash" is found
+    by CreateProcess's own search, System32 first, so it can start WSL's bash instead
+    of Git Bash; tests use `adopt_helpers.bash()`, the full path."""
+    import ast
+
+    return sorted(
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.List)
+        and node.elts
+        and isinstance(node.elts[0], ast.Constant)
+        and node.elts[0].value == "bash"
+    )
+
+
+def test_tests_start_bash_by_its_full_path() -> None:
+    """[platform] The CI guard test ran `["bash", "-c", ...]` and failed only on Windows
+    (run 48403554493). This fails on any test that starts bash by its bare name."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in bare_bash_calls(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"bash started by bare name at {found}: use adopt_helpers.bash()"
+
+
+def test_the_bash_rule_catches_the_windows_mistake() -> None:
+    """The call as it was committed."""
+    past = (
+        "subprocess.run(\n"
+        '    ["bash", "-c", stub + str(step["run"])], env={**os.environ, **env}, check=True,\n'
+        "    capture_output=True,\n"
+        ")\n"
+    )
+    assert bare_bash_calls(past) == [2]
