@@ -56,6 +56,39 @@ def commit(repo: Path, files: dict[str, str]) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
+def _objects(repo: Path, *args: str, stdin: str = "") -> str:
+    out = subprocess.run(
+        ["git", "-C", str(repo), *args], input=stdin, check=True, capture_output=True,
+        text=True, encoding="utf-8",
+    )  # fmt: skip
+    return out.stdout.strip()
+
+
+def _tree_with(repo: Path, tree: str | None, parts: list[str], blob: str) -> str:
+    entries = {}
+    if tree:
+        for line in _objects(repo, "ls-tree", "-z", tree).split("\0"):
+            if line:
+                meta, name = line.split("\t", 1)
+                entries[name] = meta
+    if len(parts) == 1:
+        entries[parts[0]] = f"100644 blob {blob}"
+    else:
+        sub = entries.get(parts[0], "").split(" ")[-1] or None
+        entries[parts[0]] = f"040000 tree {_tree_with(repo, sub, parts[1:], blob)}"
+    listing = "".join(f"{meta}\t{name}\0" for name, meta in entries.items())
+    return _objects(repo, "mktree", "-z", stdin=listing)
+
+
+def commit_entry(repo: Path, parent: str, path: str, text: str) -> str:
+    """A commit adding `path` built from Git objects, never through the file system,
+    so the entry's exact name survives on Windows (which drops trailing dots and
+    spaces and ignores case on disk). This is how a commit made elsewhere arrives."""
+    blob = _objects(repo, "hash-object", "-w", "--stdin", stdin=text)
+    tree = _tree_with(repo, f"{parent}^{{tree}}", path.split("/"), blob)
+    return _objects(repo, "commit-tree", tree, "-p", parent, "-m", "change")
+
+
 def test_protected_paths_ignore_case_and_unicode_form(repo: Path) -> None:
     base = git(repo, "rev-parse", "HEAD")
     nfd = unicodedata.normalize("NFD", "café.toml")
@@ -361,10 +394,12 @@ def test_the_agent_verdict_word_never_raises(said: str, word: str) -> None:
 )
 def test_a_trailing_dot_or_space_is_the_protected_name(repo: Path, name: str) -> None:
     """Steering's review of items 1-5, finding 4: Windows drops trailing dots and spaces,
-    so `score.py.` is `score.py` there."""
-    (repo / "src").mkdir(exist_ok=True)
-    base = commit(repo, {"src/score.py": ""})
-    sha = commit(repo, {name: "x = 1\n"})
+    so `score.py.` is `score.py` there. The gate reads names from Git, where `score.py.`
+    is its own entry, so the test builds that entry from Git objects: written through
+    the file system, Windows would store it as `score.py` (CI run 48395131090)."""
+    base = git(repo, "rev-parse", "HEAD")
+    sha = commit_entry(repo, base, name, "x = 1\n")
+    assert _objects(repo, "diff", "-z", "--name-only", base, sha).strip("\0") == name
     assert gates.protected_changes(repo, base, sha, ["src/score.py"]) == [name]
 
 
