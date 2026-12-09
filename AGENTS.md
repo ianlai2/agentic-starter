@@ -174,8 +174,9 @@ project.
 > upstream's `runner-containment` (see `vendor/graph.json`), but its review cleared
 > only `claude`, and only on Linux; the other CLIs and Windows are unverified, and a
 > follow-up upstream change is still open. Run it with scripted or replay runners
-> until a human says otherwise. `experiment_graph.graph.build` refuses a runner that
-> starts an agent CLI unless you pass `live_agents=True`.
+> until a human says otherwise. Unless you pass `live_agents=True`,
+> `experiment_graph.graph.build` allows only offline runners (upstream's `ScriptedRunner`,
+> or a runner class that says `offline = "scripted"` or `"replay"`) and refuses the rest.
 
 `adopt.sh --with-graph` adds an opt-in orchestrator, `graph/`, that drives
 terminal coding agents (`claude -p`, `codex exec`, `gemini -p`,

@@ -45,8 +45,8 @@ This also installs:
 > **Don't run the graph with real agent CLIs yet.** `graph/` is vendored at
 > upstream's `runner-containment`, which confines agents more tightly, but its
 > review cleared only `claude` on Linux; the other CLIs and Windows are unverified.
-> Use scripted or replay runners until a human clears live agents; `build` refuses
-> a live runner unless you pass `live_agents=True`.
+> Use scripted or replay runners until a human clears live agents; unless you pass
+> `live_agents=True`, `build` refuses every runner not marked scripted or replay.
 
 ## What's in here
 

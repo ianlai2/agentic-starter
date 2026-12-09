@@ -163,6 +163,40 @@ def test_live_agent_runners_need_the_explicit_opt_in(tmp_path: Path) -> None:
     assert len(nodes) == 6
 
 
+class SdkWrapper:
+    """A runner `build` can't recognise as a CLI: no `command`, not a HeadlessRunner,
+    and not marked offline. It could call any agent, so it is refused too."""
+
+    vendor = "sdk"
+
+    def run(self, inp: Any, ctx: RunContext) -> Any:
+        raise AssertionError("never run")
+
+
+class Marked(SdkWrapper):
+    offline = "scripted"
+
+
+@pytest.mark.scenario("A runner not marked scripted or replay")
+def test_only_runners_marked_offline_are_allowed(tmp_path: Path) -> None:
+    from agentgraph.runners.scripted import ScriptedRunner
+
+    from experiment_graph.graph import LiveAgentsRefused, build
+    from experiment_graph.registry import Registry
+
+    registry = Registry(tmp_path / "runs.db")
+    with pytest.raises(LiveAgentsRefused, match="offline"):
+        build(lambda a, p: SdkWrapper(), repo=tmp_path, change="c", registry=registry)
+    allowed: list[Any] = [Marked(), ScriptedRunner(lambda inp: {})]
+    for runner in allowed:
+        nodes = build(lambda a, p: runner, repo=tmp_path, change="c", registry=registry)  # noqa: B023
+        assert len(nodes) == 6
+    lying = LiveCli()
+    lying.offline = "scripted"  # type: ignore[attr-defined]
+    with pytest.raises(LiveAgentsRefused):
+        build(lambda a, p: lying, repo=tmp_path, change="c", registry=registry)
+
+
 SHA = "c" * 40
 
 

@@ -102,6 +102,13 @@ replace = "            if False:\n"
 test = "tests/graph/test_experiment_graph.py::test_a_module_shadowing_a_scoring_import_is_refused"
 
 [[mutant]]
+name = "build allows any runner it doesn't recognise as a CLI"
+file = "experiment_graph/graph.py"
+find = "    return isinstance(runner, ScriptedRunner) or getattr(runner, \"offline\", None) in OFFLINE\n"
+replace = "    return True\n"
+test = "tests/graph/test_gate_inputs.py::test_only_runners_marked_offline_are_allowed"
+
+[[mutant]]
 name = "bind skips a Markdown pre-registration"
 file = "experiment_graph/bind.py"
 find = "        elif rel.endswith(\".md\"):\n"

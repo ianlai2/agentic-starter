@@ -7,9 +7,11 @@
 ``agentgraph.runners.specs.make_runner``). The job node is code, not an agent.
 
 Live agents aren't cleared yet (upstream's ``runner-containment`` review cleared only
-``claude`` on Linux), so ``build`` refuses a runner that starts an agent CLI (one with a
-``command`` method, as ``HeadlessRunner`` has) unless ``live_agents=True`` is passed: run
-the graph with scripted or replay runners.
+``claude`` on Linux), so ``build`` allows only offline runners unless ``live_agents=True``
+is passed: upstream's ``ScriptedRunner``, or a runner whose class says
+``offline = "scripted"`` or ``offline = "replay"``. Anything else is refused, and so is a
+runner marked offline that still starts a CLI (a ``command`` method, as
+``HeadlessRunner`` has).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Any
 from agentgraph.core import HUMAN, Node
 from agentgraph.runners.handoff import ImplementerHandoff
 from agentgraph.runners.headless import HeadlessRunner
+from agentgraph.runners.scripted import ScriptedRunner
 
 from .gates import (
     PROTECTED,
@@ -37,7 +40,18 @@ from .registry import Registry
 
 
 class LiveAgentsRefused(RuntimeError):
-    """A runner that starts a real agent CLI, without the explicit opt-in."""
+    """A runner not known to be offline, without the explicit opt-in."""
+
+
+OFFLINE = ("scripted", "replay")
+
+
+def offline(runner: Any) -> bool:
+    """An allow-list: upstream's ScriptedRunner, or a runner marked scripted or replay
+    that doesn't start a CLI. A runner `build` doesn't recognise is not offline."""
+    if isinstance(runner, HeadlessRunner) or hasattr(runner, "command"):
+        return False
+    return isinstance(runner, ScriptedRunner) or getattr(runner, "offline", None) in OFFLINE
 
 
 EDGES: dict[str, list[str]] = {
@@ -91,12 +105,12 @@ def build(
 
     def checked(agent: str, permission: str) -> Any:
         runner = make(agent, permission)
-        if not live_agents and (isinstance(runner, HeadlessRunner) or hasattr(runner, "command")):
+        if not live_agents and not offline(runner):
             raise LiveAgentsRefused(
-                f"{agent}: {type(runner).__name__} starts a real agent CLI, and live agents"
+                f"{agent}: {type(runner).__name__} isn't an offline runner, and live agents"
                 " aren't cleared yet (runner-containment's review cleared only claude on"
-                " Linux); use scripted or replay runners, or pass live_agents=True to accept"
-                " that risk"
+                ' Linux); use ScriptedRunner or a runner marked offline = "scripted" or'
+                ' "replay", or pass live_agents=True to accept that risk'
             )
         return runner
 

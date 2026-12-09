@@ -17,7 +17,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from agentgraph.core import (
@@ -62,6 +62,7 @@ class Agent:
     """A scripted agent: `fn(inp, ctx) -> action`; records every call."""
 
     fn: Callable[[AgentInput, RunContext], dict[str, Any]]
+    offline: ClassVar[str] = "scripted"  # graph.build allows only offline runners
     vendor: str = "scripted"
     name: str = "scripted"
     calls: list[AgentInput] = field(default_factory=list)
