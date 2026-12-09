@@ -12,6 +12,7 @@ FAIL unless a gate passed for the code that was handed off.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import hashlib
 import json
@@ -79,7 +80,12 @@ PROTECTED = (
 # an implementer from changing what its own score means.
 SETTINGS = "experiments/verify.toml"
 # Files Python imports from a script's own directory before anything installed.
-IMPORTABLE = (".py", ".pyc", ".pyd", ".so")
+# Files an implementer may add beside a protected script: data Python can't import.
+DATA_SUFFIXES = (
+    ".csv", ".tsv", ".json", ".jsonl", ".txt", ".md", ".toml", ".yaml", ".yml", ".parquet",
+    ".npy", ".npz", ".png", ".jpg", ".jpeg", ".svg", ".log",
+)  # fmt: skip
+LINK_MODES = ("120000", "160000")  # a symlink, a submodule: neither is a plain file
 VERIFY_STEPS = ("doctor", "launch", "drive", "evidence")
 IDENTITY = ["-c", "user.name=agentgraph", "-c", "user.email=agentgraph@localhost"]
 
@@ -167,8 +173,13 @@ def _git(repo: Path, *args: str) -> str:
 
 def _fold(path: str) -> str:
     """Case- and Unicode-insensitive form of a path: Windows and macOS file systems treat
-    `Judge.py` and `judge.py`, or composed and decomposed accents, as the same file."""
-    return unicodedata.normalize("NFC", path).casefold()
+    `Judge.py` and `judge.py`, or composed and decomposed accents, as the same file, and
+    Windows drops trailing dots and spaces from each name (`score.py.` is `score.py`) and
+    reads `name::$DATA` as `name`."""
+    folded = unicodedata.normalize("NFC", path).casefold().replace("\\", "/")
+    parts = [re.sub(r"::\$data$", "", part).rstrip(". ") for part in folded.split("/")]
+    trailing = "/" if folded.endswith("/") else ""
+    return "/".join(p for p in parts if p) + trailing
 
 
 def protected_changes(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
@@ -185,12 +196,63 @@ def protected_changes(repo: Path, base: str, sha: str, protected: Iterable[str])
     ]
 
 
+def _exists(repo: Path, base: str, entry: str) -> str | None:
+    """'tree' or 'blob' for `entry` at `base`, or None."""
+    try:
+        return _git(repo, "cat-file", "-t", f"{base}:{entry.rstrip('/')}")
+    except RuntimeError:
+        return None
+
+
+def _local_imports(source: str) -> set[str]:
+    """Top-level names a script imports (relative imports name their module)."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and not node.module:
+                names |= {a.name.split(".")[0] for a in node.names}
+            elif node.module:
+                names.add(node.module.split(".")[0])
+    return names
+
+
+def _unprotected_imports(repo: Path, base: str, paths: tuple[str, ...]) -> list[str]:
+    """For each protected script, the local modules beside it that it imports and that
+    no `protected` entry covers: changing one would change the scoring code."""
+    covered = [_fold(p) for p in (*PROTECTED, *paths)]
+
+    def is_covered(path: str) -> bool:
+        f = _fold(path)
+        return any(f == c or (c.endswith("/") and (f + "/").startswith(c)) for c in covered)
+
+    found = []
+    for script in (p for p in paths if p.endswith(".py")):
+        try:
+            source = _git(repo, "show", f"{base}:{script}")
+            names = _local_imports(source)
+        except (RuntimeError, SyntaxError, UnicodeDecodeError, ValueError):
+            continue  # not Python the gate can read: the job will fail on it
+        folder = next(iter(_dirs([script])))
+        for name in sorted(names):
+            for local in (f"{folder}{name}.py", f"{folder}{name}/"):
+                if _exists(repo, base, local) and not is_covered(local):
+                    found.append(f"{script} imports {local}")
+    return found
+
+
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
-    """`protected` from experiments/verify.toml as committed at the approved base (never
-    the implementer's copy): a non-empty list of paths, or ValueError naming the fix."""
+    """What the project's experiments/verify.toml protects, as committed at the approved
+    base (never the implementer's copy): its `protected` list, which must be non-empty,
+    plus every `preregistration` file. Each entry must exist at the base (a directory
+    written with a trailing slash), and a protected script may import only protected
+    local modules. Anything else is a ValueError naming the fix."""
     try:
         text = _git(repo, "show", f"{base}:{SETTINGS}")
-        paths = tomllib.loads(text).get("verify", {}).get("protected")
+        table = tomllib.loads(text).get("verify", {})
+        paths = table.get("protected")
+        prereg = table.get("preregistration") or []
     except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise ValueError(f"can't read {SETTINGS} at the approved base: {e}") from e
     if (
@@ -203,28 +265,112 @@ def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
             " files that score the candidate (scoring code, eval config, data), so the gate"
             " can refuse a handoff that changes them"
         )
-    return tuple(paths)
+    extra = [p for p in prereg if isinstance(p, str) and p.strip() and p not in paths]
+    out = (*paths, *extra)
+    for entry in out:
+        kind = _exists(repo, base, entry)
+        if kind is None:
+            raise ValueError(
+                f"{SETTINGS}: protected entry {entry!r} doesn't exist at the approved base,"
+                " so it protects nothing: fix the path (a directory ends with '/')"
+            )
+        if kind == "tree" and not entry.endswith("/"):
+            raise ValueError(f"{SETTINGS}: {entry!r} is a directory: write it as {entry + '/'!r}")
+        if kind != "tree" and entry.endswith("/"):
+            raise ValueError(f"{SETTINGS}: {entry!r} is a file: drop the trailing '/'")
+    if loose := _unprotected_imports(repo, base, out):
+        raise ValueError(
+            f"{SETTINGS}: {'; '.join(loose)}, which is unprotected: add it to `protected`,"
+            " or a candidate could change the scoring code through it"
+        )
+    return out
+
+
+def _dirs(paths: Iterable[str]) -> set[str]:
+    """The directories (with a trailing slash; "" for the root) that hold `paths`."""
+    out = set()
+    for p in paths:
+        parent = str(Path(p.rstrip("/")).parent).replace("\\", "/")
+        out.add("" if parent == "." else parent + "/")
+    return out
+
+
+def _tree(repo: Path, rev: str, *args: str) -> list[tuple[str, str]]:
+    """(mode, path) for each entry `git ls-tree -z` lists at `rev`."""
+    raw = _git(repo, "ls-tree", "-z", "--full-tree", *args, rev)
+    out = []
+    for entry in (e for e in raw.split("\0") if e):
+        meta, path = entry.split("\t", 1)
+        out.append((meta.split()[0], path))
+    return out
 
 
 def shadowing_additions(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
-    """Files the handoff adds that Python would import before an installed module when it
-    runs a protected script: a module next to the script, or a new package beside it."""
-    dirs = {str(Path(p).parent).replace("\\", "/") for p in protected if p.endswith(".py")}
-    dirs = {"" if d == "." else d + "/" for d in dirs}
+    """Entries the handoff adds in a protected script's directory that Python could import
+    ahead of an installed module when it runs the script.
+
+    Any new entry there is refused unless it is a plain data file (`DATA_SUFFIXES`): a
+    module of any suffix, a suffix-less symlink, a submodule, or a new directory (a
+    package, or a namespace portion). Inside a directory that already existed at the
+    base only symlinks and submodules are refused. Modes come from git's tree (120000,
+    160000), not the file system, so this holds on Windows too.
+    """
+    dirs = _dirs(p for p in protected if p.endswith(".py"))
     try:
-        raw = _git(repo, "diff", "-z", "--no-renames", "--diff-filter=A", "--name-only", base, sha)
+        raw = _git(repo, "diff", "--raw", "-z", "--no-renames", "--diff-filter=AT", base, sha)
+        before = {_fold(path) for _, path in _tree(repo, base, "-r", "-t")}
     except UnicodeDecodeError:
         return ["<an added path that isn't valid UTF-8>"]
+    fields = raw.split("\0")
     found = []
-    for path in (p for p in raw.split("\0") if p):
-        for d in dirs:
-            rest = path[len(d) :].split("/") if path.startswith(d) else []
-            module = len(rest) == 1 and rest[0].lower().endswith(IMPORTABLE)
-            package = len(rest) == 2 and rest[1].lower().startswith("__init__.")
-            if module or package:
+    for meta, path in zip(fields[0::2], fields[1::2], strict=False):
+        if not meta.startswith(":"):
+            continue
+        mode = meta[1:].split()[1]
+        for d in sorted(dirs):
+            if not _fold(path).startswith(_fold(d)):
+                continue
+            rest = path[len(d) :].split("/")
+            new_dir = len(rest) > 1 and _fold(d + rest[0]) not in before
+            data = len(rest) == 1 and _fold(rest[0]).endswith(DATA_SUFFIXES)
+            if mode in LINK_MODES or new_dir or (len(rest) == 1 and not data):
                 found.append(path)
                 break
     return found
+
+
+def protected_symlinks(repo: Path, sha: str, protected: Iterable[str]) -> list[str]:
+    """Symlinks and submodules (tree mode 120000, 160000) at `sha` where protected files
+    live: beside a protected file, under a protected directory, or in place of a
+    directory on a protected path. Read from the tree, so Windows (where git checks a
+    symlink out as a text file) is covered; ``outside_checkout`` resolves the checkout."""
+    rules = [_fold(p) for p in protected]
+    holders = {_fold(d) for d in _dirs(p for p in protected if not p.endswith("/"))}
+    under = [r for r in rules if r.endswith("/")]
+    found = []
+    for mode, path in _tree(repo, sha, "-r", "-t"):
+        if mode not in LINK_MODES:
+            continue
+        f = _fold(path)
+        parent = _fold(next(iter(_dirs([path]))))
+        if (
+            parent in holders
+            or any(f.startswith(u) for u in under)
+            or any(r.startswith(f + "/") for r in rules)
+        ):
+            found.append(path)
+    return sorted(found)
+
+
+def outside_checkout(checkout: Path, protected: Iterable[str]) -> list[str]:
+    """Protected paths that resolve outside `checkout` (a symlink on the way out)."""
+    root = checkout.resolve()
+    out = []
+    for p in protected:
+        target = (checkout / p.rstrip("/")).resolve()
+        if target != root and root not in target.parents:
+            out.append(p)
+    return out
 
 
 def for_job(record: dict[str, Any], evidence: dict[str, Any]) -> None:
@@ -485,7 +631,15 @@ class ImplementerGate(Gate):
         # shadowed.
         shadows = shadowing_additions(self.repo, base, sha, declared)
         if shadows:
-            why = f"handoff {sha[:12]} adds {shadows}, which a protected script would import"
+            why = (
+                f"handoff {sha[:12]} adds {shadows} beside a protected script, which Python"
+                " could import ahead of an installed module; only data files may be added"
+                " there"
+            )
+            return self.refuse(action, branch, sha, why), meta
+        links = protected_symlinks(self.repo, sha, (*self.protected, *declared))
+        if links:
+            why = f"handoff {sha[:12]} has symlinks {links} where protected files live"
             return self.refuse(action, branch, sha, why), meta
         _set_artifact(action, HANDOFF, json.dumps({"branch": branch, "sha": sha}))
         _add_send(action, "job", f"run the experiment at {sha}")
@@ -672,8 +826,7 @@ class VerifierGate(Gate):
         res = self.inner.run(shown, dataclasses.replace(ctx, workdir=str(checkout)))
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
         said = next((a["content"] for a in action["artifacts"] if a["key"] == VERDICT), "")
-        word = said.strip().lower().split(":")[0].split()[0] if said.strip() else ""
-        gate["agent_verdict"] = word if word in ("pass", "fail") else "unclear"
+        gate["agent_verdict"] = agent_word(said)
         gate["verdict"] = (
             "pass" if gate["result"] == "pass" and gate["agent_verdict"] == "pass" else "fail"
         )
@@ -707,6 +860,7 @@ class VerifierGate(Gate):
         base: str,
     ) -> dict:  # type: ignore[type-arg]
         gate: dict[str, Any] = {"sha": evidence["evidence_sha"], "code_sha": evidence["code_sha"]}
+        gate["checkout"], gate["checkout_output"] = self._links(checkout, base)
         argv, env = kit(self.python, self.repo, "check-evidence", checkout, str(evidence["path"]))
         r = run_tree(
             argv,
@@ -735,9 +889,31 @@ class VerifierGate(Gate):
         gate["bound_to_base"] = state(r.returncode, r.timed_out)  # bind exits 2: inconclusive
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         gate.update(judge(checkout, evidence, prereg))
-        parts = ("check_evidence", "bound_to_base", "judge")
+        parts = ("checkout", "check_evidence", "bound_to_base", "judge")
         gate["result"] = overall([gate[k] for k in parts])
         return gate
+
+    def _links(self, checkout: Path, base: str) -> tuple[str, str]:
+        """No symlink where protected files live, by tree mode and by resolving each
+        protected path in the gate's checkout (batch-5 item 10)."""
+        try:
+            protected = (*PROTECTED, *declared_protected(self.repo, base))
+            sha = _git(checkout, "rev-parse", "HEAD")
+            links = protected_symlinks(self.repo, sha, protected)
+            outside = outside_checkout(checkout, protected)
+        except (ValueError, RuntimeError, UnicodeDecodeError) as e:
+            return "fail", str(e)
+        if links or outside:
+            return "fail", f"symlinks where protected files live: {links or outside}"
+        return "pass", ""
+
+
+def agent_word(said: str) -> str:
+    """The verifier agent's verdict word: `pass` or `fail` as the first word before any
+    colon, else `unclear`. Never raises, whatever the agent wrote."""
+    head = said.strip().lower().split(":", 1)[0].split()
+    word = head[0] if head else ""
+    return word if word in ("pass", "fail") else "unclear"
 
 
 def state(returncode: int | None, timed_out: bool = False, *, inconclusive: bool = True) -> str:

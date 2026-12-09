@@ -176,7 +176,8 @@ project.
 > follow-up upstream change is still open. Run it with scripted or replay runners
 > until a human says otherwise. Unless you pass `live_agents=True`,
 > `experiment_graph.graph.build` allows only offline runners (upstream's `ScriptedRunner`,
-> or a runner class that says `offline = "scripted"` or `"replay"`) and refuses the rest.
+> or a class you name in `offline_runners=(...)`; a runner's own claim counts for
+> nothing) and refuses the rest.
 
 `adopt.sh --with-graph` adds an opt-in orchestrator, `graph/`, that drives
 terminal coding agents (`claude -p`, `codex exec`, `gemini -p`,

@@ -138,6 +138,23 @@ implementation (see the warning above: scripted runners only for now). Use it on
 
 It never merges, deploys or deletes; it stops at merge-ready.
 
+### What the graph's gate needs from your repo layout
+
+The gate reads `experiments/verify.toml` as committed at the approved base and refuses
+to run unless it holds up:
+
+- `protected` lists every file that scores the candidate (scoring scripts, eval config,
+  data), as paths from the repo root. Each entry must exist at the base; a directory
+  ends with `/` (`data/`), a file doesn't. Every `preregistration` file is protected
+  too.
+- A protected script may import local modules only if they are protected as well (list
+  `utils.py` or `helpers/`). Keep anything a candidate may change, such as model
+  settings, in files that aren't listed and that the scoring code doesn't import.
+- Beside a protected script a handoff may add only data files (`.csv`, `.json`, `.toml`
+  and similar): no modules, directories or symlinks, which Python could import ahead of
+  an installed package. No symlink may sit where protected files live; the gate checks
+  git's tree modes, so this holds on Windows too.
+
 ## Keeping it current
 
 ```bash

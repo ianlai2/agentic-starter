@@ -6,8 +6,8 @@
 [[mutant]]
 name = "protected paths compared case- and form-sensitively"
 file = "experiment_graph/gates.py"
-find = '    return unicodedata.normalize("NFC", path).casefold()'
-replace = "    return path"
+find = '    folded = unicodedata.normalize("NFC", path).casefold().replace("\\", "/")'
+replace = '    folded = path.replace("\\", "/")'
 test = "tests/graph/test_gate_inputs.py::test_protected_paths_ignore_case_and_unicode_form"
 
 [[mutant]]
@@ -97,16 +97,16 @@ test = "tests/graph/test_experiment_graph.py::test_a_missing_or_empty_protected_
 [[mutant]]
 name = "a module planted next to the scoring script is handed off"
 file = "experiment_graph/gates.py"
-find = "            if module or package:\n"
+find = "            if mode in LINK_MODES or new_dir or (len(rest) == 1 and not data):\n"
 replace = "            if False:\n"
 test = "tests/graph/test_experiment_graph.py::test_a_module_shadowing_a_scoring_import_is_refused"
 
 [[mutant]]
 name = "build allows any runner it doesn't recognise as a CLI"
 file = "experiment_graph/graph.py"
-find = "    return isinstance(runner, ScriptedRunner) or getattr(runner, \"offline\", None) in OFFLINE\n"
+find = "    return isinstance(runner, (ScriptedRunner, *allowed))\n"
 replace = "    return True\n"
-test = "tests/graph/test_gate_inputs.py::test_only_runners_marked_offline_are_allowed"
+test = "tests/graph/test_gate_inputs.py::test_only_runner_classes_the_caller_allows_are_offline"
 
 [[mutant]]
 name = "bind skips a Markdown pre-registration"
@@ -164,3 +164,80 @@ find = "    if not files:\n        raise VerifyError("
 replace = "    if not files:\n        return\n        raise VerifyError("
 test = "tests/kit/test_verify.py::test_the_order_check_refuses_an_empty_list"
 
+
+[[mutant]]
+name = "a new directory beside a protected script is allowed"
+file = "experiment_graph/gates.py"
+find = "            new_dir = len(rest) > 1 and _fold(d + rest[0]) not in before"
+replace = "            new_dir = False"
+test = "tests/graph/test_gate_inputs.py::test_every_entry_added_beside_a_listed_script_is_refused"
+
+[[mutant]]
+name = "only importable suffixes are refused beside a protected script"
+file = "experiment_graph/gates.py"
+find = "(len(rest) == 1 and not data)"
+replace = '(len(rest) == 1 and _fold(rest[0]).endswith((".py", ".pyc", ".pyd", ".so")))'
+test = "tests/graph/test_gate_inputs.py::test_every_entry_added_beside_a_listed_script_is_refused"
+
+[[mutant]]
+name = "a file turned into a symlink is not looked at"
+file = "experiment_graph/gates.py"
+find = '"--diff-filter=AT"'
+replace = '"--diff-filter=A"'
+test = "tests/graph/test_gate_inputs.py::test_a_data_file_turned_into_a_symlink_is_refused"
+
+[[mutant]]
+name = "a symlink beside a protected file is allowed"
+file = "experiment_graph/gates.py"
+find = "            parent in holders\n            or"
+replace = "            False\n            or"
+test = "tests/graph/test_gate_inputs.py::test_a_symlink_where_protected_files_live_is_refused"
+
+[[mutant]]
+name = "a runner that says it is offline is believed"
+file = "experiment_graph/graph.py"
+find = "    return isinstance(runner, (ScriptedRunner, *allowed))"
+replace = '    return isinstance(runner, (ScriptedRunner, *allowed)) or getattr(runner, "offline", None) in ("scripted", "replay")'
+test = "tests/graph/test_gate_inputs.py::test_only_runner_classes_the_caller_allows_are_offline"
+
+[[mutant]]
+name = "a verdict of ':' raises"
+file = "experiment_graph/gates.py"
+find = "    head = said.strip().lower().split(\":\", 1)[0].split()\n    word = head[0] if head else \"\""
+replace = "    word = said.strip().lower().split(\":\")[0].split()[0] if said.strip() else \"\""
+test = "tests/graph/test_gate_inputs.py::test_the_agent_verdict_word_never_raises"
+
+[[mutant]]
+name = "a trailing dot or space makes a different protected name"
+file = "experiment_graph/gates.py"
+find = '    parts = [re.sub(r"::\$data$", "", part).rstrip(". ") for part in folded.split("/")]'
+replace = '    parts = folded.split("/")'
+test = "tests/graph/test_gate_inputs.py::test_a_trailing_dot_or_space_is_the_protected_name"
+
+[[mutant]]
+name = "the pre-registration files are not protected"
+file = "experiment_graph/gates.py"
+find = "    out = (*paths, *extra)"
+replace = "    out = tuple(paths)"
+test = "tests/graph/test_gate_inputs.py::test_every_preregistration_file_is_protected"
+
+[[mutant]]
+name = "a protected entry missing at the base is accepted"
+file = "experiment_graph/gates.py"
+find = "        if kind is None:\n"
+replace = "        if False:\n"
+test = "tests/graph/test_gate_inputs.py::test_a_protected_entry_missing_at_the_base_is_refused"
+
+[[mutant]]
+name = "a protected script may import an unprotected local module"
+file = "experiment_graph/gates.py"
+find = "    if loose := _unprotected_imports(repo, base, out):"
+replace = "    if loose := []:"
+test = "tests/graph/test_gate_inputs.py::test_a_protected_script_importing_an_unprotected_local_module_is_refused"
+
+[[mutant]]
+name = "a markdown pre-registration with two toml blocks uses the first"
+file = "experiment_graph/bind.py"
+find = "            if len(blocks) > 1:"
+replace = "            if False:"
+test = "tests/graph/test_bind.py::test_a_markdown_preregistration_needs_exactly_one_toml_block"

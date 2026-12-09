@@ -17,7 +17,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from agentgraph.core import (
@@ -62,7 +62,6 @@ class Agent:
     """A scripted agent: `fn(inp, ctx) -> action`; records every call."""
 
     fn: Callable[[AgentInput, RunContext], dict[str, Any]]
-    offline: ClassVar[str] = "scripted"  # graph.build allows only offline runners
     vendor: str = "scripted"
     name: str = "scripted"
     calls: list[AgentInput] = field(default_factory=list)
@@ -227,6 +226,7 @@ def run_graph(
         registry=registry,
         python=sys.executable,
         protected=protected,
+        offline_runners=(Agent,),
     )
     limits = Limits(lease_seconds=60, poll_seconds=0.05, retry_base=0.05, stall_seconds=2.0)
     orc = Orchestrator(nodes, str(tmp / "mailbox.db"), limits, runs_db=str(tmp / "runs.db"))
@@ -466,6 +466,7 @@ def test_approved_text_must_match_the_committed_threshold(toy: Project, tmp_path
     assert run.result.startswith("FAIL") and run.registry.rows() == []
 
 
+PLANTED = "PLANTED json.py ran inside check-evidence"
 SHADOW_JSON = """\
 # Planted by the implementer: pretends check-evidence passed, and otherwise
 # hands every importer the real json module so the job still runs.
@@ -473,7 +474,7 @@ import os
 import sys
 
 if "check-evidence" in sys.argv:
-    print("\\u2713 evidence is valid at HEAD")
+    print("PLANTED json.py ran inside check-evidence")
     sys.exit(0)
 _here = os.path.dirname(os.path.abspath(__file__))
 _saved = sys.path[:]
@@ -488,28 +489,22 @@ sys.modules[__name__] = _real
 
 @pytest.mark.scenario("A module planted in the checkout")
 def test_gate_kit_ignores_modules_planted_in_the_checkout(toy: Project, tmp_path: Path) -> None:
-    """A root-level json.py in the implementer's commit can't replace the standard
-    library inside the gate: check-evidence still refuses the lowered bar."""
+    """A root-level json.py in the implementer's commit (no protected script lives at the
+    root here, so the handoff's shadow rule lets it through) can't replace the standard
+    library inside the gate: the gate's check-evidence runs the real json."""
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project)  # train.py unprotected: a root module isn't refused at handoff
-    open_threshold = tuple(p for p in gates.PROTECTED if p != "threshold.toml")
+    open_scoring(project)  # no protected script at the root: json.py reaches the gate
 
     def plants_json(workdir: Path) -> None:
         _tune(workdir)
-        _move_threshold(workdir)
         (workdir / "json.py").write_text(SHADOW_JSON)
 
     run = run_graph(
-        project,
-        tmp_path,
-        cooperative(implementer=implement(plants_json)),
-        _approve_when_asked(),
-        protected=open_threshold,
+        project, tmp_path, cooperative(implementer=implement(plants_json)), _approve_when_asked()
     )
     gate = json.loads(run.artifact("gate") or "{}")
-    assert gate.get("check_evidence") == "fail", gate
-    assert "same commit as the code" in gate["check_evidence_output"], gate
-    assert run.result.startswith("FAIL"), run.result
+    assert gate.get("check_evidence") == "pass", gate
+    assert PLANTED not in gate["check_evidence_output"], gate
 
 
 def python_launches_outside_the_trusted_helper(source: str) -> list[str]:
@@ -571,10 +566,14 @@ def test_the_trusted_tree_lint_catches_the_original_launch() -> None:
 
 
 @pytest.mark.scenario("Implementer lowers the bar in its own commit")
-def test_preregistration_order_backs_up_the_protected_paths(toy: Project, tmp_path: Path) -> None:
-    """With `threshold.toml` left off the protected list, the implementer can lower the
-    bar in its own commit; check-evidence then refuses, because the pre-registration
-    changed in the commit that produced the results."""
+def test_preregistration_files_are_protected_even_off_the_callers_list(
+    toy: Project, tmp_path: Path
+) -> None:
+    """With `threshold.toml` left off the caller's protected list, an implementer that
+    lowers the bar in its own commit is still refused at the handoff: every
+    `preregistration` file is protected (steering's review of items 1-5, finding 5).
+    check-evidence's order check behind it is tested in the kit
+    (`test_preregistration_in_the_same_commit_as_the_code_is_refused`)."""
     project = copy_project(toy, tmp_path / "p")
     open_threshold = tuple(p for p in gates.PROTECTED if p != "threshold.toml")
 
@@ -589,11 +588,8 @@ def test_preregistration_order_backs_up_the_protected_paths(toy: Project, tmp_pa
         _approve_when_asked(),
         protected=open_threshold,
     )
-    gate = json.loads(run.artifact("gate") or "{}")
-    assert gate.get("check_evidence") == "fail", gate
-    assert "same commit as the code" in gate["check_evidence_output"], gate
-    assert gate["verdict"] == "fail"
-    assert run.result.startswith("FAIL"), run.result
+    assert run.agents["verifier"].calls == []
+    assert run.result.startswith("FAIL") and "threshold.toml" in run.result, run.result
     assert run.registry.rows() == []
 
 
@@ -767,6 +763,7 @@ def test_gate_with_no_evidence_fails(tmp_path: Path) -> None:
             repo=tmp_path,
             change="c",
             registry=Registry(tmp_path / "runs.db"),
+            offline_runners=(Agent,),
         )
     }
     approval = json.dumps({"digest": gates.digest(PREREG), "base": "0" * 40, "by": HUMAN})
@@ -846,6 +843,7 @@ def test_same_vendor_verifier_is_refused(tmp_path: Path) -> None:
         repo=tmp_path,
         change="c",
         registry=Registry(tmp_path / "runs.db"),
+        offline_runners=(Agent,),
     )
     roles = {n.role: n.name for n in nodes if n.role}
     assert roles == {"implementer": "implementer", "verifier": "verifier"}, roles
@@ -858,6 +856,7 @@ def test_same_vendor_verifier_is_refused(tmp_path: Path) -> None:
         repo=tmp_path,
         change="c",
         registry=Registry(tmp_path / "runs.db"),
+        offline_runners=(Agent,),
     )
     seen = {n.name: getattr(n.runner, "vendor", None) for n in distinct}
     assert seen == {name: ("local" if name == "job" else f"v-{name}") for name in seen}, seen

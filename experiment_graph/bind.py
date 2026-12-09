@@ -62,8 +62,14 @@ def _committed_preregistration(
         if rel.endswith(".toml"):
             source: str | None = text
         elif rel.endswith(".md"):
-            block = TOML_BLOCK.search(text)
-            source = block.group(1) if block else None
+            blocks = TOML_BLOCK.findall(text)
+            if len(blocks) > 1:
+                found.append(
+                    f"pre-registration {rel} has {len(blocks)} fenced ```toml blocks: keep"
+                    " exactly one, so there is one statement of what it fixes"
+                )
+                continue
+            source = blocks[0] if blocks else None
         else:
             source = None
         if source is None:

@@ -107,6 +107,15 @@ def test_a_markdown_preregistration_is_compared_through_its_toml_block(tmp_path:
     assert len(found) == 1 and "experiment.md" in found[0] and "0.01" in found[0], found
 
 
+def test_a_markdown_preregistration_needs_exactly_one_toml_block(tmp_path: Path) -> None:
+    """Steering's review of items 1-5, finding 7: only the first block was compared, so a
+    second block could say anything. Two blocks are a problem, naming the count."""
+    second = "```toml\n" + THRESHOLD.replace("0.01", "0.5") + "```\n"
+    (tmp_path / "experiment.md").write_text(MARKDOWN + second, encoding="utf-8")
+    found = bind._committed_preregistration(tmp_path, ["experiment.md"], "accuracy", 0.01, True)
+    assert len(found) == 1 and "2 fenced ```toml blocks" in found[0], found
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [("experiment.md", "# Pre-registration\n\nNo machine-readable block.\n"), ("notes.txt", "x")],

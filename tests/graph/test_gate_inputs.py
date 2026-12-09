@@ -38,6 +38,8 @@ def repo(tmp_path: Path) -> Path:
     git(r, "config", "user.email", "t@example.invalid")
     git(r, "config", "user.name", "t")
     (r / "train.py").write_text("x = 1\n")
+    (r / "src").mkdir()
+    (r / "src" / "score.py").write_text("def score(): ...\n")  # protected: must exist at base
     (r / "experiments").mkdir()
     (r / "experiments" / "verify.toml").write_text('[verify]\nprotected = ["src/score.py"]\n')
     git(r, "add", "-A")
@@ -47,6 +49,7 @@ def repo(tmp_path: Path) -> Path:
 
 def commit(repo: Path, files: dict[str, str]) -> str:
     for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text)
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "change")
@@ -61,25 +64,88 @@ def test_protected_paths_ignore_case_and_unicode_form(repo: Path) -> None:
     assert sorted(map(gates._fold, found)) == sorted(["judge.py", gates._fold("café.toml")]), found
 
 
-def test_a_shadowing_module_or_package_beside_a_listed_script_is_found(repo: Path) -> None:
-    """Only additions Python would import before an installed module: a module or a
-    package in a listed script's directory; not data, and not deeper files."""
-    base = git(repo, "rev-parse", "HEAD")
-    assert gates.declared_protected(repo, base) == ("src/score.py",)
-    (repo / "src" / "numpy").mkdir(parents=True)
-    (repo / "src" / "deep" / "pkg").mkdir(parents=True)
-    sha = commit(
+def link(repo: Path, path: str, target: str) -> str:
+    """Commit `path` as a symlink (tree mode 120000) to `target`, through the index only:
+    the same tree on every OS, including Windows, where git checks a symlink out as a
+    text file holding the target."""
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=target, check=True, capture_output=True, text=True,
+    ).stdout.strip()  # fmt: skip
+    git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{path}")
+    git(repo, "commit", "-qm", f"link {path}")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_every_entry_added_beside_a_listed_script_is_refused(repo: Path) -> None:
+    """Steering's review of items 1-5, finding 1: any new entry in a protected script's
+    directory can be imported ahead of an installed module: a module, a package, a
+    suffix-less symlink or a new directory. Only data files and changes inside
+    directories that already existed are allowed."""
+    (repo / "src" / "old").mkdir(parents=True)
+    base = commit(repo, {"src/score.py": "", "src/old/a.py": ""})
+    for d in ("numpy", "newdir", "deep/pkg"):
+        (repo / "src" / d).mkdir(parents=True)
+    commit(
         repo,
         {
             "src/sklearn.py": "",
+            "src/accel.pyx": "",
             "src/numpy/__init__.py": "",
-            "src/notes.txt": "",
+            "src/newdir/decoder.py": "",
             "src/deep/pkg/mod.py": "",
+            "src/notes.txt": "",
+            "src/extra.csv": "",
+            "src/old/b.py": "",
             "root.py": "",
         },
     )
+    sha = link(repo, "src/json", "../elsewhere")
     found = gates.shadowing_additions(repo, base, sha, ["src/score.py", "data/"])
-    assert sorted(found) == ["src/numpy/__init__.py", "src/sklearn.py"], found
+    assert sorted(found) == [
+        "src/accel.pyx",
+        "src/deep/pkg/mod.py",
+        "src/json",
+        "src/newdir/decoder.py",
+        "src/numpy/__init__.py",
+        "src/sklearn.py",
+    ], found
+
+
+def test_a_data_file_turned_into_a_symlink_is_refused(repo: Path) -> None:
+    base = commit(repo, {"src/score.py": "", "src/table.csv": "a\n"})
+    git(repo, "rm", "-q", "--cached", "src/table.csv")
+    sha = link(repo, "src/table.csv", "/etc/passwd")
+    assert gates.shadowing_additions(repo, base, sha, ["src/score.py"]) == ["src/table.csv"]
+
+
+@pytest.mark.scenario("A symlink where protected files live")
+def test_a_symlink_where_protected_files_live_is_refused(repo: Path) -> None:
+    """Batch-5 item 10: a symlink beside a protected file, in a protected directory, or
+    in place of a directory on a protected path is refused by its tree mode, which holds
+    on Windows too; a symlink elsewhere in the repo is not the gate's business."""
+    commit(repo, {"src/score.py": ""})
+    link(repo, "src/helper", "../../outside")
+    link(repo, "data/rows.csv", "/etc/passwd")
+    link(repo, "lib", "/usr/lib")
+    sha = link(repo, ".claude/skills/openspec", "../../.agents/skills/openspec")
+    protected = ["src/score.py", "data/", "lib/model/weights.py"]
+    assert gates.protected_symlinks(repo, sha, protected) == ["data/rows.csv", "lib", "src/helper"]
+
+
+def test_a_protected_path_that_resolves_outside_the_checkout_is_refused(tmp_path: Path) -> None:
+    """Batch-5 item 10: the gate resolves each protected path in its checkout. Where the
+    OS can't make a symlink (Windows without the privilege), the tree-mode check above
+    is what refuses it, so this test checks the resolve step only where it applies."""
+    checkout = tmp_path / "checkout"
+    (checkout / "src").mkdir(parents=True)
+    (checkout / "src" / "score.py").write_text("")
+    assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == []
+    try:
+        (checkout / "data").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:  # no symlink privilege (Windows): the tree-mode test above covers it
+        return
+    assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == ["data/"]
 
 
 class Inner:
@@ -165,7 +231,7 @@ def test_live_agent_runners_need_the_explicit_opt_in(tmp_path: Path) -> None:
 
 class SdkWrapper:
     """A runner `build` can't recognise as a CLI: no `command`, not a HeadlessRunner,
-    and not marked offline. It could call any agent, so it is refused too."""
+    and not on the caller's allow-list. It could call any agent, so it is refused too."""
 
     vendor = "sdk"
 
@@ -174,27 +240,35 @@ class SdkWrapper:
 
 
 class Marked(SdkWrapper):
-    offline = "scripted"
+    offline = "scripted"  # says so itself: that proves nothing
 
 
-@pytest.mark.scenario("A runner not marked scripted or replay")
-def test_only_runners_marked_offline_are_allowed(tmp_path: Path) -> None:
+@pytest.mark.scenario("A runner not on the offline allow-list")
+def test_only_runner_classes_the_caller_allows_are_offline(tmp_path: Path) -> None:
+    """Steering's review of items 1-5, finding 2: a runner that declares itself offline
+    could be anything. Only upstream's ScriptedRunner, and classes the caller names in
+    `offline_runners`, are offline; a runner with a `command` never is."""
     from agentgraph.runners.scripted import ScriptedRunner
 
     from experiment_graph.graph import LiveAgentsRefused, build
     from experiment_graph.registry import Registry
 
     registry = Registry(tmp_path / "runs.db")
-    with pytest.raises(LiveAgentsRefused, match="offline"):
-        build(lambda a, p: SdkWrapper(), repo=tmp_path, change="c", registry=registry)
-    allowed: list[Any] = [Marked(), ScriptedRunner(lambda inp: {})]
-    for runner in allowed:
-        nodes = build(lambda a, p: runner, repo=tmp_path, change="c", registry=registry)  # noqa: B023
-        assert len(nodes) == 6
-    lying = LiveCli()
-    lying.offline = "scripted"  # type: ignore[attr-defined]
-    with pytest.raises(LiveAgentsRefused):
-        build(lambda a, p: lying, repo=tmp_path, change="c", registry=registry)
+    for refused in (SdkWrapper(), Marked()):
+        with pytest.raises(LiveAgentsRefused, match="offline_runners"):
+            build(lambda a, p: refused, repo=tmp_path, change="c", registry=registry)  # noqa: B023
+    scripted = ScriptedRunner(lambda inp: {})
+    assert len(build(lambda a, p: scripted, repo=tmp_path, change="c", registry=registry)) == 6
+    nodes = build(
+        lambda a, p: SdkWrapper(), repo=tmp_path, change="c", registry=registry,
+        offline_runners=(SdkWrapper,),
+    )  # fmt: skip
+    assert len(nodes) == 6
+    with pytest.raises(LiveAgentsRefused):  # a CLI stays live whatever the caller lists
+        build(
+            lambda a, p: LiveCli(), repo=tmp_path, change="c", registry=registry,
+            offline_runners=(LiveCli,),
+        )  # fmt: skip
 
 
 SHA = "c" * 40
@@ -269,3 +343,92 @@ def test_a_preregistration_without_a_direction_is_refused(direction: str) -> Non
     text += "[budget]\nmax_calls = 9\n"
     with pytest.raises(ValueError, match="higher_is_better"):
         gates.parse_preregistration(text)
+
+
+@pytest.mark.parametrize(
+    ("said", "word"),
+    [(":", "unclear"), (": pass", "unclear"), ("", "unclear"), ("  ", "unclear"),
+     ("pass: fine", "pass"), ("FAIL", "fail"), ("passing", "unclear")],
+)  # fmt: skip
+def test_the_agent_verdict_word_never_raises(said: str, word: str) -> None:
+    """Steering's review of items 1-5, finding 3: a verdict starting with ':' raised
+    IndexError inside the verifier gate."""
+    assert gates.agent_word(said) == word
+
+
+@pytest.mark.parametrize(
+    "name", ["src/score.py.", "src/score.py ", "src/score.py. .", "src/SCORE.PY."]
+)
+def test_a_trailing_dot_or_space_is_the_protected_name(repo: Path, name: str) -> None:
+    """Steering's review of items 1-5, finding 4: Windows drops trailing dots and spaces,
+    so `score.py.` is `score.py` there."""
+    (repo / "src").mkdir(exist_ok=True)
+    base = commit(repo, {"src/score.py": ""})
+    sha = commit(repo, {name: "x = 1\n"})
+    assert gates.protected_changes(repo, base, sha, ["src/score.py"]) == [name]
+
+
+def test_every_preregistration_file_is_protected(repo: Path) -> None:
+    """Steering's review of items 1-5, finding 5: the files `preregistration` names (the
+    kit's is under openspec/changes/<id>/) decide the verdict, so they are protected."""
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "openspec" / "changes" / "c1").mkdir(parents=True)
+    commit(repo, {"src/score.py": "", "openspec/changes/c1/experiment.md": "x"})
+    settings = (
+        '[verify]\npreregistration = ["openspec/changes/c1/experiment.md"]\n'
+        'protected = ["src/score.py"]\n'
+    )
+    base = commit(repo, {"experiments/verify.toml": settings})
+    assert gates.declared_protected(repo, base) == (
+        "src/score.py",
+        "openspec/changes/c1/experiment.md",
+    )
+
+
+@pytest.mark.parametrize("entry", ["src/missing.py", "nodata/"])
+def test_a_protected_entry_missing_at_the_base_is_refused(repo: Path, entry: str) -> None:
+    """Steering: a `protected` entry that doesn't exist at the approved base protects
+    nothing (a typo, or `data` for `data/`), so it is refused, naming the entry."""
+    (repo / "src").mkdir(exist_ok=True)
+    settings = f'[verify]\nprotected = ["src/score.py", "{entry}"]\n'
+    base = commit(repo, {"src/score.py": "", "experiments/verify.toml": settings})
+    with pytest.raises(ValueError, match=f"{entry}.*doesn't exist at the approved base"):
+        gates.declared_protected(repo, base)
+
+
+def test_a_file_entry_spelled_as_a_directory_is_refused(repo: Path) -> None:
+    (repo / "data").mkdir()
+    settings = '[verify]\nprotected = ["data"]\n'
+    base = commit(repo, {"data/rows.csv": "a\n", "experiments/verify.toml": settings})
+    with pytest.raises(ValueError, match="'data' is a directory: write it as 'data/'"):
+        gates.declared_protected(repo, base)
+
+
+@pytest.mark.scenario("A protected script imports an unprotected local module")
+def test_a_protected_script_importing_an_unprotected_local_module_is_refused(
+    repo: Path,
+) -> None:
+    """Steering's review of items 1-5, finding 5: scoring code that imports a local module
+    nobody protected can be changed through that module."""
+    (repo / "src" / "helpers").mkdir(parents=True)
+    script = "import json\nimport metrics_util\nfrom helpers import scale\nfrom . import x\n"
+    settings = '[verify]\nprotected = ["src/score.py"]\n'
+    base = commit(
+        repo,
+        {
+            "src/score.py": script,
+            "src/metrics_util.py": "",
+            "src/helpers/__init__.py": "",
+            "src/helpers/scale.py": "",
+            "src/x.py": "",
+            "experiments/verify.toml": settings,
+        },
+    )
+    with pytest.raises(ValueError, match=r"src/score\.py imports .*metrics_util.*unprotected"):
+        gates.declared_protected(repo, base)
+    settings = (
+        '[verify]\nprotected = ["src/score.py", "src/metrics_util.py", "src/helpers/",'
+        ' "src/x.py"]\n'
+    )
+    base = commit(repo, {"experiments/verify.toml": settings})
+    assert "src/helpers/" in gates.declared_protected(repo, base)

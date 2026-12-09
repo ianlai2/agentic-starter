@@ -43,15 +43,15 @@ class LiveAgentsRefused(RuntimeError):
     """A runner not known to be offline, without the explicit opt-in."""
 
 
-OFFLINE = ("scripted", "replay")
-
-
-def offline(runner: Any) -> bool:
-    """An allow-list: upstream's ScriptedRunner, or a runner marked scripted or replay
-    that doesn't start a CLI. A runner `build` doesn't recognise is not offline."""
+def offline(runner: Any, allowed: tuple[type, ...] = ()) -> bool:
+    """An allow-list decided by the caller, never by the runner: upstream's
+    ScriptedRunner, or an instance of a class the caller names in `allowed`
+    (`build(offline_runners=...)`). A runner that starts a CLI (a HeadlessRunner, or
+    anything with a `command`) is never offline, and a runner's own claim (an
+    `offline` attribute) counts for nothing."""
     if isinstance(runner, HeadlessRunner) or hasattr(runner, "command"):
         return False
-    return isinstance(runner, ScriptedRunner) or getattr(runner, "offline", None) in OFFLINE
+    return isinstance(runner, (ScriptedRunner, *allowed))
 
 
 EDGES: dict[str, list[str]] = {
@@ -100,17 +100,18 @@ def build(
     python: str = sys.executable,
     protected: tuple[str, ...] = PROTECTED,
     live_agents: bool = False,
+    offline_runners: tuple[type, ...] = (),
 ) -> list[Node]:
     root = Path(repo).resolve()
 
     def checked(agent: str, permission: str) -> Any:
         runner = make(agent, permission)
-        if not live_agents and not offline(runner):
+        if not live_agents and not offline(runner, offline_runners):
             raise LiveAgentsRefused(
                 f"{agent}: {type(runner).__name__} isn't an offline runner, and live agents"
                 " aren't cleared yet (runner-containment's review cleared only claude on"
-                ' Linux); use ScriptedRunner or a runner marked offline = "scripted" or'
-                ' "replay", or pass live_agents=True to accept that risk'
+                " Linux); use ScriptedRunner, name your own scripted or replay runner class"
+                " in offline_runners=(...), or pass live_agents=True to accept that risk"
             )
         return runner
 
