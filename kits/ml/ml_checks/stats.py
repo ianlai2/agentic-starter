@@ -9,12 +9,15 @@ one per seed, as ``verify`` evidence records them (``paired_differences``).
   seeded Monte Carlo with a (k + 1) / (m + 1) p-value beyond.
 - ``paired_bootstrap_ci``: seeded percentile bootstrap interval for the mean.
 - ``verdict`` / ``assert_significant_improvement``: pass only if the mean meets the
-  pre-registered ``min_improvement``, the interval excludes 0, and p <= alpha.
+  pre-registered ``min_improvement``, the interval excludes 0, and p <= alpha. A verdict's
+  ``status`` is ``pass``, ``fail`` or ``inconclusive``: too few seeds to reach alpha
+  ("insufficient seeds") is inconclusive, never a pass, unless something else already
+  fails it.
 
 Can't detect: a baseline that is itself wrong or weak; effects that only show on
 data the seeds don't vary; several experiments tested at once (no correction for
-multiple comparisons). With n seeds the exact test's smallest p is 2⁻ⁿ, so
-``assert_significant_improvement`` refuses up front when that can't reach alpha.
+multiple comparisons). With n non-zero differences the exact test's smallest p is 2⁻ⁿ
+(a zero difference flips to itself), so too few of them is "insufficient seeds".
 """
 
 from __future__ import annotations
@@ -51,10 +54,20 @@ class Verdict:
     confidence: float
     reasons: tuple[str, ...]  # empty when it passed
     higher_is_better: bool = True  # the metric's direction; mean and interval are improvements
+    per_seed: tuple[float, ...] = ()  # the improvements, oriented by the direction
+    insufficient: bool = False  # too few non-zero differences to reach alpha
 
     @property
     def passed(self) -> bool:
         return not self.reasons
+
+    @property
+    def status(self) -> str:
+        """pass, fail or inconclusive. Insufficient seeds alone is inconclusive; any other
+        reason (below the bar, an interval that includes 0, p > alpha) is a fail."""
+        if not self.reasons:
+            return "pass"
+        return "inconclusive" if self.insufficient and len(self.reasons) == 1 else "fail"
 
     def summary(self) -> str:
         return (
@@ -182,6 +195,27 @@ def _oriented(diffs: Sequence[float], higher_is_better: Any) -> np.ndarray:
     return d if higher_is_better else -d
 
 
+def _informative(d: np.ndarray) -> int:
+    """Differences that can make p smaller: not zero, and above the permutation test's
+    tie floor (a flip smaller than it doesn't change which sums count)."""
+    floor = 1e-12 * max(1.0, float(np.abs(d).sum()))
+    return int(np.count_nonzero(np.abs(d) > floor))
+
+
+def _insufficient(d: np.ndarray, alpha: float) -> str | None:
+    """The reason the differences can't reach alpha at all, or None. Only non-zero
+    differences count: a zero flips to itself, so it can't make p smaller."""
+    nonzero = _informative(d)
+    if nonzero > EXACT_UP_TO or 2.0**-nonzero <= alpha:
+        return None
+    return (
+        f"insufficient seeds: {len(d)} seeds ({nonzero} non-zero differences) are too small"
+        f" to test: the smallest p a sign-flip test can give is {2.0**-nonzero:.4f} > alpha"
+        f" {alpha:g}, so p says nothing here. Run at least {math.ceil(math.log2(1 / alpha))}"
+        " seeds with non-zero differences; until then report the mean and interval"
+    )
+
+
 def verdict(
     diffs: Sequence[float],
     *,
@@ -209,12 +243,9 @@ def verdict(
         )
     if low <= 0:
         reasons.append(f"the {confidence:.0%} interval [{low:+.4f}, {high:+.4f}] includes 0")
-    if len(d) <= EXACT_UP_TO and 2.0 ** -len(d) > alpha:
-        reasons.append(
-            f"{len(d)} seeds are too small to test: the smallest p a sign-flip test can give"
-            f" is {2.0 ** -len(d):.4f} > alpha {alpha:g}, so p says nothing here. Run at least"
-            f" {math.ceil(math.log2(1 / alpha))} seeds; until then report the mean and interval"
-        )
+    insufficient = _insufficient(d, alpha)
+    if insufficient:
+        reasons.insert(0, insufficient)
     elif p > alpha:
         reasons.append(f"not significant: one-sided p = {p:.4f} > alpha {alpha:g}")
     return Verdict(
@@ -228,6 +259,8 @@ def verdict(
         confidence,
         tuple(reasons),
         bool(higher_is_better),
+        tuple(float(x) for x in d),
+        insufficient is not None,
     )
 
 
@@ -247,12 +280,13 @@ def assert_significant_improvement(
     """
     d = _oriented(diffs, higher_is_better)
     _check_settings(min_improvement, alpha)
-    n = len(d)
-    if n <= EXACT_UP_TO and 2.0**-n > alpha:
+    n, nonzero = len(d), _informative(d)
+    if nonzero <= EXACT_UP_TO and 2.0**-nonzero > alpha:
         needed = math.ceil(math.log2(1 / alpha))
         raise CheckFailed(
-            f"{n} seeds can't reach p <= {alpha:g}: the smallest p a sign-flip test can give "
-            f"with {n} seeds is {2.0**-n:.4f}. Run at least {needed} seeds."
+            f"{n} seeds ({nonzero} non-zero differences) can't reach p <= {alpha:g}: the"
+            f" smallest p a sign-flip test can give is {2.0**-nonzero:.4f}. Run at least"
+            f" {needed} seeds."
         )
     v = verdict(
         list(diffs),

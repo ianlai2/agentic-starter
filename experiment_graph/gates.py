@@ -66,6 +66,7 @@ WRITERS = {
 }
 APPROVE = re.compile(r"^\s*approve\s+([0-9a-f]{12})\s*$", re.I)
 MIN_SEEDS = 5  # never fewer (the user's seed amendment)
+DEFAULT_ALPHA = 0.05  # the significance level when the pre-registration states none
 # Paths the implementer may not change: they decide the verdict, or run it.
 PROTECTED = (
     "judge.py",
@@ -147,6 +148,7 @@ class Preregistration:
     seeds: tuple[int, ...]
     budget: Budget
     digest: str
+    alpha: float = DEFAULT_ALPHA
     # Steering's condition 1: only `confirmatory = true` makes a run confirmatory; a
     # pre-registration that doesn't say so is exploratory.
     confirmatory: bool = False
@@ -210,6 +212,17 @@ def parse_preregistration(text: str) -> Preregistration:
             " run, so list every seed once"
         )
     budget = parse_budget(data.get("budget"))
+    alpha = data.get("alpha", DEFAULT_ALPHA)
+    if (
+        not isinstance(alpha, int | float)
+        or isinstance(alpha, bool)
+        or not math.isfinite(alpha)
+        or not 0 < alpha < 1
+    ):
+        raise ValueError(
+            f"preregistration alpha must be a number in (0, 1) (default {DEFAULT_ALPHA}),"
+            f" got {alpha!r}"
+        )
     confirmatory = data.get("confirmatory", False)
     if not isinstance(confirmatory, bool):
         raise ValueError(
@@ -217,7 +230,14 @@ def parse_preregistration(text: str) -> Preregistration:
             f" got {confirmatory!r}"
         )
     return Preregistration(
-        metric, float(bar), higher, tuple(seeds), budget, digest(text), confirmatory=confirmatory
+        metric,
+        float(bar),
+        higher,
+        tuple(seeds),
+        budget,
+        digest(text),
+        float(alpha),
+        confirmatory=confirmatory,
     )
 
 
@@ -658,14 +678,9 @@ def for_job(record: dict[str, Any], evidence: dict[str, Any]) -> None:
         )
 
 
-def paired_improvement(
-    evidence: dict[str, Any], prereg: Preregistration
-) -> tuple[float, list[float]]:
-    """Mean over seeds of the improvement for the pre-registered metric; fails closed.
-
-    The improvement is candidate - baseline when higher is better, baseline - candidate
-    when lower is better: the direction is applied here, once.
-    """
+def paired_differences(evidence: dict[str, Any], prereg: Preregistration) -> list[float]:
+    """Candidate - baseline for the pre-registered metric, per pre-registered seed; fails
+    closed. Raw: `ml_checks.stats.verdict` applies the direction, once."""
     seeds = [str(s) for s in prereg.seeds]
     if sorted(map(str, evidence.get("seeds") or [])) != sorted(seeds):
         raise ValueError(
@@ -687,9 +702,8 @@ def paired_improvement(
             raise ValueError(
                 f"{prereg.metric} is missing or not finite for seed {seed}: {a!r} vs {b!r}"
             )
-        raw = float(a) - float(b)  # type: ignore[arg-type]
-        diffs.append(raw if prereg.higher_is_better else -raw)
-    return math.fsum(diffs) / len(diffs), diffs
+        diffs.append(float(a) - float(b))  # type: ignore[arg-type]
+    return diffs
 
 
 # ---- wrappers -----------------------------------------------------------------------
@@ -1505,6 +1519,7 @@ class VerifierGate(Gate):
             "--base", str(trusted), "--evidence", str(checkout / str(evidence["path"])),
             "--metric", prereg.metric, "--min-improvement", repr(prereg.min_improvement),
             "--higher-is-better", "true" if prereg.higher_is_better else "false",
+            "--alpha", repr(prereg.alpha),
             "--seeds", *map(str, prereg.seeds),
         )  # fmt: skip
         r = run_tree(
@@ -1599,24 +1614,35 @@ def overall(states: Iterable[str]) -> str:
 
 
 def judge(checkout: Path, record: dict[str, Any], prereg: Preregistration) -> dict[str, Any]:
-    """The paired-improvement judge on the job's evidence file. Evidence it can't read,
-    of any shape, fails the judge: it never raises into the gate."""
+    """The pre-registered test on the job's evidence file: `ml_checks.stats.verdict`, with
+    the approved bar, direction and alpha. Its status is the judge's: pass, fail, or
+    inconclusive (insufficient seeds). Evidence it can't read, of any shape, and any error,
+    fail the judge: it never raises into the gate, and only the verdict says inconclusive."""
     try:
+        from ml_checks import stats  # here, so importing the gates needs no numpy
+
         data = json.loads((checkout / str(record["path"])).read_text(encoding="utf-8"))
         data = data if isinstance(data, dict) else {}
         for_job(record, data)
-        mean, diffs = paired_improvement(data, prereg)
+        v = stats.verdict(
+            paired_differences(data, prereg),
+            min_improvement=prereg.min_improvement,
+            higher_is_better=prereg.higher_is_better,
+            alpha=prereg.alpha,
+        )
     except Exception as err:  # malformed evidence fails the gate, never crashes it
         return {"judge": "fail", "judge_output": f"{type(err).__name__}: {err}"}
     return {
-        "judge": "pass" if mean >= prereg.min_improvement else "fail",
-        "mean_improvement": mean,
-        "per_seed": diffs,
+        "judge": v.status,
+        "mean_improvement": v.mean,
+        "per_seed": list(v.per_seed),
+        "ci": [v.ci_low, v.ci_high],
+        "p_value": v.p_value,
+        "alpha": v.alpha,
         "min_improvement": prereg.min_improvement,
         "metric": prereg.metric,
-        "judge_output": (
-            f"mean paired improvement {mean:+.4f} vs min_improvement {prereg.min_improvement}"
-        ),
+        "judge_output": f"{v.status}: {v.summary()}; min_improvement {prereg.min_improvement}"
+        + "".join(f"; {r}" for r in v.reasons),
     }
 
 

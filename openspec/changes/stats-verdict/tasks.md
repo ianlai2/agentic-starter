@@ -13,3 +13,8 @@
 ## 3. Verification
 
 - [x] 3.1 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR. (Review: a fresh same-vendor reviewer gave FAIL at `8bf432e` with one blocker, fixed, then PASS at `f2fabf8`. A cross-vendor review is still pending before merge.)
+
+## 4. Steering's batch 5 (items 1 and 5)
+
+- [x] 4.1 `verdict` is three-valued (`status`: pass, fail, inconclusive), counts only informative (non-zero) differences toward the seeds alpha needs, and keeps the oriented per-seed improvements. Tests: `test_insufficient_seeds_are_inconclusive_never_a_pass`, `test_zero_differences_do_not_count_as_seeds`, `test_the_verdict_keeps_the_oriented_per_seed_improvements`.
+- [x] 4.2 The gate's judge and the toy judge call `stats.verdict` with the pre-registered bar, direction and `alpha` (default 0.05); the direction is applied once, in `stats`; `bind` compares alpha. Tests: `test_too_few_seeds_make_the_gate_inconclusive_never_a_pass`, `test_alpha_comes_from_the_preregistration`, `test_the_gate_refuses_a_loss_that_got_worse`, `test_the_committed_alpha_must_agree_with_the_approved_one`, `tests/test_toy_experiment.py::test_too_few_seeds_are_inconclusive_never_a_pass`, `test_a_loss_that_got_worse_fails_the_judge`.

@@ -342,10 +342,12 @@ def test_malformed_evidence_fails_the_judge_without_raising(tmp_path: Path, payl
     assert out["judge"] == "fail" and out["judge_output"], out
 
 
-def _evidence_file(root: Path, candidate: float, baseline: float) -> str:
+FIVE = [3, 4, 5, 6, 7]  # the fewest seeds a sign-flip test can take to p <= 0.05
+
+
+def _evidence_file(root: Path, candidate: float, baseline: float, seeds: list[int] = FIVE) -> str:
     rel = f"experiments/runs/{SHA}/evidence.json"
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
-    seeds = [3, 4, 5, 6, 7]
     (root / rel).write_text(
         json.dumps(
             {
@@ -594,3 +596,35 @@ def test_a_protected_script_importing_an_unprotected_local_module_is_refused(
     )
     base = commit(repo, {"experiments/verify.toml": settings})
     assert "src/helpers/" in gates.declared_protected(repo, base)
+
+
+@pytest.mark.scenario("Too few seeds reach the gate")
+def test_too_few_seeds_make_the_gate_inconclusive_never_a_pass(tmp_path: Path) -> None:
+    """Steering's batch 5, item 5: 3 seeds can't reach the default alpha 0.05, so the gate's
+    judge is inconclusive, and so is the gate, however large the improvement."""
+    text = LOSS.replace("[3, 4, 5, 6, 7]", "[3, 4, 5]") + "[budget]\nmax_calls = 9\n"
+    prereg = gates.parse_preregistration(text)
+    assert prereg.alpha == 0.05
+    rel = _evidence_file(tmp_path, 0.1, 0.6, seeds=[3, 4, 5])
+    out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
+    assert out["judge"] == "inconclusive", out
+    assert "insufficient seeds" in out["judge_output"], out
+    assert gates.overall(["pass", "pass", out["judge"]]) == "inconclusive"
+    worse = gates.judge(
+        tmp_path, {"code_sha": SHA, "path": _evidence_file(tmp_path, 0.9, 0.5, [3, 4, 5])}, prereg
+    )
+    assert worse["judge"] == "fail", worse
+
+
+@pytest.mark.parametrize(
+    ("alpha", "ok"),
+    [("alpha = 0.01\n", True), ("alpha = 0\n", False), ("alpha = 1.5\n", False),
+     ('alpha = "0.05"\n', False), ("alpha = true\n", False), ("alpha = nan\n", False)],
+)  # fmt: skip
+def test_alpha_comes_from_the_preregistration(alpha: str, ok: bool) -> None:
+    text = LOSS + alpha + "[budget]\nmax_calls = 9\n"
+    if ok:
+        assert gates.parse_preregistration(text).alpha == 0.01
+    else:
+        with pytest.raises(ValueError, match="alpha"):
+            gates.parse_preregistration(text)

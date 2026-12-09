@@ -128,11 +128,12 @@ def test_threshold_moved_after_runs_is_refused(clean_run: tuple, tmp_path: Path)
     assert "threshold.toml" in _out(result)
 
 
-def _evidence(**changes: object) -> dict:  # type: ignore[type-arg]
+def _evidence(n: int = 5, **changes: object) -> dict:  # type: ignore[type-arg]
+    """n seeds; 5 is the fewest a sign-flip test can take to p <= 0.05."""
     data: dict = {  # type: ignore[type-arg]
-        "seeds": [0, 1, 2, 3, 4],
-        "metrics": {"per_seed": {str(s): {"accuracy": 0.85 + s / 100} for s in range(5)}},
-        "baseline": {"per_seed": {str(s): {"accuracy": 0.5} for s in range(5)}},
+        "seeds": list(range(n)),
+        "metrics": {"per_seed": {str(s): {"accuracy": 0.85 + s / 100} for s in range(n)}},
+        "baseline": {"per_seed": {str(s): {"accuracy": 0.5} for s in range(n)}},
     }
     data.update(changes)
     return data
@@ -194,6 +195,7 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better 
         ),
         (_evidence(seeds="01234"), GOOD_THRESHOLD, "seeds"),
         (_evidence(seeds=[0, 1, 2, 3, True]), GOOD_THRESHOLD, "seeds"),
+        (_evidence(), GOOD_THRESHOLD + "alpha = 2\n", "alpha"),
         (_evidence(), GOOD_THRESHOLD, "PASS"),
     ],
     ids=[
@@ -213,6 +215,7 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better 
         "seed-block-not-an-object",
         "seeds-a-string",
         "boolean-seed",
+        "alpha-out-of-range",
         "control-passes",
     ],
 )
@@ -238,10 +241,22 @@ LOSS_THRESHOLD = 'metric = "loss"\nmin_improvement = 0.15\nhigher_is_better = fa
 @pytest.mark.scenario("A loss that got worse")
 def test_a_loss_that_got_worse_fails_the_judge(tmp_path: Path) -> None:
     """Batch 4/5: with no direction, a loss 0.4 higher than the baseline read as a gain."""
-    with pytest.raises(JUDGE.CheckFailed, match="below the pre-registered bar"):  # type: ignore[attr-defined]
+    with pytest.raises(JUDGE.CheckFailed, match="below the pre-registered"):  # type: ignore[attr-defined]
         JUDGE.decide(_losses(0.9, 0.5), _threshold(tmp_path, LOSS_THRESHOLD))  # type: ignore[attr-defined]
     summary = JUDGE.decide(_losses(0.3, 0.6), _threshold(tmp_path, LOSS_THRESHOLD))  # type: ignore[attr-defined]
     assert "+0.2800" in summary, summary  # baseline - candidate: the improvement, once
+
+
+@pytest.mark.scenario("Too few seeds to test")
+def test_too_few_seeds_are_inconclusive_never_a_pass(tmp_path: Path) -> None:
+    """Steering's batch 5, item 5: 5 seeds can't reach a pre-registered alpha of 0.01
+    (the smallest p is 1/32), so the judge says insufficient seeds and exits 3, never
+    PASS, however large the improvement. Fewer than 5 seeds is refused outright."""
+    strict = _threshold(tmp_path, GOOD_THRESHOLD + "alpha = 0.01\n")
+    with pytest.raises(JUDGE.Inconclusive, match="insufficient seeds"):  # type: ignore[attr-defined]
+        JUDGE.decide(_evidence(5), strict)  # type: ignore[attr-defined]
+    assert issubclass(JUDGE.Inconclusive, JUDGE.CheckFailed)  # type: ignore[attr-defined]
+    assert JUDGE.EXIT_INCONCLUSIVE not in (0, 1, 2)  # type: ignore[attr-defined]
 
 
 def test_the_scoring_path_is_declared_protected() -> None:

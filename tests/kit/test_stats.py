@@ -213,10 +213,44 @@ def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
     assert not any(r.startswith("not significant") for r in v.reasons), v.reasons
 
 
+@pytest.mark.scenario("Insufficient seeds are inconclusive")
+def test_insufficient_seeds_are_inconclusive_never_a_pass() -> None:
+    """Steering's batch 5, item 5: too few seeds is "insufficient seeds", a third outcome
+    that is never a pass; a substantive failure on few seeds is still a fail."""
+    v = verdict([0.3, 0.2, 0.25], higher_is_better=True, min_improvement=0.15)
+    assert v.status == "inconclusive" and not v.passed, v
+    assert v.reasons[0].startswith("insufficient seeds"), v.reasons
+    worse = verdict([0.01, 0.02, 0.03], higher_is_better=True, min_improvement=0.15)
+    assert worse.status == "fail", worse
+    good = verdict([0.3, 0.2, 0.25, 0.28, 0.31], higher_is_better=True, min_improvement=0.15)
+    assert good.status == "pass" and good.passed, good
+
+
+def test_zero_differences_do_not_count_as_seeds() -> None:
+    """A zero difference flips to itself, so 6 seeds with 2 ties test like 4: the smallest
+    p is 1/16 > 0.05, and that is insufficient seeds, not a significance finding."""
+    v = verdict([0.3, 0.3, 0.3, 0.3, 0.0, 0.0], higher_is_better=True, min_improvement=0.1)
+    assert v.status == "inconclusive", v
+    assert "4 non-zero" in v.reasons[0], v.reasons
+    tiny = verdict([0.3, 0.3, 0.3, 0.3, 1e-15, -1e-15], higher_is_better=True, min_improvement=0.1)
+    assert tiny.status == "inconclusive" and "4 non-zero" in tiny.reasons[0], tiny
+    with pytest.raises(CheckFailed, match="4 non-zero"):
+        assert_significant_improvement(
+            [0.3, 0.3, 0.3, 0.3, 0.0, 0.0], higher_is_better=True, min_improvement=0.1
+        )
+
+
+def test_the_verdict_keeps_the_oriented_per_seed_improvements() -> None:
+    v = verdict([0.5, 0.4, 0.45, 0.42, 0.48], higher_is_better=False, min_improvement=0.0)
+    assert v.per_seed == pytest.approx((-0.5, -0.4, -0.45, -0.42, -0.48)) and v.status == "fail"
+
+
 @pytest.mark.proves("assert_significant_improvement")
 @pytest.mark.scenario("Too few seeds")
 def test_too_few_seeds() -> None:
-    with pytest.raises(CheckFailed, match=r"3 seeds can't reach p <= 0\.05.*at least 5"):
+    with pytest.raises(
+        CheckFailed, match=r"3 seeds \(3 non-zero differences\) can.t reach p <= 0\.05.*at least 5"
+    ):
         assert_significant_improvement(
             [0.3, 0.35, 0.4], higher_is_better=True, min_improvement=0.05
         )

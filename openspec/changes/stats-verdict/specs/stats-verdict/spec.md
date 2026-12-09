@@ -21,12 +21,17 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **THEN** between 88% and 98% of the intervals contain the true mean
 
 ### Requirement: The verdict refuses what it can't judge
-`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the number of seeds can't reach alpha, and name the number needed. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
+`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the number of non-zero differences can't reach alpha (a zero difference can't make p smaller), and name the number needed. `verdict` SHALL report a status of `pass`, `fail` or `inconclusive`: insufficient seeds as the only reason SHALL be `inconclusive`, never `pass`, and any other reason SHALL be `fail`. The verdict SHALL keep the per-seed improvements, oriented by the direction, which is applied in one place. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
 
 #### Scenario: Too few seeds
 - **GIVEN** 3 seeds with a large, consistent improvement
 - **WHEN** the check runs at alpha 0.05
 - **THEN** it fails, saying that 3 seeds can't reach p ≤ 0.05 and that at least 5 are needed
+
+#### Scenario: Insufficient seeds are inconclusive
+- **GIVEN** 3 seeds with a large, consistent improvement, or 6 seeds of which 2 differences are zero
+- **WHEN** the verdict is computed at alpha 0.05
+- **THEN** its status is `inconclusive` with the reason "insufficient seeds", never `pass`; 3 seeds below the bar are a `fail`
 
 #### Scenario: Improvement below the bar
 - **GIVEN** 10 seeds with a significant but small improvement of 0.02

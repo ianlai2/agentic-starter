@@ -132,8 +132,8 @@ test = "tests/graph/test_bind.py::test_the_gate_result_has_three_values"
 [[mutant]]
 name = "the gate judges a loss as if higher were better"
 file = "experiment_graph/gates.py"
-find = "        diffs.append(raw if prereg.higher_is_better else -raw)\n"
-replace = "        diffs.append(raw)\n"
+find = "            higher_is_better=prereg.higher_is_better,\n"
+replace = "            higher_is_better=True,\n"
 test = "tests/graph/test_gate_inputs.py::test_the_gate_refuses_a_loss_that_got_worse"
 
 [[mutant]]
@@ -146,8 +146,8 @@ test = "tests/graph/test_bind.py::test_committed_threshold_must_agree_with_the_a
 [[mutant]]
 name = "the toy judge judges a loss as if higher were better"
 file = "examples/toy-experiment/judge.py"
-find = "    diffs = raw if higher_is_better else [-d for d in raw]  # the direction, applied once\n"
-replace = "    diffs = raw\n"
+find = "    v = stats.verdict(raw, min_improvement=bar, higher_is_better=higher_is_better, alpha=alpha)\n"
+replace = "    v = stats.verdict(raw, min_improvement=bar, higher_is_better=True, alpha=alpha)\n"
 test = "tests/test_toy_experiment.py::test_a_loss_that_got_worse_fails_the_judge"
 
 [[mutant]]
@@ -293,8 +293,8 @@ test = "tests/kit/test_stats.py::test_differences_fail_closed"
 [[mutant]]
 name = "a 3-seed verdict reads as not significant"
 file = "kits/ml/ml_checks/stats.py"
-find = "    if len(d) <= EXACT_UP_TO and 2.0 ** -len(d) > alpha:"
-replace = "    if False:"
+find = "    if insufficient:\n"
+replace = "    if False:\n"
 test = "tests/kit/test_stats.py::test_verdict_at_three_seeds_says_n_is_too_small_to_test"
 
 [[mutant]]
@@ -303,6 +303,41 @@ file = "kits/ml/ml_checks/stats.py"
 find = "    return d if higher_is_better else -d\n"
 replace = "    return d\n"
 test = "tests/kit/test_stats.py::test_a_loss_that_got_worse_fails"
+
+[[mutant]]
+name = "insufficient seeds read as a pass"
+file = "kits/ml/ml_checks/stats.py"
+find = "        return \"inconclusive\" if self.insufficient and len(self.reasons) == 1 else \"fail\"\n"
+replace = "        return \"pass\" if self.insufficient and len(self.reasons) == 1 else \"fail\"\n"
+test = "tests/kit/test_stats.py::test_insufficient_seeds_are_inconclusive_never_a_pass"
+
+[[mutant]]
+name = "zero differences count as seeds"
+file = "kits/ml/ml_checks/stats.py"
+find = "    return int(np.count_nonzero(np.abs(d) > floor))\n"
+replace = "    return len(d)\n"
+test = "tests/kit/test_stats.py::test_zero_differences_do_not_count_as_seeds"
+
+[[mutant]]
+name = "the gate ignores the pre-registered alpha"
+file = "experiment_graph/gates.py"
+find = "            alpha=prereg.alpha,\n"
+replace = "            alpha=0.2,\n"
+test = "tests/graph/test_gate_inputs.py::test_too_few_seeds_make_the_gate_inconclusive_never_a_pass"
+
+[[mutant]]
+name = "bind ignores the committed alpha"
+file = "experiment_graph/bind.py"
+find = "        if committed.get(\"alpha\", DEFAULT_ALPHA) != alpha:  # unstated is the default\n"
+replace = "        if False:\n"
+test = "tests/graph/test_bind.py::test_the_committed_alpha_must_agree_with_the_approved_one"
+
+[[mutant]]
+name = "the toy judge passes on insufficient seeds"
+file = "examples/toy-experiment/judge.py"
+find = "    if v.status == \"inconclusive\":\n        raise Inconclusive"
+replace = "    if v.status == \"inconclusive\":\n        return summary\n        raise Inconclusive"
+test = "tests/test_toy_experiment.py::test_too_few_seeds_are_inconclusive_never_a_pass"
 
 [[mutant]]
 name = "a new directory beside a protected script is allowed"

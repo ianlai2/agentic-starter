@@ -36,6 +36,7 @@ from typing import Any, TypeGuard
 
 from ml_checks import verify
 
+DEFAULT_ALPHA = 0.05  # as gates.DEFAULT_ALPHA: the level when a file states none
 TOLERANCE = 1e-9  # the same seed at the same commit must give the same baseline
 INCONCLUSIVE = "inconclusive: "  # a problem that says nothing was checked, not that it failed
 TOML_BLOCK = re.compile(r"^```toml[ \t]*\r?\n(.*?)^```", re.M | re.S)
@@ -46,7 +47,7 @@ def _finite(v: object) -> TypeGuard[float]:
 
 
 def _committed_preregistration(
-    base: Path, prereg: list[str], metric: str, bar: float, higher: bool
+    base: Path, prereg: list[str], metric: str, bar: float, higher: bool, alpha: float = 0.05
 ) -> list[str]:
     """The approved text's metric, bar and direction must match every pre-registration
     file committed at the base: threshold.toml (which the project's judge reads) and the
@@ -110,6 +111,11 @@ def _committed_preregistration(
                 f"{rel} at the approved base says higher_is_better"
                 f" {committed['higher_is_better']!r}, the approved text {higher!r}"
             )
+        if committed.get("alpha", DEFAULT_ALPHA) != alpha:  # unstated is the default
+            found.append(
+                f"{rel} at the approved base says alpha {committed.get('alpha', DEFAULT_ALPHA)!r},"
+                f" the approved text {alpha!r}"
+            )
     if not found and compared == 0:
         found.append(INCONCLUSIVE + "no pre-registration file was compared with the approved text")
     return found
@@ -131,6 +137,7 @@ def problems(
     scratch: Path,
     bar: float | None = None,
     higher: bool | None = None,
+    alpha: float = DEFAULT_ALPHA,
 ) -> list[str]:
     if not isinstance(evidence, dict):
         return ["the evidence is not a JSON object"]
@@ -142,7 +149,7 @@ def problems(
     found = (
         [INCONCLUSIVE + "no approved threshold and direction to compare the pre-registration with"]
         if bar is None or higher is None
-        else _committed_preregistration(base, settings.preregistration, metric, bar, higher)
+        else _committed_preregistration(base, settings.preregistration, metric, bar, higher, alpha)
     )
     if evidence.get("data_hash") != data_hash:
         found.append(
@@ -190,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
         choices=["true", "false"],
         help="the approved direction (with --min-improvement)",
     )
+    parser.add_argument(
+        "--alpha", type=float, default=DEFAULT_ALPHA, help="the approved significance level"
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as err:  # argparse exits 2 on bad arguments: a failure, not inconclusive
@@ -211,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(scratch),
             args.min_improvement,
             higher,
+            args.alpha,
         )
     for problem in found:
         print(f"✗ {problem}")

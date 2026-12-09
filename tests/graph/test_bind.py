@@ -474,3 +474,17 @@ def test_the_right_code_from_another_agent_approves_nothing(tmp_path: Path) -> N
     said = [f"approve {found.group(1)}"]
     assert gates.APPROVAL not in _proposer_step(gate, "run-a", board, said, sender="coordinator")
     assert gates.APPROVAL in _proposer_step(gate, "run-a", board, said)
+def test_the_committed_alpha_must_agree_with_the_approved_one(tmp_path: Path) -> None:
+    """Alpha is pre-registered like the bar: the gate and the project's judge must test at
+    the same level. A file that states none means the default, 0.05."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    check = bind._committed_preregistration
+    assert check(tmp_path, ["threshold.toml"], "accuracy", 0.01, True, 0.05) == []
+    found = check(tmp_path, ["threshold.toml"], "accuracy", 0.01, True, 0.2)
+    assert len(found) == 1 and "alpha 0.05" in found[0] and "0.2" in found[0], found
+    (tmp_path / "threshold.toml").write_text(THRESHOLD + "alpha = 0.2\n")
+    assert check(tmp_path, ["threshold.toml"], "accuracy", 0.01, True, 0.2) == []
+
+
+def test_bind_and_the_gate_default_to_the_same_alpha() -> None:
+    assert bind.DEFAULT_ALPHA == gates.DEFAULT_ALPHA == 0.05
