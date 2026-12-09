@@ -173,7 +173,8 @@ project.
 > **Don't run the graph with real agent CLIs yet.** The vendored `graph/` has
 > containment gaps that upstream is fixing in `runner-containment`. Until that
 > commit is vendored (see `vendor/graph.json`), run it with scripted or replay
-> runners only.
+> runners only. `experiment_graph.graph.build` refuses a runner that starts an agent
+> CLI unless you pass `live_agents=True`.
 
 `adopt.sh --with-graph` adds an opt-in orchestrator, `graph/`, that drives
 terminal coding agents (`claude -p`, `codex exec`, `gemini -p`,

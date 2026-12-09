@@ -5,6 +5,10 @@
 
 ``make(agent, permission) -> runner`` builds each agent's runner (for real CLIs, use
 ``agentgraph.runners.specs.make_runner``). The job node is code, not an agent.
+
+Until upstream's ``runner-containment`` is vendored, ``build`` refuses a runner that starts
+an agent CLI (one with a ``command`` method, as ``HeadlessRunner`` has) unless
+``live_agents=True`` is passed: run the graph with scripted or replay runners.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from typing import Any
 
 from agentgraph.core import HUMAN, Node
 from agentgraph.runners.handoff import ImplementerHandoff
+from agentgraph.runners.headless import HeadlessRunner
 
 from .gates import (
     PROTECTED,
@@ -29,10 +34,15 @@ from .gates import (
 )
 from .registry import Registry
 
+
+class LiveAgentsRefused(RuntimeError):
+    """A runner that starts a real agent CLI, without the explicit opt-in."""
+
+
 EDGES: dict[str, list[str]] = {
     "coordinator": ["proposer"],
     "proposer": [HUMAN, "implementer", "finisher"],
-    "implementer": ["job", "finisher"],
+    "implementer": ["job"],
     "job": ["verifier", "finisher"],
     "verifier": ["finisher", "implementer"],
     "finisher": [],
@@ -71,22 +81,34 @@ def build(
     registry: Registry,
     python: str = sys.executable,
     protected: tuple[str, ...] = PROTECTED,
+    live_agents: bool = False,
 ) -> list[Node]:
     root = Path(repo).resolve()
+
+    def checked(agent: str, permission: str) -> Any:
+        runner = make(agent, permission)
+        if not live_agents and (isinstance(runner, HeadlessRunner) or hasattr(runner, "command")):
+            raise LiveAgentsRefused(
+                f"{agent}: {type(runner).__name__} starts a real agent CLI. The vendored graph/"
+                " can't contain one yet (runner-containment); use scripted or replay runners,"
+                " or pass live_agents=True to accept that risk"
+            )
+        return runner
+
     work = str(root)
     e = EDGES
-    implementer = ImplementerHandoff(make("implementer", "edit"), change)
+    implementer = ImplementerHandoff(checked("implementer", "edit"), change)
     return [
         Node(
             "coordinator",
-            Gate(make("coordinator", "read-only"), e["coordinator"]),
+            Gate(checked("coordinator", "read-only"), e["coordinator"]),
             COORDINATOR,
             e["coordinator"],
             workdir=work,
         ),
         Node(
             "proposer",
-            ProposerGate(make("proposer", "read-only"), e["proposer"], root),
+            ProposerGate(checked("proposer", "read-only"), e["proposer"], root),
             PROPOSER,
             e["proposer"],
             workdir=work,
@@ -110,7 +132,7 @@ def build(
         ),
         Node(
             "verifier",
-            VerifierGate(make("verifier", "read-only"), e["verifier"], root, python),
+            VerifierGate(checked("verifier", "read-only"), e["verifier"], root, python),
             VERIFIER,
             e["verifier"],
             role="verifier",
@@ -118,7 +140,7 @@ def build(
         ),
         Node(
             "finisher",
-            FinisherGate(make("finisher", "read-only"), registry, change),
+            FinisherGate(checked("finisher", "read-only"), registry, change),
             FINISHER,
             e["finisher"],
             can_finish=True,

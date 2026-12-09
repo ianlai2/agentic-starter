@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import tomllib
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -144,12 +145,35 @@ def _git(repo: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
+def _fold(path: str) -> str:
+    """Case- and Unicode-insensitive form of a path: Windows and macOS file systems treat
+    `Judge.py` and `judge.py`, or composed and decomposed accents, as the same file."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
 def protected_changes(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
-    changed = _git(repo, "diff", "--no-renames", "--name-only", base, sha).splitlines()
-    rules = tuple(protected)
+    raw = _git(repo, "diff", "-z", "--no-renames", "--name-only", base, sha)
+    changed = [p for p in raw.split("\0") if p]  # -z: no quoting of unusual names
+    rules = tuple(_fold(r) for r in protected)
     return [
-        p for p in changed if any(p == r or (r.endswith("/") and p.startswith(r)) for r in rules)
+        p
+        for p in changed
+        if any(_fold(p) == r or (r.endswith("/") and _fold(p).startswith(r)) for r in rules)
     ]
+
+
+def for_job(record: dict[str, Any], evidence: dict[str, Any]) -> None:
+    """The evidence file is the job's: its path and its own `code_sha` name the commit
+    the job ran, so evidence from another commit can't be judged in its place."""
+    code_sha = str(record.get("code_sha"))
+    want = f"experiments/runs/{code_sha}/evidence.json"
+    if record.get("path") != want:
+        raise ValueError(f"evidence path {record.get('path')!r} isn't the job's {want!r}")
+    if evidence.get("code_sha") != code_sha:
+        raise ValueError(
+            f"the evidence is for {str(evidence.get('code_sha'))[:12]!r},"
+            f" not the job's code {code_sha[:12]!r}"
+        )
 
 
 def paired_improvement(
@@ -367,25 +391,42 @@ class ImplementerGate(Gate):
             raise PreconditionMissing("the approval is not for the current pre-registration")
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
-        approval = approved(inp.artifacts) or {}
-        handoff = next((a["content"] for a in action["artifacts"] if a["key"] == HANDOFF), None)
-        sha = (json.loads(handoff) if handoff else {}).get("sha")
-        if not isinstance(sha, str) or not SHA.fullmatch(sha):
-            _drop_sends(action, "job", "no handoff")
-            _add_send(action, "finisher", "FAIL: the implementer produced no handoff")
+        _drop_sends(action, "job", "only the gate starts the job")
+        action["artifacts"] = [a for a in action["artifacts"] if a["key"] != HANDOFF]
+        if ctx.cancelled():
+            # The handoff wrapper returns the agent's own action when cancelled: nothing
+            # in it is the wrapper's, so nothing is handed off.
             return action, meta
+        approval = approved(inp.artifacts) or {}
+        branch, sha = self.head(ctx)
+        if not SHA.fullmatch(sha):
+            return self.refuse(action, branch, sha, "the implementer produced no handoff"), meta
         touched = protected_changes(self.repo, str(approval.get("base")), sha, self.protected)
         if touched:
-            _drop_sends(action, "job", "protected paths changed")
-            action["send"].append(
-                {
-                    "to": "finisher",
-                    "content": f"FAIL: handoff {sha[:12]} changes protected paths {touched}",
-                }
-            )
-            return action, meta
+            why = f"handoff {sha[:12]} changes protected paths {touched}"
+            return self.refuse(action, branch, sha, why), meta
+        _set_artifact(action, HANDOFF, json.dumps({"branch": branch, "sha": sha}))
         _add_send(action, "job", f"run the experiment at {sha}")
         return action, meta
+
+    def head(self, ctx: RunContext) -> tuple[str, str]:
+        """The handoff, read from the implementer's worktree, not from what the agent said."""
+        change = getattr(self.inner, "change_id", None)
+        if not isinstance(change, str):
+            return "none", "none"
+        try:
+            return Worktrees.handoff(Worktrees(self.repo).implementer(change))
+        except Exception:  # no worktree, no commit: nothing to hand off
+            return "none", "none"
+
+    @staticmethod
+    def refuse(action: dict[str, Any], branch: str, sha: str, why: str) -> dict[str, Any]:
+        """There is no implementer -> finisher edge: the refusal goes through the job,
+        which is code and reports it to the finisher as a FAIL without running anything."""
+        record = {"branch": branch or "none", "sha": sha or "none", "refused": why}
+        _set_artifact(action, HANDOFF, json.dumps(record))
+        _add_send(action, "job", f"refused: {why}")
+        return action
 
 
 def job_env(python: str) -> dict[str, str]:
@@ -433,6 +474,9 @@ class ExperimentJob:
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         handoff = _json(inp.artifacts, HANDOFF) or {}
+        if handoff.get("refused"):
+            msg = f"FAIL: {handoff['refused']}"
+            return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor})
         sha = handoff.get("sha")
         if not isinstance(sha, str) or not SHA.fullmatch(sha):
             return RunResult(
@@ -580,7 +624,9 @@ class VerifierGate(Gate):
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         try:
             data = json.loads((checkout / str(evidence["path"])).read_text(encoding="utf-8"))
-            mean, diffs = paired_improvement(data if isinstance(data, dict) else {}, prereg)
+            data = data if isinstance(data, dict) else {}
+            for_job(evidence, data)
+            mean, diffs = paired_improvement(data, prereg)
         except Exception as err:  # malformed evidence fails the gate, never crashes it
             gate.update(judge="fail", judge_output=f"{type(err).__name__}: {err}")
         else:

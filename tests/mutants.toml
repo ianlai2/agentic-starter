@@ -1,0 +1,60 @@
+# Broken variants the suite must catch. Each mutant puts a past mistake back into a
+# copy of the repo (`find` -> `replace` in `file`, which must match exactly once) and
+# runs `test` there: the test must fail. tests/test_mutants.py runs them all in CI, so
+# the "Proofs that checks fail" in each change's notes.md stay true, not hand-run once.
+
+[[mutant]]
+name = "protected paths compared case- and form-sensitively"
+file = "experiment_graph/gates.py"
+find = '    return unicodedata.normalize("NFC", path).casefold()'
+replace = "    return path"
+test = "tests/graph/test_gate_inputs.py::test_protected_paths_ignore_case_and_unicode_form"
+
+[[mutant]]
+name = "a cancelled implementer's own handoff is trusted"
+file = "experiment_graph/gates.py"
+find = "        if ctx.cancelled():\n            # The handoff wrapper"
+replace = "        if False:\n            # The handoff wrapper"
+test = "tests/graph/test_gate_inputs.py::test_a_cancelled_implementer_hands_nothing_off"
+
+[[mutant]]
+name = "evidence from another commit is judged"
+file = "experiment_graph/gates.py"
+find = '    code_sha = str(record.get("code_sha"))'
+replace = "    return"
+test = "tests/graph/test_gate_inputs.py::test_evidence_from_another_commit_is_refused"
+
+[[mutant]]
+name = "the implementer can message the finisher"
+file = "experiment_graph/graph.py"
+find = '    "implementer": ["job"],'
+replace = '    "implementer": ["job", "finisher"],'
+test = "tests/graph/test_gate_inputs.py::test_the_implementer_cannot_reach_the_finisher"
+
+[[mutant]]
+name = "live agent CLIs run without the opt-in"
+file = "experiment_graph/graph.py"
+find = "        if not live_agents and"
+replace = "        if False and"
+test = "tests/graph/test_gate_inputs.py::test_live_agent_runners_need_the_explicit_opt_in"
+
+[[mutant]]
+name = "the gate runs the kit in the implementer's checkout"
+file = "experiment_graph/gates.py"
+find = '        argv, env = kit(self.python, self.repo, "check-evidence", checkout, str(evidence["path"]))'
+replace = '        argv, env = [self.python, "-m", "ml_checks.verify", "check-evidence"], {}'
+test = "tests/graph/test_experiment_graph.py::test_gates_launch_python_only_from_the_trusted_tree"
+
+[[mutant]]
+name = "bind passes whatever it finds"
+file = "experiment_graph/bind.py"
+find = "    return 1 if found else 0"
+replace = "    return 0"
+test = "tests/graph/test_bind.py::test_cli_fails_on_empty_or_unparseable_evidence"
+
+[[mutant]]
+name = "reflect copies agent text into the proposal as markdown"
+file = "experiment_graph/reflect.py"
+find = '''    return "`" + flat.replace("`", "'") + "`" if flat else "`-`"'''
+replace = "    return str(text)"
+test = "tests/graph/test_reflect.py::test_run_record_text_is_quoted_as_data"
