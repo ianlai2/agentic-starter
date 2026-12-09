@@ -32,6 +32,7 @@
 - [platform] A dangling `AGENTS.md`/`CLAUDE.md`/`.gemini/settings.json` symlink counted as absent, so adopt wrote through it to a file outside the project; no `.gitattributes`, so `adopt.sh` could be checked out with CRLF on Windows (second review) → `present()` treats any symlink as present; `*.sh text eol=lf`
 - [platform] With a dangling `AGENTS.md` symlink, adopt skipped the file but `openspec init` crashed on Windows (`ENOENT … AGENTS.md`, CI windows-latest at 9c1ed36), and adopt still appended through a dangling `.gitignore` symlink (delta review) → adopt refuses up front, before writing anything, if a file it or `openspec init` touches is a dangling symlink or `.gitignore` is a symlink
 - [masked-failure] The proves meta-test accepted any `raises` anywhere in a marked test, e.g. an unrelated `pytest.raises(KeyError)` beside a passing call to the check (delta review) → the check, or an object it returned, must be called inside the `with pytest.raises(...)` block
+- [missing-test] In a freshly adopted `--with-graph` project, the first `python -m ml_checks.verify doctor` created `ml_checks/__pycache__/`, and doctor then reported a dirty tree; no test ran `verify` inside an adopted project (found while planning toy-experiment) → `--with-graph` gitignores `__pycache__/`; `test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree` runs doctor in the adopted copy
 
 ## Proofs that checks fail
 
@@ -56,6 +57,7 @@
 - Meta-test (8.6): on the real suite, the stricter scan first reported the three `test_shapes.py` tests as hollow, because they call `@shapecheck`-decorated helpers rather than `shapecheck`; following one level of module-level helpers fixed that, which `test_meta_test_reports_a_hollow_marker` covers. `test_meta_test_reports_a_check_missing_from_checks` shows a public function absent from `CHECKS` is reported.
 - Second review fixes (8.8): before the fixes, the four new data-hash and empty-`data` tests failed (`4 failed, 29 passed` in `tests/kit/test_verify.py`), and `test_dangling_symlink_is_left_alone` failed for all three files (`adopt.sh wrote through the AGENTS.md symlink to …/outside/target.md`). `test_change_under_experiments_outside_runs_is_refused` and `test_duplicate_seeds_do_not_count` passed before and after: they guard against the mutations the reviewer showed survived. The meta-test's self-test now includes a marked test with no `pytest.raises`, which is reported.
 - Delta-review fixes (8.9): `test_dangling_symlink_stops_adopt_before_any_write` and `test_symlinked_gitignore_is_refused` failed `6 failed` before the preflight (adopt exited 0 and wrote the `.gitignore` target). The stricter meta-test first flagged two real `fit_guard` tests, whose failure comes from the returned wrapper; names assigned from the check now count, and the self-test covers both a stray `raises` (reported) and a returned wrapper (accepted).
+- Pycache (8.10): before the fix, `test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree` failed with doctor reporting `uncommitted changes outside experiments/runs/: ['ml_checks/__pycache__/__init__.cpython-312.pyc', …]`. Passes after.
 
 ## Decisions made while user away
 

@@ -174,6 +174,12 @@ install_graph_extras() {
   copy_file_if_absent "$TEMPLATE/scripts/governance.py" scripts/governance.py
   copy_file_if_absent "$TEMPLATE/scripts/corrections.py" scripts/corrections.py
   install_skill verify-experiment
+  # Python writes __pycache__/ next to ml_checks the first time it runs, and verify
+  # would then see an untracked, dirty tree.
+  if ! grep -qx '__pycache__/' "$TARGET/.gitignore" 2>/dev/null; then
+    printf '\n# Python bytecode (ml_checks)\n__pycache__/\n' >> "$TARGET/.gitignore"
+    echo "  ✓ .gitignore: added __pycache__/"
+  fi
   if [[ -d "$TEMPLATE/graph" ]]; then
     copy_dir_if_absent "$TEMPLATE/graph" graph
   else

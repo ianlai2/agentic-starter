@@ -298,3 +298,29 @@ def test_symlinked_gitignore_is_refused(scratch_repo: Path, tmp_path: Path) -> N
     assert result.returncode != 0
     assert ".gitignore" in result.stderr
     assert outside.read_text() == "node_modules/\n"
+
+
+def test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree(scratch_repo: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    assert run_adopt(scratch_repo, "--with-graph").returncode == 0
+    subprocess.run(["git", "add", "-A"], cwd=scratch_repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "adopt"], cwd=scratch_repo, check=True)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    result = subprocess.run(
+        [sys.executable, "-m", "ml_checks.verify", "doctor"],
+        cwd=scratch_repo,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert (scratch_repo / "ml_checks" / "__pycache__").is_dir(), "the adopted ml_checks ran"
+    assert "uncommitted changes" not in result.stdout + result.stderr
+
+
+def test_plain_adopt_does_not_add_python_ignores(scratch_repo: Path) -> None:
+    assert run_adopt(scratch_repo).returncode == 0
+    assert "__pycache__" not in (scratch_repo / ".gitignore").read_text()
