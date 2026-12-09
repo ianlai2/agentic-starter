@@ -52,3 +52,8 @@
 - Done: defect 1 for `ml_checks.stats` (direction is required; a worse loss fails), test-first. Not reviewed yet.
 - Next: a cross-vendor review; a `higher_is_better` field in the pre-registration, read by `experiment_graph/gates.py` and `examples/toy-experiment/judge.py` (both still assume higher is better).
 - Watch out: every caller must now pass `higher_is_better`; a call without it raises `CheckFailed`.
+
+## 2026-12-09 22:10 UTC — Claude Code (agentic-starter cloud session), seed amendment and order C
+- Done: order C pushed (30-item PR body check, template, archives). The seed amendment is in every parser: `verify` (PR 1), the toy judge (PR 2), the proposer gate (PR 3) refuse fewer than 5 distinct seeds and any repeat; the gate on this branch also refuses fewer than max(5, ⌈log2(1/alpha)⌉) (item 11). Four new mutants, all caught. PR bodies are filled against the 30 items.
+- Next (steering's order for the next usage window, after 19:10 CST): the item-6 defects (ledger tail anchoring, unsigned routing table, the ablation claim, any CI-range defect B left open); then the codex findings on PRs 3–5; then the conformance gaps, starting with the job node bypassing `JobRunner` (`gates.py` job node), the verifier re-running only the baseline without a leakage check, and the registry recording only passes. Also: the no-clocks lint misses `import time as t` (`tests/test_tooling.py`); add that case failing-first when next touching the file.
+- Watch out: don't re-vendor `graph/` until steering verifies agentgraph's top. Cross-vendor review is still pending on every PR.
