@@ -1,0 +1,106 @@
+"""Metric-regression and determinism checks. Needs numpy only.
+
+Can't detect: nondeterminism that only shows up across machines, library
+versions or GPU kernels when you compare runs on one machine; a golden value
+that was itself wrong.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+from ml_checks.errors import CheckFailed
+
+CHECKS = ("assert_golden_metric", "assert_deterministic")
+
+
+def assert_golden_metric(
+    value: float,
+    golden: float,
+    tolerance: float,
+    *,
+    name: str = "metric",
+    higher_is_better: bool = True,
+    two_sided: bool = False,
+) -> None:
+    """Fail if ``value`` is worse than ``golden`` by more than ``tolerance``.
+
+    With ``two_sided=True``, also fail on a jump in the good direction: a sudden
+    large improvement is often leakage or a broken eval.
+    """
+    delta = value - golden if higher_is_better else golden - value
+    if delta < -tolerance:
+        raise CheckFailed(
+            f"{name} regressed: got {value:.6g}, golden {golden:.6g}, tolerance {tolerance:.6g} "
+            f"({'higher' if higher_is_better else 'lower'} is better). If the change is intended, "
+            "update the golden value in the same commit and say why."
+        )
+    if two_sided and delta > tolerance:
+        raise CheckFailed(
+            f"{name} moved more than the tolerance in the good direction (two-sided check): "
+            f"got {value:.6g}, golden {golden:.6g}, tolerance {tolerance:.6g}. Check for leakage "
+            "or an eval change before updating the golden value."
+        )
+
+
+def _first_difference(a: Any, b: Any, path: str, atol: float, rtol: float) -> str | None:
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
+        if set(a) != set(b):
+            return f"{path} (keys {sorted(map(str, a))} vs {sorted(map(str, b))})"
+        for key in a:
+            found = _first_difference(a[key], b[key], f"{path}.{key}", atol, rtol)
+            if found:
+                return found
+        return None
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        x, y = np.asarray(a), np.asarray(b)
+        if x.shape != y.shape:
+            return f"{path} (shape {x.shape} vs {y.shape})"
+        same = (
+            np.isclose(x, y, atol=atol, rtol=rtol, equal_nan=True)
+            if x.dtype.kind in "fc"
+            else x == y
+        )
+        if not np.all(same):
+            idx = tuple(int(k) for k in np.argwhere(~np.asarray(same))[0])
+            return f"{path}{list(idx)} ({x[idx]!r} vs {y[idx]!r})"
+        return None
+    if isinstance(a, Sequence) and isinstance(b, Sequence) and not isinstance(a, str | bytes):
+        if len(a) != len(b):
+            return f"{path} (length {len(a)} vs {len(b)})"
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            found = _first_difference(x, y, f"{path}[{i}]", atol, rtol)
+            if found:
+                return found
+        return None
+    if isinstance(a, float) or isinstance(b, float):
+        if not np.isclose(a, b, atol=atol, rtol=rtol, equal_nan=True):
+            return f"{path} ({a!r} vs {b!r})"
+        return None
+    return None if a == b else f"{path} ({a!r} vs {b!r})"
+
+
+def assert_deterministic(
+    fn: Callable[[int], Any],
+    seed: int,
+    *,
+    runs: int = 2,
+    atol: float = 0.0,
+    rtol: float = 0.0,
+) -> None:
+    """Call ``fn(seed)`` ``runs`` times; fail at the first output that differs.
+
+    Exact by default. Pass ``atol``/``rtol`` for GPU work that isn't bit-exact,
+    and record the tolerance you used.
+    """
+    first = fn(seed)
+    for run in range(1, runs):
+        found = _first_difference(first, fn(seed), "$", atol, rtol)
+        if found:
+            raise CheckFailed(
+                f"run 1 and run {run + 1} with seed {seed} differ at {found} "
+                f"(atol={atol}, rtol={rtol}). Seed every source of randomness from `seed`."
+            )

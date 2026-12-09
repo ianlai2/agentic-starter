@@ -23,6 +23,8 @@
 - **2.2/2.3 table checks:** the tests plant a dangling `Enforced by` path (`scripts/gone.sh`), a missing test (`test_missing`) and two `[shape]` corrections with no row; each fails with a message naming the row or class. They pass on the clean variants.
 - **2.5 project AGENTS.md:** before the fix, `test_adopted_agents_md_has_empty_enforcement_table` failed with `a new project should start with no rows, got ['A plain adopt.sh adds no Python files and no graph/', ...]` (all 7 template rows copied).
 
+- **3.x kit:** every public check has a `@pytest.mark.proves` test that seeds the mistake (scaler fitted on all rows, a patient in both splits, a shuffled time split, a typo'd config key, a 1-D array into a 2-D annotation, an unseeded RNG, a 0.880 vs 0.910±0.005 regression). The meta-test has its own proof (`test_meta_test_reports_an_unproven_check`). The lazy-import test checks its blocker really blocks (`test_blocker_actually_blocks`).
+
 ## Decisions made while user away
 
 - ML rules: `ml-experiment` schema with a required pre-registration artifact, installed only by `--with-graph` (D1); the template's own config stays language-agnostic. Steering confirmed.
@@ -31,6 +33,9 @@
 - shellcheck and actionlint come from the pinned `shellcheck-py` and `actionlint-py` wheels, so CI and local runs use the same versions without system packages.
 - **"Use this template" route dropped (D11).** New projects go through `adopt.sh` on an empty repo. This supersedes my earlier advice to tick "Template repository" in the repo settings: untick it.
 - Plain adoption now also copies `scripts/correction-classes.txt` (plain text, so still language-agnostic).
+- `fit_guard` tracks only the latest fit, because a refit replaces the estimator's state. With no pandas index and no `ids=`, it raises a ValueError instead of passing silently.
+- `assert_golden_metric` is one-sided by default; `two_sided=True` also flags suspicious jumps in the good direction (often leakage).
+- jaxtyping gotcha found while testing: in modules using `from __future__ import annotations`, `@shapecheck` on functions defined inside other functions checks nothing. Documented in `shapes.py`; the shape tests use module-level functions.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Handoffs

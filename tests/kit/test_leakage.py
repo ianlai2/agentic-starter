@@ -1,0 +1,139 @@
+"""ml_checks.leakage: each check fails on a seeded realistic mistake and passes on clean data."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from ml_checks.errors import CheckFailed
+from ml_checks.leakage import (
+    assert_fit_excludes,
+    assert_no_group_overlap,
+    assert_no_row_overlap,
+    assert_temporal_order,
+    fit_guard,
+)
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+
+
+@pytest.fixture
+def frame() -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    return pd.DataFrame(
+        {
+            "patient": np.repeat(np.arange(20), 5),
+            "t": np.arange(100),
+            "x1": rng.normal(size=100),
+            "x2": rng.normal(size=100),
+        }
+    )
+
+
+# --- row overlap -------------------------------------------------------------
+
+
+@pytest.mark.proves("assert_no_row_overlap")
+def test_duplicate_rows_across_split(frame: pd.DataFrame) -> None:
+    train, test = frame.iloc[:80], frame.iloc[75:]
+    with pytest.raises(CheckFailed, match="5 test rows also appear in train"):
+        assert_no_row_overlap(train, test)
+
+
+@pytest.mark.proves("assert_no_row_overlap")
+def test_key_overlap(frame: pd.DataFrame) -> None:
+    train, test = frame.iloc[:50], frame.iloc[50:].assign(t=lambda d: d["t"] - 50)
+    with pytest.raises(CheckFailed, match="key columns"):
+        assert_no_row_overlap(train, test, key=["t"])
+
+
+def test_clean_rows_pass(frame: pd.DataFrame) -> None:
+    assert_no_row_overlap(frame.iloc[:80], frame.iloc[80:])
+
+
+# --- group overlap -----------------------------------------------------------
+
+
+@pytest.mark.proves("assert_no_group_overlap")
+def test_patient_in_train_and_test(frame: pd.DataFrame) -> None:
+    train, test = frame.iloc[:52], frame.iloc[52:]  # patient 10 straddles the split
+    with pytest.raises(CheckFailed, match=r"\[10\]"):
+        assert_no_group_overlap(train["patient"], test["patient"])
+
+
+def test_grouped_split_passes(frame: pd.DataFrame) -> None:
+    train, test = frame.iloc[:50], frame.iloc[50:]
+    assert_no_group_overlap(train["patient"], test["patient"])
+
+
+# --- temporal order ----------------------------------------------------------
+
+
+@pytest.mark.proves("assert_temporal_order")
+def test_future_rows_in_train(frame: pd.DataFrame) -> None:
+    train, test = train_test_split(frame, test_size=0.2, random_state=0)  # shuffled split
+    with pytest.raises(CheckFailed, match="train rows are at or after the earliest test time"):
+        assert_temporal_order(train["t"], test["t"])
+
+
+@pytest.mark.proves("assert_temporal_order")
+def test_gap_is_enforced(frame: pd.DataFrame) -> None:
+    with pytest.raises(CheckFailed, match="gap"):
+        assert_temporal_order(frame["t"].iloc[:80], frame["t"].iloc[80:], gap=5)
+
+
+def test_time_ordered_split_passes(frame: pd.DataFrame) -> None:
+    assert_temporal_order(frame["t"].iloc[:80], frame["t"].iloc[85:], gap=5)
+
+
+# --- preprocessing fitted on test rows (D8) ----------------------------------
+
+
+@pytest.mark.proves("fit_guard")
+def test_scaler_fitted_before_split(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]]
+    _, X_test = train_test_split(X, test_size=0.2, random_state=0)
+    scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
+    with pytest.raises(CheckFailed, match="fitted on 20 test rows"):
+        scaler.fit(X)  # the classic mistake: fit on everything, then split
+
+
+@pytest.mark.proves("fit_guard")
+def test_fit_transform_is_guarded_too(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]]
+    scaler = fit_guard(StandardScaler(), test_ids=X.index[-10:])
+    with pytest.raises(CheckFailed):
+        scaler.fit_transform(X)
+
+
+def test_scaler_fitted_on_train_only_passes(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]]
+    X_train, X_test = train_test_split(X, test_size=0.2, random_state=0)
+    scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
+    scaler.fit(X_train)
+    out = scaler.transform(X_test)  # transform on test rows is fine
+    assert out.shape == (20, 2)
+    assert scaler.mean_.shape == (2,)  # attributes pass through to the estimator
+
+
+def test_guard_refuses_to_guess_without_ids(frame: pd.DataFrame) -> None:
+    scaler = fit_guard(StandardScaler(), test_ids=[1, 2, 3])
+    with pytest.raises(ValueError, match="pass ids="):
+        scaler.fit(frame[["x1", "x2"]].to_numpy())
+
+
+def test_explicit_ids_for_arrays(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]].to_numpy()
+    scaler = fit_guard(StandardScaler(), test_ids=[95, 96])
+    with pytest.raises(CheckFailed):
+        scaler.fit(X, ids=np.arange(100))
+    scaler.fit(X[:90], ids=np.arange(90))
+
+
+@pytest.mark.proves("assert_fit_excludes")
+def test_after_the_fact_check(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]]
+    scaler = fit_guard(StandardScaler(), test_ids=[], raise_on_fit=False)
+    scaler.fit(X)
+    with pytest.raises(CheckFailed, match="fitted on 3 test rows"):
+        assert_fit_excludes(scaler, test_ids=X.index[:3])

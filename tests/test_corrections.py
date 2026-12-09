@@ -68,6 +68,6 @@ def test_known_classes_pass(tmp_path: Path) -> None:
 
 
 def test_repo_class_list_covers_repo_corrections() -> None:
-    from conftest import REPO_ROOT
+    from paths import REPO_ROOT
 
     assert c.check(REPO_ROOT, REPO_ROOT / "scripts" / "correction-classes.txt") == []

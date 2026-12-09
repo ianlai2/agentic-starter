@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from conftest import REPO_ROOT
+from paths import REPO_ROOT
 
 PYTHON_SUFFIXES = {".py", ".pyi", ".ipynb"}
 GRAPH_ONLY_PATHS = ["graph", "ml_checks", "experiments", "openspec/schemas/ml-experiment"]

@@ -87,7 +87,7 @@ def test_copies_when_symlinks_unsupported(scratch_repo: Path) -> None:
 
 def test_adopted_agents_md_has_empty_enforcement_table(scratch_repo: Path) -> None:
     import governance
-    from conftest import REPO_ROOT
+    from paths import REPO_ROOT
 
     result = run_adopt(scratch_repo)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -6,8 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from paths import REPO_ROOT  # noqa: F401  (re-exported)
 
 
 @pytest.fixture

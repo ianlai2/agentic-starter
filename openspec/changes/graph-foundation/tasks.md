@@ -23,12 +23,12 @@ before it is checked. Push after each task.
 
 ## 3. ML check kit (`kits/ml/ml_checks/`)
 
-- [ ] 3.1 Meta-test first: `tests/kit/test_every_check_is_proven.py` fails if a public check has no test expecting it to fail
-- [ ] 3.2 Leakage: row/key overlap, group overlap, temporal order, and the `fit_guard` / `assert_fit_excludes` preprocessing guard (D8), with its limits documented. Tests: `tests/kit/test_leakage.py` (scaler fitted before the split, shared patient id, future rows in train, plus clean cases)
-- [ ] 3.3 Contracts: pandera schema helper, jaxtyping+beartype `shapecheck` decorator, pydantic `RunConfig` base with `extra="forbid"`. Tests: `tests/kit/test_contracts.py` (1-D array into a 2-D annotation, `learnig_rate` typo, schema violation)
-- [ ] 3.4 Regression and determinism: `assert_golden_metric`, and `assert_deterministic(atol, rtol)`, exact by default. Tests: `tests/kit/test_regression.py` (0.880 vs 0.910±0.005; unseeded RNG; 1e-7 difference passes with atol=1e-6 and fails when exact)
-- [ ] 3.5 Lazy imports (D10). Test: `tests/kit/test_lazy_imports.py` imports `ml_checks.leakage` in a subprocess with pandera/jaxtyping/beartype/pydantic blocked
-- [ ] 3.6 Example tests in `ml_checks/examples/` that a project copies. Test: they run green under pytest against a toy dataset
+- [x] 3.1 Meta-test first: `tests/kit/test_every_check_is_proven.py` fails if a public check has no test expecting it to fail
+- [x] 3.2 Leakage: row/key overlap, group overlap, temporal order, and the `fit_guard` / `assert_fit_excludes` preprocessing guard (D8), with its limits documented. Tests: `tests/kit/test_leakage.py` (scaler fitted before the split, shared patient id, future rows in train, plus clean cases)
+- [x] 3.3 Contracts: pandera schema helper, jaxtyping+beartype `shapecheck` decorator, pydantic `RunConfig` base with `extra="forbid"`. Tests: `tests/kit/test_contracts.py` (1-D array into a 2-D annotation, `learnig_rate` typo, schema violation)
+- [x] 3.4 Regression and determinism: `assert_golden_metric`, and `assert_deterministic(atol, rtol)`, exact by default. Tests: `tests/kit/test_regression.py` (0.880 vs 0.910±0.005; unseeded RNG; 1e-7 difference passes with atol=1e-6 and fails when exact)
+- [x] 3.5 Lazy imports (D10). Test: `tests/kit/test_lazy_imports.py` imports `ml_checks.leakage` in a subprocess with pandera/jaxtyping/beartype/pydantic blocked
+- [x] 3.6 Example tests in `ml_checks/examples/` that a project copies. Test: they run green under pytest against a toy dataset
 
 ## 4. Experiment verification
 

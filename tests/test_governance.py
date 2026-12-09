@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import governance as g
-from conftest import REPO_ROOT
+from paths import REPO_ROOT
 
 HEADER = (
     "# AGENTS.md\n\n## Rule → enforcement\n\n"
