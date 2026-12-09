@@ -7,6 +7,10 @@
 ## Corrections
 
 <!-- One line per correction: - [class] what happened → what fixed it. Classes: scripts/correction-classes.txt -->
+- [prereg-order] `experiment.md` said the threshold was committed before any run, but 0.15 was chosen after seeing +0.354 on seeds 0–2, and the threshold, the pre-registration and the results landed in one commit; nothing caught it (steering batch-2 review, item 10) → `experiment.md` states the history; the confirmatory run uses fresh seeds 3–5 with the pre-registration committed first; `verify.toml` lists both files in `preregistration`, so `check-evidence` and the judge refuse code committed with them (the kit side is in graph-foundation 9.7)
+- [masked-failure] The judge accepted seeds `[0]` ("over 1 seeds") and `[0, 0, 0]`, and read `evidence.json` directly without `check-evidence`, so hand-edited evidence passed (batch-2 items 9, 11) → at least 3 distinct seeds; the judge runs `check-evidence` and refuses on failure
+- [missing-test] `test_threshold_is_preregistered_in_experiment_md` checked `"0.1" in "…0.15…"`, which can't fail for a wrong threshold (batch-2 item 12) → parses the stated threshold and compares floats, and checks the seeds too
+- [missing-test] The by-hand run's numbers had no committed evidence behind them (batch-2 item 13) → the confirmatory run's evidence and the scratch project's commit log are in `evidence/`
 
 ## Proofs that checks fail
 
@@ -14,6 +18,32 @@
 - The seeded mistakes are the proofs: `test_leaky_split_stops_drive` sees `drive` stop with `55 groups are in both train and test: ['p000', …]` and no evidence written; `test_weak_model_fails_the_judge` sees every `verify` step pass and the judge fail with the improvement below `min_improvement`; `test_threshold_moved_after_runs_is_refused` sees `check-evidence` list `threshold.toml`.
 - Judge fails closed (1.3): `test_judge_fails_closed` feeds no baseline, a missing seed pair, a missing metric, unparseable and empty evidence, an empty threshold and a NaN threshold; each fails. A control case passes, so the cases fail for their own reason.
 - README (1.4): with `launch` misspelt as `lunch` in the README, `test_readme_commands_match_the_lifecycle` failed (`1 failed`). Restored, it passes.
+
+- Batch-2 review: the old judge printed `PASS … over 1 seeds` for seeds `[0]` and `PASS … over 3 seeds` for `[0, 0, 0]`. With the old judge, `test_judge_runs_check_evidence` (edited metrics: `PASS … +0.4567`) and `test_threshold_committed_with_the_code_is_refused` (`PASS … min_improvement 0.14`) failed. With `experiment.md` stating 0.1 instead of 0.15, the new `test_threshold_is_preregistered_in_experiment_md` fails (`[0.1] == [0.15]`); the old substring test passed it. All pass after.
+
+## Confirmatory run (batch-2, item 13)
+
+The pre-registration was committed on its own, then the sources, then adoption; seeds 3, 4 and 5 had never been run. Same isolated setup as the exploratory run below. Commit log of that project (`evidence/gitlog.txt`):
+
+```
+c205417 evidence at 09a1b7065a11f07e0ce693a0a89b714b1b762255
+09a1b70 adopt agentic-starter
+376bfe3 toy experiment sources
+2d1ad02 pre-register the toy experiment
+```
+
+```
+$ python -m ml_checks.verify check-evidence experiments/runs/09a1b706…/evidence.json
+✓ evidence from 09a1b7065a11 is valid at HEAD
+$ python judge.py experiments/runs/09a1b706…/evidence.json
+PASS: mean paired improvement in accuracy over 3 seeds: +0.2750 (per seed +0.3125, +0.2125, +0.3000); min_improvement 0.15
+```
+
+The evidence and seed files are committed in `evidence/09a1b7065a11f07e0ce693a0a89b714b1b762255/`.
+
+## Exploratory run (3.1), which set the bar
+
+This run was made before the threshold existed; it is why the bar is 0.15. Its evidence was not kept, so its numbers are a record of what was seen, not evidence.
 
 ## By-hand run (3.1)
 
@@ -48,7 +78,8 @@ Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n 
 ## Decisions made while user away
 
 - Mistake switches are flags (`--split rows`, `--features noise`) rather than the `leak=rows`/`weak=1` in the first design draft, to match the kit's `verify.toml` template, which uses flags.
-- `min_improvement = 0.15`. On the committed data the candidate's mean paired improvement is +0.354 and the noise-only model's is about −0.03, so both verdicts have a wide margin against version noise.
+- `min_improvement = 0.15` was chosen after the exploratory run (+0.354 candidate, about −0.03 noise-only). Batch-2 review: that is not a pre-registration, so `experiment.md` now says so, and the result that counts is the confirmatory run on fresh seeds 3–5 (+0.275).
+- Of steering's two options for item 10 (label it exploratory, or redo it properly), I did both: the history is stated, and the redo is the confirmatory run.
 - The lifecycle test adopts once per module and copies the adopted repo per variant, to keep the module near 30 seconds. It runs on Windows too: CI fails on skipped tests.
 - The judge prints ASCII `PASS:`/`FAIL:`, so it can't hit the cp1252 problem `verify` had on Windows.
 

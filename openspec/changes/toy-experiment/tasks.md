@@ -15,6 +15,12 @@
 
 - [x] 3.1 Follow `skills/verify-experiment/SKILL.md` step by step on a fresh scratch copy, as an agent would, and record the commands and output in `notes.md`. Anything confusing or wrong in the skill or README is fixed with a test and logged as a correction.
 
+## 3b. Batch-2 review
+
+- [x] 3.2 Pre-registration order (item 10): honest `experiment.md`, fresh seeds 3–5, `preregistration` in `verify.toml`, confirmatory run with evidence committed (item 13). Tests: `test_threshold_committed_with_the_code_is_refused`, `test_clean_experiment_passes_end_to_end` (pre-registration committed first).
+- [x] 3.3 Judge: 3 distinct seeds (item 9) and `check-evidence` inside the judge (item 11). Tests: `test_judge_fails_closed[one-seed]`, `[repeated-seed]`, `test_judge_runs_check_evidence`, `test_judge_refuses_unparseable_evidence`.
+- [x] 3.4 Threshold test compares floats (item 12): `test_threshold_is_preregistered_in_experiment_md`.
+
 ## 4. Verification
 
 - [ ] 4.1 Full suite, lint, mypy, governance and `openspec validate --all` pass; CI green on both OSes; review against the spec deltas recorded in the PR.

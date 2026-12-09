@@ -1,9 +1,11 @@
 # Settings for `python -m ml_checks.verify`. Commands run from the repo root.
 [verify]
+# Committed on their own before train.py; check-evidence and judge.py refuse otherwise.
+preregistration = ["experiment.md", "threshold.toml"]
 smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"
 baseline = "python train.py --baseline --seed {seed} --out {out}"
-seeds = [0, 1, 2]
+seeds = [3, 4, 5]  # fresh: 0-2 were the exploratory run that set the bar
 launch_timeout = 120
 run_timeout = 300
 data = ["data/patients.csv"]

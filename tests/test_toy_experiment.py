@@ -7,6 +7,7 @@ PYTHONPATH, so what runs is the adopted `ml_checks`, not `kits/ml`.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -22,6 +23,18 @@ from adopt_helpers import run_adopt
 from paths import REPO_ROOT
 
 EXAMPLE = REPO_ROOT / "examples" / "toy-experiment"
+PREREG_FILES = ("experiment.md", "threshold.toml")
+
+
+def _load_judge() -> object:
+    spec = importlib.util.spec_from_file_location("toy_judge", EXAMPLE / "judge.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+JUDGE = _load_judge()
 
 
 def _env(home: Path) -> dict[str, str]:
@@ -101,9 +114,14 @@ def adopted(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
     (base / "home").mkdir()
     env = _env(base / "home")
     root = base / "project"
-    shutil.copytree(EXAMPLE, root)
+    root.mkdir()
     project = Project(root, env)
     project.git("init", "-q", "-b", "main")
+    # The pre-registration is committed on its own, before the code that runs it.
+    for name in PREREG_FILES:
+        shutil.copy2(EXAMPLE / name, root / name)
+    project.commit_all("pre-register the toy experiment")
+    shutil.copytree(EXAMPLE, root, dirs_exist_ok=True)
     project.commit_all("toy experiment sources")
     result = run_adopt(root, "--with-graph", env=env)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -209,49 +227,101 @@ def _evidence(**changes: object) -> dict:  # type: ignore[type-arg]
     return data
 
 
+def _threshold(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "threshold.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\n'
+
+
 @pytest.mark.parametrize(
     ("evidence", "threshold", "expect"),
     [
         pytest.param(
             _evidence(baseline=None),
-            None,
+            GOOD_THRESHOLD,
             "no baseline",
             marks=pytest.mark.scenario("Baseline missing"),
         ),
-        (_evidence(baseline={"per_seed": {"0": {"accuracy": 0.5}}}), None, "seed 1"),
-        (_evidence(metrics={"per_seed": {"0": {}, "1": {}, "2": {}}}), None, "accuracy"),
-        ("{not json", None, "not valid JSON"),
-        ("", None, "not valid JSON"),
+        (_evidence(baseline={"per_seed": {"0": {"accuracy": 0.5}}}), GOOD_THRESHOLD, "seed 1"),
+        (_evidence(metrics={"per_seed": {"0": {}, "1": {}, "2": {}}}), GOOD_THRESHOLD, "accuracy"),
+        pytest.param(
+            _evidence(seeds=[0]),
+            GOOD_THRESHOLD,
+            "3 distinct seeds",
+            marks=pytest.mark.scenario("Too few distinct seeds"),
+        ),
+        (_evidence(seeds=[0, 0, 0]), GOOD_THRESHOLD, "3 distinct seeds"),
+        ("not an object", GOOD_THRESHOLD, "not an object"),
         (_evidence(), "", "metric"),
         (_evidence(), 'metric = "accuracy"\nmin_improvement = nan\n', "nan"),
-        (_evidence(), None, "PASS"),
+        (_evidence(), GOOD_THRESHOLD, "PASS"),
     ],
     ids=[
         "no-baseline",
         "missing-pair",
         "missing-metric",
-        "unparseable",
-        "empty",
+        "one-seed",
+        "repeated-seed",
+        "not-an-object",
         "empty-threshold",
         "nan-threshold",
         "control-passes",
     ],
 )
-def test_judge_fails_closed(
-    adopted: Project, tmp_path: Path, evidence: object, threshold: str | None, expect: str
-) -> None:
-    project = adopted
-    if threshold is not None:
-        project = _copy(adopted, tmp_path)
-        (project.root / "threshold.toml").write_text(threshold, encoding="utf-8")
-    path = tmp_path / "evidence.json"
-    path.write_text(evidence if isinstance(evidence, str) else json.dumps(evidence))
-    result = project.judge(str(path))
+def test_judge_fails_closed(tmp_path: Path, evidence: object, threshold: str, expect: str) -> None:
+    threshold_path = _threshold(tmp_path, threshold)
     if expect == "PASS":
-        assert result.returncode == 0, _out(result)
+        assert "min_improvement" in JUDGE.decide(evidence, threshold_path)  # type: ignore[attr-defined]
         return
+    with pytest.raises(JUDGE.CheckFailed, match=expect):  # type: ignore[attr-defined]
+        JUDGE.decide(evidence, threshold_path)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("text", ["{not json", ""])
+def test_judge_refuses_unparseable_evidence(clean_run: tuple, tmp_path: Path, text: str) -> None:  # type: ignore[type-arg]
+    source, _, evidence = clean_run
+    project = _copy(source, tmp_path)
+    (project.root / evidence).write_text(text, encoding="utf-8")
+    result = project.judge(evidence)
     assert result.returncode != 0
-    assert expect in _out(result), _out(result)
+    assert "not valid JSON" in _out(result)
+
+
+@pytest.mark.scenario("Hand-edited evidence")
+def test_judge_runs_check_evidence(clean_run: tuple, tmp_path: Path) -> None:  # type: ignore[type-arg]
+    """Batch-2 review: the judge read evidence.json directly, so edited evidence passed."""
+    source, _, evidence = clean_run
+    project = _copy(source, tmp_path)
+    path = project.root / evidence
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for seed in data["seeds"]:
+        data["metrics"]["per_seed"][str(seed)]["accuracy"] = 0.99
+    path.write_text(json.dumps(data), encoding="utf-8")
+    result = project.judge(evidence)
+    assert result.returncode != 0
+    assert "check-evidence" in _out(result)
+
+
+@pytest.mark.scenario("Threshold committed with the code")
+def test_threshold_committed_with_the_code_is_refused(adopted: Project, tmp_path: Path) -> None:
+    """Batch-2 review: threshold and code that produced the results in one commit."""
+    project = _copy(adopted, tmp_path)
+    threshold = project.root / "threshold.toml"
+    threshold.write_text(threshold.read_text(encoding="utf-8").replace("0.15", "0.14"))
+    train = project.root / "train.py"
+    train.write_text(train.read_text(encoding="utf-8") + "\n# tweak\n", encoding="utf-8")
+    project.commit_all("set the bar and tweak the model together")
+    results, evidence = project.lifecycle()
+    check = results[-1]
+    assert [r.returncode for r in results[:-1]] == [0, 0, 0, 0], [_out(r) for r in results]
+    assert check.returncode != 0
+    assert "same commit" in _out(check) and "threshold.toml" in _out(check)
+    verdict = project.judge(evidence)
+    assert verdict.returncode != 0
+    assert "same commit" in _out(verdict)
 
 
 def test_threshold_is_preregistered_in_experiment_md() -> None:
@@ -259,7 +329,14 @@ def test_threshold_is_preregistered_in_experiment_md() -> None:
     threshold = tomllib.loads((EXAMPLE / "threshold.toml").read_text(encoding="utf-8"))
     prereg = (EXAMPLE / "experiment.md").read_text(encoding="utf-8")
     assert f"`{threshold['metric']}`" in prereg
-    assert str(threshold["min_improvement"]) in prereg
+    import re
+
+    stated = [float(x) for x in re.findall(r"accuracy is\s+at least (-?[0-9.]+)", prereg)]
+    assert stated == [threshold["min_improvement"]], stated
+    seeds = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))[
+        "verify"
+    ]["seeds"]
+    assert f"**Seeds:** {', '.join(map(str, seeds))}." in prereg
 
 
 def test_readme_commands_match_the_lifecycle() -> None:

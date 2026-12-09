@@ -7,11 +7,15 @@ majority-class baseline. Runs in seconds on a laptop; needs `numpy`, `pandas` an
 
 ## Try it
 
-Copy this folder into an empty git repository, commit, and adopt the template with
-the ML kit:
+Copy this folder into an empty git repository, commit the pre-registration on its
+own first, then the rest, and adopt the template with the ML kit. `check-evidence`
+and the judge refuse results from code committed together with the pre-registration.
 
 ```bash
-git init -b main my-toy && cp -r examples/toy-experiment/. my-toy/ && cd my-toy
+git init -b main my-toy && cd my-toy
+cp ../examples/toy-experiment/experiment.md ../examples/toy-experiment/threshold.toml .
+git add -A && git commit -m "pre-register the toy experiment"
+cp -r ../examples/toy-experiment/. .
 git add -A && git commit -m "toy experiment sources"
 bash /path/to/agentic-starter/scripts/adopt.sh --with-graph .
 git add -A && git commit -m "adopt agentic-starter"

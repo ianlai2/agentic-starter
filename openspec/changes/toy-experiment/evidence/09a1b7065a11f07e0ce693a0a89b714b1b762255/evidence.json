@@ -1,0 +1,72 @@
+{
+  "baseline": {
+    "per_seed": {
+      "3": {
+        "accuracy": 0.5
+      },
+      "4": {
+        "accuracy": 0.6
+      },
+      "5": {
+        "accuracy": 0.5
+      }
+    },
+    "summary": {
+      "accuracy": {
+        "mean": 0.5333333333333333,
+        "n": 3,
+        "std": 0.05773502691896256
+      }
+    }
+  },
+  "code_sha": "09a1b7065a11f07e0ce693a0a89b714b1b762255",
+  "commands": {
+    "baseline": "python train.py --baseline --seed {seed} --out {out}",
+    "eval": "python train.py --seed {seed} --out {out}",
+    "smoke": "python train.py --smoke"
+  },
+  "config": {
+    "model": {
+      "C": 1.0,
+      "max_iter": 200
+    },
+    "split": {
+      "test_size": 0.25
+    }
+  },
+  "data_hash": "d0f9ce757386e3681cafbb1f92830870a68dc3fa829038d1ddf6ba4c2297d49b",
+  "metrics": {
+    "per_seed": {
+      "3": {
+        "accuracy": 0.8125
+      },
+      "4": {
+        "accuracy": 0.8125
+      },
+      "5": {
+        "accuracy": 0.8
+      }
+    },
+    "summary": {
+      "accuracy": {
+        "mean": 0.8083333333333332,
+        "n": 3,
+        "std": 0.007216878364870297
+      }
+    }
+  },
+  "schema_version": 1,
+  "seeds": [
+    3,
+    4,
+    5
+  ],
+  "versions": {
+    "packages": {
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.9.1"
+    },
+    "python": "3.12.3"
+  }
+}

@@ -6,7 +6,7 @@
 The template SHALL ship `examples/toy-experiment/`: hand-written sources for a small grouped-data scikit-learn experiment, with its data, `experiments/verify.toml`, a pre-registration with a machine-readable threshold, a judge script and a README. Adopted into an empty git repository with `adopt.sh --with-graph`, it SHALL pass every `verify` step and the judge.
 
 #### Scenario: Clean experiment passes end to end
-- **GIVEN** the example copied into an empty git repository, committed, and adopted with `adopt.sh --with-graph`
+- **GIVEN** the example's pre-registration (`experiment.md`, `threshold.toml`) committed on its own in an empty git repository, then the rest of the example committed, then adopted with `adopt.sh --with-graph`
 - **WHEN** doctor, launch, drive, evidence, a commit of `experiments/runs/`, check-evidence and the judge run in that order
 - **THEN** every step exits 0, and the judge reports the mean paired improvement and the threshold it met
 
@@ -24,7 +24,7 @@ The train script SHALL split by patient and check, before training, that no pati
 - **THEN** it exits non-zero, the output names the patients found in both splits, and `verify evidence` refuses because there are no complete drive results
 
 ### Requirement: The judge applies the pre-registered threshold and fails closed
-The judge SHALL read `evidence.json`, compute the mean over seeds of (candidate − baseline) for the metric named in `threshold.toml`, and fail unless that mean is at least `min_improvement`. It SHALL fail when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing or incomplete. It makes no significance claim.
+The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean over at least 3 distinct seeds of (candidate − baseline) for the metric named in `threshold.toml`, and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 3 distinct seeds, when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing or incomplete. It makes no significance claim.
 
 #### Scenario: Weak model
 - **GIVEN** the adopted example with its eval command changed to `--features noise` (noise features only) and committed
@@ -40,3 +40,21 @@ The judge SHALL read `evidence.json`, compute the mean over seeds of (candidate 
 - **GIVEN** committed evidence, and a later commit that lowers `min_improvement` in `threshold.toml`
 - **WHEN** `verify check-evidence` runs
 - **THEN** it refuses and lists `threshold.toml`, because the threshold is part of what the runs were made against
+
+#### Scenario: Too few distinct seeds
+- **GIVEN** evidence whose seeds are `[0]`, or `[0, 0, 0]`
+- **WHEN** the judge decides
+- **THEN** it fails and says at least 3 distinct seeds are needed
+
+#### Scenario: Hand-edited evidence
+- **GIVEN** committed evidence whose metrics were then edited by hand
+- **WHEN** the judge runs
+- **THEN** it exits non-zero, saying `check-evidence` refused the evidence
+
+### Requirement: The example's pre-registration comes before its code
+The example SHALL list `experiment.md` and `threshold.toml` in `preregistration`, and `experiment.md` SHALL say how the threshold was chosen. Evidence from code committed together with the pre-registration SHALL be refused by `check-evidence` and by the judge.
+
+#### Scenario: Threshold committed with the code
+- **GIVEN** the adopted example, with a commit that changes `threshold.toml` and `train.py` together
+- **WHEN** the lifecycle runs on that commit and the judge runs on its evidence
+- **THEN** every step before check-evidence exits 0, and check-evidence and the judge refuse, saying the pre-registration came in the same commit

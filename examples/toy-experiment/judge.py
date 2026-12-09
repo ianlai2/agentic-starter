@@ -2,19 +2,21 @@
 
     python judge.py experiments/runs/<code_sha>/evidence.json
 
-Reads ``threshold.toml`` (``metric``, ``min_improvement``) and passes only if the
-mean over seeds of (candidate - baseline) for that metric is at least
-``min_improvement``. Fails closed: missing baseline, missing seed pair, missing
-metric, unparseable evidence or an incomplete threshold are failures, never a
-pass. It makes no significance claim; three seeds can't support one.
+Runs ``verify check-evidence`` on the evidence first (it must match the code and
+data, and the pre-registration must have been committed before the code that
+produced it), then reads ``threshold.toml`` (``metric``, ``min_improvement``)
+and passes only if the mean over at least 3 distinct seeds of
+(candidate - baseline) for that metric is at least ``min_improvement``.
+Fails closed: evidence check-evidence refuses, fewer than 3 distinct seeds, a
+missing baseline, seed pair or metric, unparseable evidence or an incomplete
+threshold are failures, never a pass. It makes no significance claim; three
+seeds can't support one.
 
-``verify`` records; this decides. Run ``verify check-evidence`` first, so the
-evidence is known to match the code and data.
+``verify`` records; this decides. Run it from the project root.
 """
 
 from __future__ import annotations
 
-import json
 import math
 import sys
 import tomllib
@@ -23,8 +25,10 @@ from typing import Any
 
 from ml_checks.errors import CheckFailed
 from ml_checks.regression import assert_golden_metric
+from ml_checks.verify import VerifyError, check_evidence
 
 THRESHOLD = Path("threshold.toml")
+MIN_SEEDS = 3
 
 
 def load_threshold(path: Path = THRESHOLD) -> tuple[str, float]:
@@ -44,6 +48,11 @@ def load_threshold(path: Path = THRESHOLD) -> tuple[str, float]:
 
 def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
     seeds = evidence.get("seeds") or []
+    if len(set(map(str, seeds))) < MIN_SEEDS:
+        raise CheckFailed(
+            f"evidence has seeds {seeds}: at least {MIN_SEEDS} distinct seeds are needed "
+            "to judge, and a repeated seed counts once"
+        )
     candidate = (evidence.get("metrics") or {}).get("per_seed") or {}
     baseline = (evidence.get("baseline") or {}).get("per_seed") or {}
     if not seeds:
@@ -64,14 +73,11 @@ def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
     return diffs
 
 
-def judge(evidence_path: Path, threshold_path: Path = THRESHOLD) -> str:
+def decide(evidence: object, threshold_path: Path = THRESHOLD) -> str:
+    """The verdict on evidence already checked; raises CheckFailed below the bar."""
     metric, bar = load_threshold(threshold_path)
-    try:
-        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as err:
-        raise CheckFailed(f"{evidence_path} is not valid JSON evidence ({err})") from None
     if not isinstance(evidence, dict):
-        raise CheckFailed(f"{evidence_path} is not valid JSON evidence (not an object)")
+        raise CheckFailed("evidence is not valid JSON evidence (not an object)")
     diffs = paired_improvements(evidence, metric)
     mean = math.fsum(diffs) / len(diffs)
     summary = (
@@ -83,6 +89,16 @@ def judge(evidence_path: Path, threshold_path: Path = THRESHOLD) -> str:
     except CheckFailed as err:
         raise CheckFailed(f"{summary}: below the pre-registered bar. {err}") from None
     return summary
+
+
+def judge(evidence_path: Path, root: Path | None = None) -> str:
+    """check-evidence, then decide, on evidence committed in the project at ``root``."""
+    root = Path.cwd() if root is None else root
+    try:
+        evidence = check_evidence(root, evidence_path)
+    except VerifyError as err:
+        raise CheckFailed(f"check-evidence refused {evidence_path}: {err}") from None
+    return decide(evidence, root / THRESHOLD)
 
 
 def main(argv: list[str]) -> int:

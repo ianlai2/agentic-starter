@@ -67,9 +67,10 @@ def evaluate(args: argparse.Namespace, cfg: Run) -> dict[str, float]:
         model = DummyClassifier(strategy="most_frequent").fit(train[SIGNAL], train["y"])
         return {"accuracy": float(model.score(test[SIGNAL], test["y"]))}
     columns = NOISE if args.features == "noise" else SIGNAL
-    # Fit the scaler through the guard: it fails if any test row reaches .fit.
+    # Fit the scaler through the guard: it fails if any test row reaches .fit. The
+    # frame keeps read_csv's row numbers (never reset), so they are the row ids.
     scaler = fit_guard(StandardScaler(), test_ids=test.index)
-    x_train = scaler.fit_transform(train[columns])
+    x_train = scaler.fit_transform(train[columns], ids=train.index)
     assert_fit_excludes(scaler, test.index)
     model = LogisticRegression(C=cfg.model.C, max_iter=cfg.model.max_iter, random_state=args.seed)
     model.fit(x_train, train["y"])
