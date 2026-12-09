@@ -97,3 +97,8 @@ Gaps that remain:
 - Done: proposal, design (D1–D10), five spec deltas updated for the steering review, tasks rewritten; `openspec validate graph-foundation` passes.
 - Next: task 1.1.
 - Watch out: Phase 1 (`ianlai2/agentgraph` branch `terminal-runners`) isn't pushed; `experiment-graph` waits for steering's "go" with the SHA. If agentgraph isn't readable then, steering pushes `vendor-graph` to this repo to merge in.
+
+## 2026-12-09 07:20 UTC — Claude Code (agentic-starter cloud session)
+- Done: all tasks, 1.1–8.9. Three same-vendor reviews: FAIL at d3ee6dd (1 blocker), PASS at 2c1b993, PASS at 9c1ed36 (diff only); every finding fixed or documented. CI green on Linux and Windows at 929df79. Retro and metrics are in the PR #1 body.
+- Next: a cross-vendor review at the head SHA, and the user's approval, before merge. Then archive the change (`openspec-archive-change`), which moves the spec deltas into `openspec/specs/`. `experiment-graph` starts when steering sends go.
+- Watch out: `governance.py` now checks scenario markers for every finished change. Archiving moves the scenarios to `openspec/specs/`, where they stay checked. `terminal-runners` in agentgraph exists, but its CI was red at 78f7840 as of 06:59 UTC.

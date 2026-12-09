@@ -47,10 +47,10 @@ before it is checked. Push after each task.
 
 ## 7. Verification and retro
 
-- [ ] 7.1 Full suite, lint, types and `openspec validate --all` green locally and in CI on the draft PR (both OS)
+- [x] 7.1 Full suite, lint, types and `openspec validate --all` green locally and in CI on the draft PR (both OS)
 - [x] 7.2 `openspec-verify-change` against these spec deltas; record gaps in notes.md
-- [ ] 7.3 Review at the head SHA. Tonight only `claude` is available: record "same vendor (override), cross-vendor review pending" with the SHA in the PR, and don't block
-- [ ] 7.4 Retro: mine the Corrections; propose any rule or skill edits as principles; put per-phase metrics in the PR (review comments, CI failures by class, reverts, time per task)
+- [x] 7.3 Review at the head SHA. Tonight only `claude` is available: record "same vendor (override), cross-vendor review pending" with the SHA in the PR, and don't block
+- [x] 7.4 Retro: mine the Corrections; propose any rule or skill edits as principles; put per-phase metrics in the PR (review comments, CI failures by class, reverts, time per task)
 
 ## 8. Fixes from the review at d3ee6dd (FAIL)
 
