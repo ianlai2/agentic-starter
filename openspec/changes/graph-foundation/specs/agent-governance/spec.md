@@ -26,6 +26,14 @@ Corrections SHALL be logged in each change's `notes.md` under `## Corrections` a
 - **WHEN** CI runs
 - **THEN** the governance test passes
 
+### Requirement: Correction classes come from a fixed list
+Every correction class SHALL appear in `scripts/correction-classes.txt`, and CI SHALL fail on an unknown class with a message telling the agent to reuse an existing class or add the new one to that file.
+
+#### Scenario: Unknown class
+- **GIVEN** a correction tagged `[leak]` when the list has `leakage` but not `leak`
+- **WHEN** CI runs
+- **THEN** the governance test fails and says to reuse an existing class or add `leak` to `scripts/correction-classes.txt`
+
 ### Requirement: Different-vendor review
 AGENTS.md SHALL require that the final review of a change is done by a model from a different vendor than the one that implemented it, recorded in the PR as vendor, verdict (PASS or FAIL) and head SHA.
 

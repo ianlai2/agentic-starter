@@ -69,14 +69,27 @@ stay in this template's `tests/` and run in its CI.
 
 | Step | What it does | Fails when |
 |---|---|---|
-| `doctor` | Checks the environment: git tree clean, seeds configured, data hash recordable, required packages and devices present | Anything is missing, and it names the fix |
-| `launch` | Runs the smoke target from `verify.toml` | Non-zero exit or timeout |
-| `drive` | Runs the eval command for N≥3 seeds | Any seed fails |
-| `evidence` | Writes `experiments/runs/<sha>/evidence.json` (metrics per seed, mean and spread, config, data hash, seeds, git SHA, command, versions) | Any field is missing, or the SHA doesn't match `HEAD` |
+| `doctor` | Checks the environment: git tree clean, seeds configured (at least 3), data hash recordable, required packages present | Anything is missing, and it names the fix |
+| `launch` | Runs the smoke command from `verify.toml`, with `launch_timeout` seconds (default 120) | Non-zero exit or timeout |
+| `drive` | Runs the eval command once per seed, and the optional `baseline` command on the same seeds | Any seed fails |
+| `evidence` | Writes `experiments/runs/<code_sha>/evidence.json` | Any field is missing, or the code changed since `code_sha` (see below) |
 | `cleanup` | Removes temporary outputs listed in `verify.toml` | — |
 
-The thresholds and significance comparison against the baseline belong to the
-verifier node in `experiment-graph`. Here, `evidence` records what that node needs.
+**What `evidence.json` holds:**
+- `schema_version` (starting at 1)
+- `code_sha`: the commit the runs were made from (a clean tree is required, so it is exact)
+- metrics per seed, with their mean and standard deviation
+- paired per-seed baseline metrics, when `baseline` is configured
+- the resolved config, the data hash, the seeds, the exact commands and package versions
+
+**Evidence and `HEAD`.** Committing `evidence.json` moves `HEAD`, so evidence
+can't be required to sit at `HEAD`. Instead, evidence is valid at a later
+`HEAD` only if `git diff --name-only <code_sha>..HEAD` lists nothing outside
+`experiments/runs/`. The same rule is exposed as `verify check-evidence`, for
+the verifier node in `experiment-graph` to use.
+
+The thresholds and significance tests against the baseline belong to that
+verifier node. Here, `evidence` only records what it needs.
 
 ### D4. The rule → enforcement table is checked by CI
 
@@ -92,6 +105,12 @@ classes across active and archived changes. A template test fails when a class
 appears twice or more with no row for it in the enforcement table. That turns
 the procedure into a CI failure that names the fix ("add a check for class X and
 a table row").
+
+Correction classes come from a fixed list in `scripts/correction-classes.txt`,
+one class per line, each with a short description. An entry with an unknown
+class fails the test with "reuse an existing class or add this one to
+scripts/correction-classes.txt". Without a fixed list, synonyms would slip past
+the twice rule.
 
 ### D6. Template tooling
 
@@ -111,6 +130,55 @@ In this change the rule is documentation plus a PR-template checkbox
 code gate in `experiment-graph` (`_validate`, with an `--allow-same-vendor`
 override).
 
+### D8. How the preprocessing-leakage check works, and what it can't see
+
+A scaler fitted before the split can't be detected from the model's outputs.
+The kit detects it by watching the fit instead:
+
+- `fit_guard(estimator, test_ids)` wraps any object with a `.fit` (sklearn
+  transformers, pipelines, or anything with that method). It records the row
+  ids of each `X` passed to `.fit` and `.fit_transform`, read from a pandas
+  index or an explicit `ids=` argument. It fails if those ids intersect the
+  declared test ids, and the failure lists the overlapping ids.
+- `assert_fit_excludes(estimator, test_ids)` checks a guard after the fact,
+  for use in tests.
+
+**What it can't catch**, stated in the kit's README and docstrings so a pass
+isn't read as proof of no leakage:
+- statistics computed by hand outside a `.fit` call (for example `X.mean()`
+  on the full data)
+- arrays that carry no row ids, unless the caller passes `ids=`
+- leakage through feature engineering that uses labels or future data. The
+  temporal and group checks cover some of this, not all.
+- leakage that happens before the data reaches the guarded estimator (for
+  example in an upstream pipeline that isn't wrapped)
+
+### D9. Windows and symlinks
+
+The user's PC is Windows with Git Bash. A Windows checkout without symlink
+support turns the `.claude/skills/*` symlinks into short text files, and
+Claude Code can't load those skills.
+
+- `adopt.sh` checks whether the target supports symlinks: it creates one in a
+  temp dir and reads it back. If it doesn't, it copies the skill folders into
+  `.claude/skills/` instead of linking them. This holds with and without
+  `--with-graph`, and for the `.claude` links OpenSpec makes, which it replaces
+  with copies after `openspec init`.
+- CI runs `tests/test_adopt.py` on `ubuntu-latest` and `windows-latest` (in
+  Git Bash).
+- A test asserts that the installed `.claude/skills/*/SKILL.md` files are
+  readable regular files, or symlinks that resolve, with valid frontmatter.
+- The template repo itself keeps its symlinks. The README tells Windows users
+  to clone with `core.symlinks=true`, or to run `adopt.sh` on their checkout,
+  which repairs the links.
+
+### D10. Lazy imports in the kit
+
+Each check module imports its heavy dependency (pandera, jaxtyping, beartype,
+pydantic) inside the module, not in `ml_checks/__init__.py`. That way
+`from ml_checks.leakage import ...` works with only numpy and pandas installed.
+A test imports each module in a subprocess with the other dependencies hidden.
+
 ## Risks / Trade-offs
 
 - **The template now has Python dev tooling.** It's needed for its CI and the
@@ -121,6 +189,9 @@ override).
 - **The schema fork drifts from upstream `spec-driven`.** `openspec update`
   doesn't touch project schemas. A template test diffs the fork against
   upstream, ignoring the added artifact, and fails on unexpected drift.
+- **The determinism helper is exact by default.** GPU runs are often not
+  bit-exact, so `assert_deterministic` takes `atol`/`rtol`, and the evidence
+  records the tolerance used.
 - **Riskiest assumption:** each check fires on the realistic mistake it targets
   (for example, leakage through a scaler fit before the split). The `Proven by`
   tests exist to check exactly that. If a check can't be made to fail on a

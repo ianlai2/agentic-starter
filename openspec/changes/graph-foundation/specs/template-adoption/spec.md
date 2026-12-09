@@ -36,3 +36,15 @@ Running `adopt.sh --with-graph` SHALL add the ML check kit (`ml_checks/`), the e
 - **WHEN** `adopt.sh --with-graph <repo>` runs
 - **THEN** each of those files is byte-for-byte unchanged
 - **AND** the output names each skipped file and the template path to merge from
+
+### Requirement: Skills work where symlinks are unavailable
+When the target does not support symlinks (for example a Windows checkout), `adopt.sh` SHALL install `.claude/skills/*` as copied folders, so every installed `SKILL.md` is a readable regular file.
+
+#### Scenario: Adopt on a filesystem without symlinks
+- **GIVEN** a target where creating a symlink fails or yields a plain text file
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** `.claude/skills/verify-experiment/SKILL.md` and each `.claude/skills/openspec-*/SKILL.md` is a regular file whose frontmatter has `name` and `description`
+
+#### Scenario: Adopt on Windows in CI
+- **WHEN** the adopt tests run on `windows-latest` under Git Bash
+- **THEN** they pass

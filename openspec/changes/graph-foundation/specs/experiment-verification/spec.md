@@ -19,17 +19,38 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** it exits non-zero and says at least 3 seeds are required
 
 ### Requirement: Evidence record
-`evidence` SHALL write `experiments/runs/<git-sha>/evidence.json` containing per-seed metrics, their mean and standard deviation, the resolved config, a data hash, the seeds, the git SHA, the exact commands and package versions, and SHALL refuse to write if the SHA is not the current `HEAD` or any field is missing.
+`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. It SHALL refuse to write if any field is missing.
 
 #### Scenario: Complete evidence
 - **GIVEN** a clean tree at commit `abc123` and a successful `drive` over 3 seeds
 - **WHEN** `evidence` runs
-- **THEN** `experiments/runs/abc123/evidence.json` exists, validates against the evidence schema and has `git_sha` equal to `abc123`
+- **THEN** `experiments/runs/abc123/evidence.json` exists, validates against the evidence schema and has `code_sha` equal to `abc123`
 
-#### Scenario: Stale evidence
-- **GIVEN** `drive` results recorded at an older commit
-- **WHEN** `evidence` runs at a newer `HEAD`
-- **THEN** it refuses and says the runs must be repeated at the current SHA
+#### Scenario: Baseline recorded on the same seeds
+- **GIVEN** `verify.toml` defines a `baseline` command and seeds 0, 1 and 2
+- **WHEN** `drive` and then `evidence` run
+- **THEN** the evidence holds baseline metrics for seeds 0, 1 and 2, paired with the candidate's
+
+### Requirement: Evidence stays valid only while the code is unchanged
+Evidence SHALL be accepted at a later `HEAD` only if `git diff --name-only <code_sha>..HEAD` lists nothing outside `experiments/runs/`, and `verify check-evidence` SHALL apply this rule.
+
+#### Scenario: Evidence committed on top of the code
+- **GIVEN** runs made at `abc123` and a later commit that adds only `experiments/runs/abc123/evidence.json`
+- **WHEN** `verify check-evidence` runs at the new `HEAD`
+- **THEN** it accepts the evidence
+
+#### Scenario: Code changed after the runs
+- **GIVEN** runs made at `abc123` and a later commit that changes `src/train.py`
+- **WHEN** `verify check-evidence` runs at the new `HEAD`
+- **THEN** it refuses, lists `src/train.py`, and says the runs must be repeated
+
+### Requirement: Smoke run is bounded
+`launch` SHALL stop the smoke command after `launch_timeout` seconds from `verify.toml` (default 120) and report a timeout failure.
+
+#### Scenario: Smoke run hangs
+- **GIVEN** a smoke command that never exits and `launch_timeout = 2`
+- **WHEN** `launch` runs
+- **THEN** it exits non-zero within a few seconds of the timeout and says the smoke run timed out
 
 ### Requirement: Pre-registration before tasks
 In a project using the `ml-experiment` schema, a change SHALL have an `experiment.md` stating hypothesis, primary metric, baseline, success threshold, seeds and compute budget before OpenSpec reports its tasks artifact as ready.

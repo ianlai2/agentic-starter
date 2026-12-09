@@ -15,12 +15,12 @@ Each check in `ml_checks` SHALL have a self-test in the template that seeds the 
 - **AND** a meta-test fails if any public check has no such test
 
 ### Requirement: Leakage checks
-The kit SHALL detect train/test leakage by row overlap (exact or by key columns), by group overlap for grouped splits, by time ordering for temporal splits, and by preprocessing fitted on data that includes the test split.
+The kit SHALL detect train/test leakage by row overlap (exact or by key columns), by group overlap for grouped splits, by time ordering for temporal splits, and by preprocessing fitted on data that includes the test split. Preprocessing leakage SHALL be detected with a fit guard that records the row ids passed to `.fit`/`.fit_transform`, and the kit SHALL document what the guard cannot detect.
 
 #### Scenario: Scaler fitted before the split
-- **GIVEN** a pipeline that fits a scaler on the full dataset and then splits
-- **WHEN** the preprocessing-leakage check runs
-- **THEN** it fails and names the test rows the fitted statistics depended on
+- **GIVEN** a scaler wrapped in the fit guard with the declared test ids, fitted on the full dataset before the split
+- **WHEN** the fit guard checks the fit
+- **THEN** it fails and lists the test row ids that were passed to `.fit`
 
 #### Scenario: Patient appears in train and test
 - **GIVEN** a grouped split where one group id is in both train and test
@@ -48,7 +48,20 @@ The kit SHALL provide a golden-metric test helper (fails when a metric drifts be
 - **WHEN** the determinism helper runs it twice with the same seed
 - **THEN** it fails and reports the first differing output
 
+#### Scenario: Non-bit-exact but within tolerance
+- **GIVEN** two runs whose outputs differ by 1e-7 and `atol=1e-6`
+- **WHEN** the determinism helper compares them
+- **THEN** it passes, and with the default exact comparison it fails
+
 #### Scenario: Metric regression
 - **GIVEN** a golden value of 0.910 with tolerance 0.005
 - **WHEN** the measured metric is 0.880
 - **THEN** the golden-metric helper fails and prints both values and the tolerance
+
+### Requirement: Checks load only what they need
+Each `ml_checks` module SHALL import only its own heavy dependency, so the leakage checks work with numpy and pandas alone.
+
+#### Scenario: Leakage checks without the optional libraries
+- **GIVEN** an environment where pandera, jaxtyping, beartype and pydantic cannot be imported
+- **WHEN** `ml_checks.leakage` is imported and its checks run
+- **THEN** they work without error

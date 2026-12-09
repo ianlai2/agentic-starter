@@ -1,12 +1,27 @@
 # Notes: graph-foundation
 
+## Approvals
+
+- 2026-12-09: the user typed "go" in this session (agentic-starter cloud session) and attached `ianlai2/agentgraph` read-only.
+- 2026-12-09: steering review APPROVED at `38a35b6`, with 3 required changes and 6 suggestions (comment on PR #1). Steering says the user made it project manager while they're away (about 8 hours). **The user's own approval of PR #1 is still outstanding; the user decides the merge.**
+
 ## Corrections
 
-<!-- One line per correction: - [class] what happened → what fixed it -->
+<!-- One line per correction: - [class] what happened → what fixed it. Classes: scripts/correction-classes.txt -->
+- [platform] Template shipped `.claude/skills/*` as symlinks; on the user's Windows/Git Bash checkout they arrive as small text files and skills don't load (steering review) → adopt.sh copies when symlinks are unsupported; adopt tests run on windows-latest (D9, task 1.5)
+- [spec-contradiction] Spec required evidence at `HEAD`, but committing evidence moves `HEAD` (steering review) → evidence records `code_sha`; valid while the diff since then touches only `experiments/runs/` (D3)
+- [unstated-mechanism] Preprocessing-leakage check had no stated detection mechanism (steering review) → fit guard recording row ids passed to `.fit`, limits documented (D8)
+
+## Decisions made while user away
+
+- ML rules: `ml-experiment` schema with a required pre-registration artifact, installed only by `--with-graph` (D1); the template's own config stays language-agnostic. Steering confirmed.
+- `adopt.sh --with-graph` without `graph/`: notice on stderr, install the kit, exit 0. No `--require-graph` for now. Steering confirmed.
+- Took all 6 steering suggestions: optional `baseline` command, `schema_version`, determinism tolerance, `launch_timeout`, fixed correction-class list, lazy imports.
+- Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Handoffs
 
 ## 2026-12-09 — Claude Code (agentic-starter cloud session)
-- Done: proposal, design, four spec deltas and tasks written; `openspec validate graph-foundation` passes. No code yet.
-- Next: steering review and user approval of this proposal, then task 1.1.
-- Watch out: Phase 1 (`ianlai2/agentgraph` branch `terminal-runners`) is not on GitHub; only `main` at `9df26ec` exists. Phase 2's `experiment-graph` change is blocked on it. This change is not.
+- Done: proposal, design (D1–D10), five spec deltas updated for the steering review, tasks rewritten; `openspec validate graph-foundation` passes.
+- Next: task 1.1.
+- Watch out: Phase 1 (`ianlai2/agentgraph` branch `terminal-runners`) isn't pushed; `experiment-graph` waits for steering's "go" with the SHA. If agentgraph isn't readable then, steering pushes `vendor-graph` to this repo to merge in.
