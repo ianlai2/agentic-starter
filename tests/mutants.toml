@@ -248,3 +248,31 @@ file = "tests/graph/test_experiment_graph.py"
 find = '        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))'
 replace = "        await asyncio.sleep(2.0)"
 test = "tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock"
+
+[[mutant]]
+name = "the gate re-runs the baseline in the implementer's checkout (gate-trusts-agent, 1st)"
+file = "experiment_graph/gates.py"
+find = '            "--base", str(trusted), "--evidence"'
+replace = '            "--base", str(checkout), "--evidence"'
+test = "tests/graph/test_gate_reads.py::test_a_run_reads_nothing_an_implementer_wrote"
+
+[[mutant]]
+name = "the scoring paths are read from the handoff, not the base (gate-trusts-agent, 2nd)"
+file = "experiment_graph/gates.py"
+find = "            declared = declared_protected(self.repo, base)"
+replace = "            declared = declared_protected(self.repo, sha)"
+test = "tests/graph/test_gate_reads.py::test_a_run_reads_nothing_an_implementer_wrote"
+
+[[mutant]]
+name = "the gate's Python can import from the checkout (gate-trusts-agent, 3rd)"
+file = "experiment_graph/gates.py"
+find = '    return [python, "-P", "-m", module, *args], env'
+replace = '    return [python, "-m", module, *args], env'
+test = "tests/graph/test_gate_reads.py::test_a_run_reads_nothing_an_implementer_wrote"
+
+[[mutant]]
+name = "a new read site goes unlisted"
+file = "experiment_graph/gates.py"
+find = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))"
+replace = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))\n        (checkout / \"notes.txt\").read_bytes() if False else None"
+test = "tests/graph/test_gate_reads.py::test_every_read_site_says_where_its_input_comes_from"

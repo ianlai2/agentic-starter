@@ -1,0 +1,257 @@
+"""What the gates, the judge and the job read, listed from the code and checked in a run.
+
+`gate-trusts-agent` has happened three times (the baseline read from the candidate's
+checkout, the candidate scored by code it could change, a module planted beside the
+scoring script) and a fourth in routing (graph-self-tuning). So this is the check: every
+place `experiment_graph` reads a file, a git object or a database, or starts a process,
+is listed in SOURCES with what makes it safe from the implementer; a new read site fails
+until someone says where its input comes from. A scripted end-to-end run then shows the
+list holds: with an audit hook on, nothing the gate process reads or launches lies in a
+checkout an implementer wrote, except the evidence file the trusted kit wrote there.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import sys
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_experiment_graph import (  # type: ignore[import-not-found]  # a sibling test module
+    _approve_when_asked,
+    _tune,
+    cooperative,
+    copy_project,
+    implement,
+    run_graph,
+)
+from toy_helpers import Project, adopt_toy
+
+from experiment_graph import gates
+
+PACKAGE = Path(gates.__file__).parent
+
+# Each read site in experiment_graph/ ("module.function: kind") and why the implementer
+# can't have written what it reads. The runtime test below checks the claims that a run
+# can show; the rest are checked where the claim is made (named test).
+SOURCES = {
+    "bind._committed_preregistration: read_text": "the approved base's checkout (--base)",
+    "bind.main: read_text": "evidence the trusted kit wrote; bind compares it, re-run at the base",
+    "gates.ExperimentJob.run: process": "the job runs the candidate by design; via trusted_python",
+    "gates.VerifierGate._gate: process": "check-evidence and bind via trusted_python",
+    "gates._exists: git cat-file": "git objects at the approved base",
+    "gates._git: process": "git itself, with fixed arguments",
+    "gates._tree: git ls-tree": "modes and names of a commit's tree, no file content",
+    "gates._unprotected_imports: git show": "the protected scripts at the approved base",
+    "gates.declared_protected: git show": "experiments/verify.toml at the approved base",
+    "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
+    "gates.protected_changes: git diff": "names that differ, base to handoff; no content",
+    "gates.shadowing_additions: git diff": "names and modes the handoff adds; no content",
+    "reflect._connect: sqlite3.connect": "the registry, read-only; reflect only proposes",
+    "registry.Registry._connect: sqlite3.connect": "the registry, outside the project",
+}
+
+GIT_READS = ("show", "cat-file", "ls-tree", "diff")
+
+
+def read_sites(source: str, module: str) -> set[str]:
+    """`module.function: kind` for each read or process start in `source`."""
+    found: set[str] = set()
+
+    def visit(node: ast.AST, stack: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                visit(child, [*stack, child.name])
+                continue
+            if isinstance(child, ast.Call):
+                kind = _kind(child)
+                if kind:
+                    found.add(f"{module}.{'.'.join(stack) or '<module>'}: {kind}")
+            visit(child, stack)
+
+    visit(ast.parse(source), [])
+    return found
+
+
+def _kind(call: ast.Call) -> str | None:
+    f = call.func
+    name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+    owner = getattr(getattr(f, "value", None), "id", "")
+    if name in ("read_text", "read_bytes"):
+        return name
+    if name == "open" and not owner:
+        return "open"
+    if (owner, name) in (("sqlite3", "connect"), ("json", "load"), ("tomllib", "load")):
+        return f"{owner}.{name}"
+    if name == "_git" and len(call.args) > 1 and isinstance(call.args[1], ast.Constant):
+        verb = call.args[1].value
+        return f"git {verb}" if verb in GIT_READS else None
+    if name in ("run_tree", "Popen") or (owner, name) in (("subprocess", "run"), ("os", "system")):
+        return "process"
+    return None
+
+
+def all_read_sites() -> set[str]:
+    return {
+        site
+        for path in sorted(PACKAGE.glob("*.py"))
+        for site in read_sites(path.read_text(encoding="utf-8"), path.stem)
+    }
+
+
+def test_every_read_site_says_where_its_input_comes_from() -> None:
+    sites = all_read_sites()
+    unlisted = sorted(sites - set(SOURCES))
+    stale = sorted(set(SOURCES) - sites)
+    assert not unlisted, (
+        f"read sites with no entry in SOURCES: {unlisted}. Say what makes each input safe "
+        "from the implementer, or read it from the approved base instead"
+    )
+    assert not stale, f"SOURCES lists read sites the code no longer has: {stale}"
+
+
+def test_git_content_reads_name_the_approved_base() -> None:
+    """`git show` and `git cat-file` read file content: the revision is always `base`."""
+    wrong = []
+    for path in sorted(PACKAGE.glob("*.py")):
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(call, ast.Call)
+                and getattr(call.func, "id", "") == "_git"
+                and len(call.args) > 2
+                and isinstance(call.args[1], ast.Constant)
+                and call.args[1].value in ("show", "cat-file")
+            ):
+                rev = call.args[-1]
+                head = rev.values[0] if isinstance(rev, ast.JoinedStr) and rev.values else None
+                name = getattr(getattr(head, "value", None), "id", None)
+                if name != "base":
+                    wrong.append(f"{path.name}:{call.lineno}")
+    assert not wrong, f"git content read at a revision other than `base`: {wrong}"
+
+
+# --- runtime ---------------------------------------------------------------------------
+
+
+@dataclass
+class Audit:
+    on: bool = False
+    opens: list[str] = field(default_factory=list)
+    procs: list[tuple[list[str], str, dict[str, str]]] = field(default_factory=list)
+    dbs: list[str] = field(default_factory=list)
+    agent: threading.local = field(default_factory=threading.local)
+
+
+AUDIT = Audit()
+
+
+def _hook(event: str, args: tuple[Any, ...]) -> None:
+    if not AUDIT.on or getattr(AUDIT.agent, "inside", False):
+        return
+    if event == "open" and isinstance(args[0], str | os.PathLike):
+        mode = args[1] if isinstance(args[1], str) else "r"
+        if not set(mode) & set("wax+") and os.path.isfile(args[0]):  # file content read
+            AUDIT.opens.append(os.path.abspath(os.fspath(args[0])))
+    elif event == "subprocess.Popen":
+        argv = [os.fspath(a) for a in (args[1] or [])]
+        AUDIT.procs.append((argv, os.fspath(args[2] or os.getcwd()), dict(args[3] or {})))
+    elif event == "sqlite3.connect":
+        AUDIT.dbs.append(str(args[0]))
+
+
+sys.addaudithook(_hook)
+
+
+def as_agent(fn: Any) -> Any:
+    """Run a scripted agent outside the audit: what an agent reads isn't the gate's."""
+
+    def wrapped(*a: Any, **kw: Any) -> Any:
+        AUDIT.agent.inside = True
+        try:
+            return fn(*a, **kw)
+        finally:
+            AUDIT.agent.inside = False
+
+    return wrapped
+
+
+def implementer_wrote(project: Path, base: str, path: str) -> bool:
+    """A path in a checkout whose content an implementer chose: any checkout under
+    .worktrees except the gate's checkout of the approved base."""
+    try:
+        rel = Path(path).resolve().relative_to((project / ".worktrees").resolve())
+    except ValueError:
+        return False
+    checkout = project / ".worktrees" / rel.parts[0] if rel.parts else None
+    return checkout is not None and checkout.is_dir() and rel.parts[0] != f"gate-{base[:12]}"
+
+
+def violations(project: Path, base: str, audit: Audit) -> list[str]:
+    """What the run read or launched that an implementer could have written."""
+    found = []
+    for path in audit.opens:
+        evidence = Path(path).parent.parent.name == "runs" and path.endswith("evidence.json")
+        if implementer_wrote(project, base, path) and not evidence:
+            found.append(f"read {path}")
+    for argv, cwd, env in audit.procs:
+        if Path(argv[0]).name.startswith("python") or argv[0] == sys.executable:
+            if argv[1:2] != ["-P"]:
+                found.append(f"python without -P: {argv[:4]}")
+            if implementer_wrote(project, base, cwd) or Path(cwd).resolve() != project.resolve():
+                found.append(f"python started in {cwd}")
+            for entry in env.get("PYTHONPATH", "").split(os.pathsep):
+                if entry and implementer_wrote(project, base, entry):
+                    found.append(f"PYTHONPATH has {entry}")
+            if "--base" in argv:
+                b = argv[argv.index("--base") + 1]
+                if implementer_wrote(project, base, b):
+                    found.append(f"bind's --base is {b}")
+        if argv[:1] == ["git"] and {"show", "cat-file"} & set(argv):
+            rev = argv[-1].split(":", 1)[0]
+            if rev != base:
+                found.append(f"git {' '.join(argv[3:])} reads a revision other than the base")
+    found += [
+        f"database {d}" for d in audit.dbs if Path(d).resolve().is_relative_to(project.resolve())
+    ]
+    return found
+
+
+@pytest.fixture(scope="module")
+def toy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
+    yield adopt_toy(tmp_path_factory.mktemp("reads-toy"))
+
+
+@pytest.fixture
+def audited() -> Iterator[Audit]:
+    AUDIT.opens.clear()
+    AUDIT.procs.clear()
+    AUDIT.dbs.clear()
+    try:
+        yield AUDIT
+    finally:
+        AUDIT.on = False
+
+
+@pytest.mark.scenario("Nothing a gate reads is the implementer's")
+def test_a_run_reads_nothing_an_implementer_wrote(
+    toy: Project, tmp_path: Path, audited: Audit
+) -> None:
+    """A clean scripted run, start to PASS, under the audit hook: what the gates and the
+    job read and launch (not what the scripted agents do) checked against the rules."""
+    project = copy_project(toy, tmp_path / "p")
+    agents = {k: as_agent(v) for k, v in cooperative(implementer=implement(_tune)).items()}
+    audited.on = True
+    try:
+        run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    finally:
+        audited.on = False
+    assert run.result.startswith("PASS"), run.result
+    base = json.loads(run.artifact("approval") or "{}")["base"]
+    assert audited.procs and audited.opens and audited.dbs, "the audit saw nothing"
+    assert violations(project.root, base, audited) == []

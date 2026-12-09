@@ -30,6 +30,7 @@
 - [gate-trusts-agent] Finding 5: the `preregistration` files (the kit's under `openspec/changes/<id>/`) weren't protected, and a protected script could import an unprotected local module → `declared_protected` adds every `preregistration` file, refuses an entry missing at the base (and a directory without `/`, a file with one), and refuses a protected script that imports an unprotected local module; `test_every_preregistration_file_is_protected`, `test_a_protected_entry_missing_at_the_base_is_refused`, `test_a_file_entry_spelled_as_a_directory_is_refused`, `test_a_protected_script_importing_an_unprotected_local_module_is_refused`.
 - [masked-failure] Finding 7: `bind` compared only the first fenced toml block of a Markdown pre-registration → exactly one is required; `test_a_markdown_preregistration_needs_exactly_one_toml_block`.
 - [nondeterminism] Three graph tests (`test_implementer_waits_for_human_approval`, `test_approval_must_come_from_the_human`, `test_changed_preregistration_needs_new_approval`) waited `asyncio.sleep(2.0)` and then cancelled, so on a slow machine they could pass before the gate ever ran (steering, row F4; the cross-vendor review of PR 3 found the same) → they wait until the gate has asked the human and nothing is pending, assert no message reached the implementer, then cancel (`_cancel_once_waiting_for_the_human`); every other wait in `tests/` goes through `tests/waits.py` (bounded by polls, fails naming the state) or a subprocess timeout; `tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock` fails on any other sleep or clock read in a test.
+- [gate-trusts-agent] Fourth occurrence, steering's order A1 (task 7.2): each earlier occurrence (the baseline re-run where the implementer could edit it, the candidate scored by implementer-writable code, a module planted in the checkout shadowing the gate's imports) was fixed where it was found, and nothing checked the gates' inputs as a whole → `tests/graph/test_gate_reads.py`: every read or process start in `experiment_graph/` must have an entry in `SOURCES` saying why the implementer can't have written its input (`test_every_read_site_says_where_its_input_comes_from`); every `git show`/`git cat-file` names the approved base (`test_git_content_reads_name_the_approved_base`); and a clean scripted run under an audit hook may not open, import from, start Python without `-P` in, or point `bind --base` at any checkout an implementer wrote (`test_a_run_reads_nothing_an_implementer_wrote`). The routing reward's inputs (the fourth past occurrence) live on graph-self-tuning and are added there.
 
 ## Proofs that checks fail
 
@@ -72,6 +73,23 @@ Two end-to-end tests had to change, because finding 5 closes the path they used 
 ```
 
 The three 2-second waits, and the human-approval poll that now goes through `waits.until`. The kit's real-clock waits in `tests/kit/test_verify.py` were swept the same way (a subprocess `timeout`, `proc.wait(timeout=...)`, `waits.until_sync`). The mutant "a test waits for time instead of for a state" keeps this proof in CI.
+
+### Gate-input inventory (gate-trusts-agent, task 7.2)
+
+Each past mistake put back in `experiment_graph/gates.py`, one at a time, against the new tests (local, Linux; temp paths shortened):
+
+```
+baseline re-run in the implementer's checkout ("--base", str(checkout)):
+  assert ["bind's --base is <tmp>/p/.worktrees/gate-0fc123ab25d7"] == []
+scoring paths read from the handoff, not the base (declared_protected(self.repo, sha)):
+  'git show 65b76095...:experiments/verify.toml reads a revision other than the base' (+36 more)
+gate's Python can import from the checkout (no -P):
+  "python without -P: ['<venv>/bin/python', '-m', 'ml_checks.verify', 'doctor']" (+5 more)
+a read added without saying where its input comes from:
+  read sites with no entry in SOURCES: ['gates.judge: read_bytes']. Say what makes each input safe from the implementer, or read it from the approved base instead
+```
+
+The first version of the audit missed the baseline case: it counted only files inside an implementer checkout, not the checkout directory itself passed as `--base`. The four are now mutants in `tests/mutants.toml`. Row in AGENTS.md updated.
 
 ## Decisions made while user away
 
@@ -190,3 +208,8 @@ result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experim
 - Done: steering's seven findings on this PR (tasks 8.1–8.7) with batch-5 item 10, each test seen failing first, 11 mutants added and 3 updated; the stack rebased onto main with the MIT license; CI runs less (cost controls with a guard test).
 - Next (steering's order A, then B): (A1) task 7.2, a test that lists every file and database the gates, the judge and the routing reward read, from the code, and fails if an implementer worktree can write one, shown failing on the four past occurrences (baseline, candidate scoring, routing rewards, import shadowing); (A2) the three `asyncio.sleep(2.0)` in `tests/graph/test_experiment_graph.py` become waits on the gate's message to the human, through one bounded wait helper, plus an AST rule over `tests/` that fails on any other sleep or clock read, shown failing on those three. Then (B) Windows on every PR push again: drop the draft gate and the full-ci label, decide changed files from `PR_BASE...PR_HEAD` and by extension, and make the guard test parse the YAML.
 - Watch out: `tests/mutants.toml` conflicts on every restack; rebuild it from the branch's own list plus the base branch's changes (never keep both sides by hand: one bad merge kept a removed entry and left empty blocks).
+
+## 2026-12-09 — Claude Code (agentic-starter cloud session), order A on this change
+- Done: A2 (no sleeps or clock reads in tests, task 8.8) and A1 (task 7.2, the gate-input inventory in `tests/graph/test_gate_reads.py`, shown failing on the baseline, candidate-scoring and import-shadowing occurrences, four mutants).
+- Next: on graph-self-tuning, extend the inventory to the routing and ablation reward reads (the routing-rewards occurrence), restack, one push of the stack, then steering's order B (CI: Windows on every PR push, no draft gate or `full-ci` label, changed files from `PR_BASE...PR_HEAD` by extension, guard test parses the YAML).
+- Watch out: the audit hook in `test_gate_reads.py` sees only what this process and its Python children do through `open`, `subprocess.Popen` and `sqlite3.connect`; reads inside a non-Python child (git aside, which is checked by its arguments) aren't seen.
