@@ -222,10 +222,12 @@ The graph tunes itself from `data/runs.db`, and never by loosening a gate:
 
 - `python -m experiment_graph.metrics --runs data/runs.db [--json]`: calls,
   refusals, tokens, wall time and gate pass rate per role and runner.
-- `experiment_graph.routing` picks the next run's implementer from
-  `experiments/routing.toml`, learning only from the gate's code-made result. The
-  verifier is always another vendor, chosen by rule, never learned. Each plan is
-  recorded in `runs.db`.
+- `experiment_graph.routing` (a library your launcher calls: `plan`, `record`,
+  `factory`; no CLI) picks the next run's implementer from
+  `experiments/routing.toml`, learning only from the gate's code-made result over the
+  runs it planned. A planned run that never finished counts as a failure. The
+  verifier is always another vendor, chosen by rule, never learned. Each run gets
+  exactly one plan, recorded in `runs.db`.
 - `python -m experiment_graph.ablate --runs data/runs.db` compares runs with a
   component switched off (an ablation arm in the routing plan) against normal runs,
   and only proposes an OpenSpec change. Schedule it yourself if you want it weekly.

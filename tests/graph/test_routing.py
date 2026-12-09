@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from runs_fixture import FakeRun, write_runs
+from runs_fixture import FakeRun, write_planned, write_runs
 from test_experiment_graph import (
     Agent,
     _approve_when_asked,
@@ -106,20 +106,77 @@ def test_empty_and_unparseable_config(tmp_path: Path) -> None:
 @pytest.mark.scenario("Reward ignores agent verdicts")
 def test_reward_ignores_agent_verdicts(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(db, [FakeRun(implementer=("A", "a1"), gate="fail", agent_verdict="pass")] * 3)
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="fail", agent_verdict="pass")] * 3)
     assert routing.rewards(db) == {("A", "a1"): (0, 3)}
 
 
 def test_unreached_verifier_counts_as_a_failure(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(db, [FakeRun(implementer=("A", "a1"), gate=None), FakeRun(implementer=("A", "a1"))])
+    write_planned(
+        db, [FakeRun(implementer=("A", "a1"), gate=None), FakeRun(implementer=("A", "a1"))]
+    )
     assert routing.rewards(db) == {("A", "a1"): (1, 1)}
+
+
+@pytest.mark.scenario("Unfinished runs count as failures")
+def test_unfinished_planned_runs_count_as_failures(tmp_path: Path) -> None:
+    """Review blocker 2: budget spent, a dead letter or the watchdog stops a run before
+    the finisher; it is still a run the implementer didn't pass."""
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate=None, finished=False)] * 4)
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass", finished=False)])
+    write_planned(db, [FakeRun(implementer=("A", "a1"))])
+    assert routing.rewards(db) == {("A", "a1"): (1, 5)}
+
+
+def test_the_reward_goes_to_the_planned_implementer_not_the_reported_one(tmp_path: Path) -> None:
+    """A runner reporting another vendor or model can't move the reward."""
+    db = tmp_path / "runs.db"
+    (run_id,) = write_runs(db, [FakeRun(implementer=("B", "None"))])
+    roles = {r: routing.Choice("A", "a1", "test") for r in routing.ROLES}
+    routing.record(db, run_id, routing.Plan(roles, 0))
+    write_runs(db, [FakeRun(implementer=("A", "a1"))])  # never planned: not counted
+    assert routing.rewards(db) == {("A", "a1"): (1, 0)}
+
+
+def test_gate_pass_with_an_agent_fail_is_a_pass(tmp_path: Path) -> None:
+    """The reward is the gate's result, which code computes; the agent's word can't
+    lower it any more than raise it."""
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass", agent_verdict="fail")])
+    assert routing.rewards(db) == {("A", "a1"): (1, 0)}
+
+
+def test_ablation_runs_earn_no_reward(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="fail")] * 3, arm="no-skill-x")
+    write_planned(db, [FakeRun(implementer=("A", "a1"))])
+    assert routing.rewards(db) == {("A", "a1"): (1, 0)}
+
+
+def test_vendor_spelling_doesnt_make_a_verifier_independent(tmp_path: Path) -> None:
+    """ " a " is vendor A: it can't verify A's work, so the next verifier is chosen."""
+    text = CONFIG.replace('vendor = "A"\nmodel = "a-check"', 'vendor = " a "\nmodel = "a-check"')
+    assert text != CONFIG
+    chosen = routing._verifier(config(tmp_path, text), routing.Choice("A", "a1", ""))
+    assert (chosen.vendor, chosen.model) == ("C", "c1"), chosen
+    alone = text.replace('vendor = "C"\nmodel = "c1"', 'vendor = "a"\nmodel = "c1"')
+    with pytest.raises(routing.RoutingError, match="other than the implementer"):
+        routing._verifier(config(tmp_path, alone), routing.Choice("A", "a1", ""))
+
+
+def test_duplicate_candidates_are_refused(tmp_path: Path) -> None:
+    text = CONFIG.replace(
+        "[[verifier]]", '[[implementer]]\nvendor = "a"\nmodel = "a1"\n\n[[verifier]]', 1
+    )
+    with pytest.raises(routing.RoutingError, match="more than once"):
+        config(tmp_path, text)
 
 
 def test_no_history_is_no_reward(tmp_path: Path) -> None:
     assert routing.rewards(tmp_path / "not-yet.db") == {}
     empty = tmp_path / "empty.db"
-    write_runs(empty, [])
+    write_planned(empty, [])
     assert routing.rewards(empty) == {}
     garbage = tmp_path / "garbage.db"
     garbage.write_text("not a database")
@@ -133,7 +190,7 @@ def test_no_history_is_no_reward(tmp_path: Path) -> None:
 @pytest.mark.scenario("Untried candidate first")
 def test_untried_candidate_first(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(db, [FakeRun(implementer=("A", "a1"))] * 5)
+    write_planned(db, [FakeRun(implementer=("A", "a1"))] * 5)
     plan = routing.plan(config(tmp_path), db, seed=0)
     assert (plan.roles["implementer"].vendor, plan.roles["implementer"].model) == ("B", "b1")
     assert "untried" in plan.roles["implementer"].reason
@@ -142,7 +199,7 @@ def test_untried_candidate_first(tmp_path: Path) -> None:
 @pytest.mark.scenario("Better implementer is preferred")
 def test_better_implementer_is_preferred(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(
+    write_planned(
         db,
         [FakeRun(implementer=("A", "a1"), gate="pass")] * 8
         + [FakeRun(implementer=("B", "b1"), gate="fail")] * 8,
@@ -154,7 +211,7 @@ def test_better_implementer_is_preferred(tmp_path: Path) -> None:
 
 def test_close_candidates_are_both_explored(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(
+    write_planned(
         db,
         [FakeRun(implementer=("A", "a1"), gate=g) for g in ("pass", "fail")]
         + [FakeRun(implementer=("B", "b1"), gate=g) for g in ("pass", "fail")],
@@ -166,8 +223,8 @@ def test_close_candidates_are_both_explored(tmp_path: Path) -> None:
 
 def test_same_seed_same_plan(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
-    write_runs(db, [FakeRun(implementer=("A", "a1"), gate=g) for g in ("pass", "fail")])
-    write_runs(db, [FakeRun(implementer=("B", "b1"), gate="pass")])
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate=g) for g in ("pass", "fail")])
+    write_planned(db, [FakeRun(implementer=("B", "b1"), gate="pass")])
     cfg = config(tmp_path)
     assert routing.plan(cfg, db, seed=7) == routing.plan(cfg, db, seed=7)
 

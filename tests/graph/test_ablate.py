@@ -48,8 +48,8 @@ def test_enough_runs(tmp_path: Path) -> None:
     assert result.proposal == repo / change / "proposal.md"
     assert _status(repo) == [f"{change}/.openspec.yaml", f"{change}/proposal.md"]
     text = result.proposal.read_text(encoding="utf-8")
-    assert "| (normal) | 6 | 4 | 0.67 | +0.3000 |" in text, text
-    assert "| no-skill-x | 5 | 5 | 1.00 | +0.2500 |" in text, text
+    assert "| (normal) | 6 | 6 | 4 | 0.67 | +0.3000 |" in text, text
+    assert "| no-skill-x | 5 | 5 | 5 | 1.00 | +0.2500 |" in text, text
     assert "no significance claim" in text
     openspec = shutil.which("openspec")
     assert openspec, "openspec CLI not on PATH"
@@ -74,6 +74,65 @@ def test_runs_without_routing_rows_are_counted_as_left_out(tmp_path: Path) -> No
     comparison = ablate.compare(db)
     assert comparison.left_out == 2
     assert {a.arm: a.finished for a in comparison.arms} == {"": 5, "no-skill-x": 5}
+
+
+@pytest.mark.scenario("No normal runs to compare with")
+def test_an_ablation_without_normal_runs_proposes_nothing(tmp_path: Path) -> None:
+    """Review blocker 1: there must be a normal arm to compare with."""
+    repo, db = _repo(tmp_path), tmp_path / "runs.db"
+    _arm(db, "no-skill-x", _runs(6, 0))
+    result = ablate.ablate(repo, db, date=DATE)
+    assert result.proposal is None, result.message
+    assert "(normal) has 0 finished run(s)" in result.message
+    assert result.comparison.arms[0].arm == "" and result.comparison.arms[0].planned == 0
+
+
+def test_planned_runs_that_never_finished_are_shown_and_count_as_failed(tmp_path: Path) -> None:
+    """Review blocker 1: an arm whose runs all stopped early is visible, and short."""
+    repo, db = _repo(tmp_path), tmp_path / "runs.db"
+    _arm(db, "", _runs(5, 0))
+    _arm(db, "no-skill-x", [FakeRun(gate=None, finished=False)] * 6)
+    result = ablate.ablate(repo, db, date=DATE)
+    arms = {a.arm: a for a in result.comparison.arms}
+    assert (arms["no-skill-x"].planned, arms["no-skill-x"].finished) == (6, 0)
+    assert arms["no-skill-x"].passed == 0
+    assert result.proposal is None and "no-skill-x has 0 finished run(s)" in result.message
+    _arm(db, "no-skill-x", _runs(5, 0))
+    arms = {a.arm: a for a in ablate.compare(db).arms}
+    assert (arms["no-skill-x"].planned, arms["no-skill-x"].passed) == (11, 5)
+
+
+def test_a_run_planned_twice_is_refused(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    (run_id,) = write_runs(db, _runs(1, 0))
+    routing.record(db, run_id, PLAN)
+    with pytest.raises(routing.RoutingError, match="already has a routing plan"):
+        routing.record(db, run_id, routing.Plan(PLAN.roles, 0, "no-skill-x"))
+    import sqlite3
+
+    with sqlite3.connect(db) as raw:  # written around routing.record, by hand
+        raw.execute(
+            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, ts)"
+            " VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand', 0)",
+            (run_id,),
+        )
+    raw.close()
+    with pytest.raises(ablate.AblationError, match="exactly one routing plan"):
+        ablate.compare(db)
+    with pytest.raises(routing.RoutingError, match="exactly one routing plan"):
+        routing.rewards(db)
+
+
+def test_an_empty_routing_table_is_not_a_missing_one(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    write_runs(db, _runs(1, 0))
+    import sqlite3
+
+    with sqlite3.connect(db) as raw:
+        raw.executescript(routing.SCHEMA)
+    raw.close()
+    with pytest.raises(ablate.AblationError, match="no plans in it yet"):
+        ablate.compare(db)
 
 
 def test_no_ablation_arm_proposes_nothing(tmp_path: Path) -> None:

@@ -126,6 +126,12 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("metrics.finished_runs", "empty"): "reads a connection metrics.connect already checked",
     ("metrics.finished_runs", "unparseable"): "reads a connection metrics.connect already checked",
     ("routing.rewards", "empty"): NOTHING_IS_FINE + " (no history before the first run)",
+    ("metrics.planned_runs", "empty"): "reads a connection metrics.connect already checked;"
+    " an empty routing table is tested in test_ablate (no plans in it yet)",
+    ("metrics.planned_runs", "unparseable"): "reads a connection metrics.connect already"
+    " checked; a run planned twice is refused (test_a_run_planned_twice_is_refused)",
+    ("routing.same_vendor", "empty"): "compares two vendor strings load_config validated",
+    ("routing.same_vendor", "unparseable"): "compares two strings; parses nothing",
     ("routing.plan", "empty"): "takes a Config load_config validated; reads runs.db via rewards",
     (
         "routing.plan",

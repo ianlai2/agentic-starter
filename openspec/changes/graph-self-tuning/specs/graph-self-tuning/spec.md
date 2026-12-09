@@ -16,7 +16,7 @@
 - **THEN** it fails with an error saying there are no run records
 
 ### Requirement: Routing learns only from the gate
-Routing SHALL choose the implementer from the configured candidates using the gate result of finished runs, and SHALL NOT use any agent's verdict. Candidates with no finished runs SHALL be tried first. The same records and seed SHALL give the same choice.
+Routing SHALL choose the implementer from the configured candidates using the gate result of the normal (non-ablation) runs it planned, and SHALL NOT use any agent's verdict. The implementer of a run SHALL be the one its routing plan chose, not the vendor or model a runner reported. A planned run that never finished (budget spent, a dead letter, the watchdog) SHALL count as a failure. Candidates with no planned runs SHALL be tried first. The same records and seed SHALL give the same choice. Each run SHALL have exactly one plan: recording a second one is refused, and a run with two plans fails closed.
 
 #### Scenario: Untried candidate first
 - **GIVEN** two implementer candidates, one with finished runs and one with none
@@ -28,13 +28,18 @@ Routing SHALL choose the implementer from the configured candidates using the ga
 - **WHEN** rewards are computed
 - **THEN** those runs count as failures for the implementer that ran them
 
+#### Scenario: Unfinished runs count as failures
+- **GIVEN** planned runs by one implementer that stopped before the finisher, and one that passed
+- **WHEN** rewards are computed
+- **THEN** the stopped runs count as failures
+
 #### Scenario: Better implementer is preferred
 - **GIVEN** one candidate that passed 8 of 8 finished runs and another that passed 0 of 8
 - **WHEN** routing picks an implementer with any of 20 seeds
 - **THEN** it picks the first candidate every time
 
 ### Requirement: The verifier is never the implementer's vendor
-Routing SHALL choose the first configured verifier whose vendor differs from the chosen implementer's, and SHALL fail with an error naming `allow_same_vendor` if none does.
+Routing SHALL choose the first configured verifier whose vendor differs from the chosen implementer's, comparing vendors without regard to case or surrounding spaces, and SHALL fail with an error naming `allow_same_vendor` if none does. A config that lists the same candidate twice SHALL be refused.
 
 #### Scenario: Only same-vendor verifiers
 - **GIVEN** a routing config whose only verifier has the same vendor as every implementer candidate
@@ -50,12 +55,17 @@ Each routing plan SHALL be written to a `routing` table in `runs.db`, one row pe
 - **THEN** `runs.db` has one `routing` row per role for that run, each with a non-empty reason
 
 ### Requirement: Ablation only proposes
-`python -m experiment_graph.ablate --runs <runs.db> --repo <repo>` SHALL compare gate outcomes of finished runs between ablation arms and normal runs, grouping runs by the arm in their routing rows. It SHALL write nothing while any compared arm has fewer than the minimum finished runs, and otherwise SHALL write only a new proposal-only change folder.
+`python -m experiment_graph.ablate --runs <runs.db> --repo <repo>` SHALL compare gate outcomes between ablation arms and normal runs, grouping the runs routing planned by the arm in their routing rows. Every planned arm SHALL be shown, with its planned and finished runs, and the pass rate SHALL be over planned runs. It SHALL write nothing while the normal arm or any ablation arm has fewer than the minimum finished runs, so an ablation is never compared with nothing, and otherwise SHALL write only a new proposal-only change folder.
 
 #### Scenario: Too few runs
 - **GIVEN** an ablation arm with fewer finished runs than the minimum
 - **WHEN** ablation runs
 - **THEN** it reports that there are not enough runs and the repo is unchanged
+
+#### Scenario: No normal runs to compare with
+- **GIVEN** an ablation arm with enough finished runs and no normal runs
+- **WHEN** ablation runs
+- **THEN** it reports the normal arm has too few runs and the repo is unchanged
 
 #### Scenario: Enough runs
 - **GIVEN** normal and ablation arms, each with at least the minimum finished runs

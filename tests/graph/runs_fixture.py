@@ -9,6 +9,7 @@ checks the shape against a real scripted run.
 from __future__ import annotations
 
 import itertools
+import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,4 +94,22 @@ def write_runs(path: Path, runs: Iterable[FakeRun]) -> list[str]:
                     )
     finally:
         records.close()  # type: ignore[no-untyped-call]
+    return ids
+
+
+def write_planned(path: Path, runs: Iterable[FakeRun], arm: str = "") -> list[str]:
+    """write_runs, plus the routing plan each run was started from (its implementer as
+    the plan chose it), the way a routed launcher records them."""
+    from experiment_graph import routing
+
+    runs = list(runs)
+    ids = write_runs(path, runs)
+    if not ids:
+        with sqlite3.connect(path) as db:
+            db.executescript(routing.SCHEMA)
+        return ids
+    for run_id, run in zip(ids, runs, strict=True):
+        roles = {r: routing.Choice("fixed", "m", "fixed by config") for r in routing.ROLES}
+        roles["implementer"] = routing.Choice(*run.implementer, "test")
+        routing.record(path, run_id, routing.Plan(roles, 0, arm))
     return ids

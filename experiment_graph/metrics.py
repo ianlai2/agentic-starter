@@ -77,7 +77,7 @@ def finished_runs(db: sqlite3.Connection) -> list[Finished]:
             gate[run_id] = None
         if r["agent"] == "finisher" and r["outcome"] == "ok":
             done.add(run_id)
-        elif r["agent"] == "verifier" and r["gate_result"] is not None:
+        elif r["agent"] == "verifier" and r["outcome"] == "ok" and r["gate_result"] is not None:
             gate[run_id] = r["gate_result"]
         elif r["agent"] == "implementer" and r["outcome"] == "ok":
             implementer[run_id] = (str(r["vendor"]), str(r["model"]))
@@ -85,6 +85,55 @@ def finished_runs(db: sqlite3.Connection) -> list[Finished]:
         Finished(run_id, gate[run_id] == "pass", implementer.get(run_id))
         for run_id in order
         if run_id in done
+    ]
+
+
+@dataclass(frozen=True)
+class Planned:
+    """One run that routing planned: its arm, its planned implementer, and how it ended.
+
+    `passed` is False for a run that never finished (budget spent, a dead letter, the
+    watchdog): a planned run counts, whatever stopped it.
+    """
+
+    run_id: str
+    arm: str
+    implementer: tuple[str, str]  # (vendor, model) as routing chose them, not as reported
+    finished: bool
+    passed: bool
+
+
+def planned_runs(db: sqlite3.Connection) -> list[Planned] | None:
+    """Every run in the routing table, in plan order; None when there is no routing table.
+
+    Fails closed on a run planned twice (two implementer rows, or rows with two arms).
+    """
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "routing" not in tables:
+        return None
+    rows = db.execute("SELECT run_id, role, vendor, model, arm FROM routing ORDER BY id").fetchall()
+    arms: dict[str, set[str]] = {}
+    impl: dict[str, list[tuple[str, str]]] = {}
+    for r in rows:
+        arms.setdefault(r["run_id"], set()).add(r["arm"])
+        if r["role"] == "implementer":
+            impl.setdefault(r["run_id"], []).append((r["vendor"], r["model"]))
+    for run_id in arms:
+        if len(arms[run_id]) != 1 or len(impl.get(run_id, [])) != 1:
+            raise MetricsError(
+                f"run {run_id} is planned {len(impl.get(run_id, []))} time(s) with arm(s)"
+                f" {sorted(arms[run_id])}: each run needs exactly one routing plan"
+            )
+    finished = {f.run_id: f for f in finished_runs(db)}
+    return [
+        Planned(
+            run_id,
+            next(iter(arms[run_id])),
+            impl[run_id][0],
+            run_id in finished,
+            run_id in finished and finished[run_id].passed,
+        )
+        for run_id in arms
     ]
 
 

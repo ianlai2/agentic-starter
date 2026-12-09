@@ -164,7 +164,6 @@ find = "    if not files:\n        raise VerifyError("
 replace = "    if not files:\n        return\n        raise VerifyError("
 test = "tests/kit/test_verify.py::test_the_order_check_refuses_an_empty_list"
 
-
 [[mutant]]
 name = "a new directory beside a protected script is allowed"
 file = "experiment_graph/gates.py"
@@ -241,6 +240,41 @@ file = "experiment_graph/bind.py"
 find = "            if len(blocks) > 1:"
 replace = "            if False:"
 test = "tests/graph/test_bind.py::test_a_markdown_preregistration_needs_exactly_one_toml_block"
+
+[[mutant]]
+name = "rewards count only finished runs"
+file = "experiment_graph/metrics.py"
+find = "        for run_id in arms\n"
+replace = "        for run_id in arms\n        if run_id in finished\n"
+test = "tests/graph/test_routing.py::test_unfinished_planned_runs_count_as_failures"
+
+[[mutant]]
+name = "ablation runs earn the implementer a reward"
+file = "experiment_graph/routing.py"
+find = "        if run.arm:\n            continue\n"
+replace = ""
+test = "tests/graph/test_routing.py::test_ablation_runs_earn_no_reward"
+
+[[mutant]]
+name = "an ablation is compared with no normal arm"
+file = "experiment_graph/ablate.py"
+find = '    grouped: dict[str, list[Planned]] = {"": []}'
+replace = "    grouped: dict[str, list[Planned]] = {}"
+test = "tests/graph/test_ablate.py::test_an_ablation_without_normal_runs_proposes_nothing"
+
+[[mutant]]
+name = "a run gets a second routing plan"
+file = "experiment_graph/routing.py"
+find = '        if db.execute("SELECT 1 FROM routing WHERE run_id = ?", (run_id,)).fetchone():'
+replace = "        if False:"
+test = "tests/graph/test_ablate.py::test_a_run_planned_twice_is_refused"
+
+[[mutant]]
+name = "vendor spelling makes a same-vendor verifier look independent"
+file = "experiment_graph/routing.py"
+find = "    return a.strip().casefold() == b.strip().casefold()"
+replace = "    return a == b"
+test = "tests/graph/test_routing.py::test_vendor_spelling_doesnt_make_a_verifier_independent"
 
 [[mutant]]
 name = "a test waits for time instead of for a state"

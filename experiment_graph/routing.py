@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .metrics import MetricsError, NoRunRecords, connect, finished_runs
+from .metrics import MetricsError, NoRunRecords, connect, planned_runs
 
 ROLES = ("coordinator", "proposer", "implementer", "verifier", "finisher")
 FIXED = ("coordinator", "proposer", "finisher")
@@ -82,14 +82,26 @@ def _candidate(where: str, raw: Any) -> Candidate:
             raise RoutingError(f"{where} '{key}' must be a non-empty string")
     if extra := sorted(set(raw) - {"vendor", "model"}):
         raise RoutingError(f"{where} has unknown key(s) {extra}")
-    return Candidate(raw["vendor"], raw["model"])
+    return Candidate(raw["vendor"].strip(), raw["model"].strip())
+
+
+def same_vendor(a: str, b: str) -> bool:
+    """Vendors compare case- and space-insensitively ("Anthropic " is "anthropic"), so a
+    spelling difference can't make a same-vendor verifier look independent."""
+    return a.strip().casefold() == b.strip().casefold()
 
 
 def _candidates(data: dict[str, Any], role: str) -> tuple[Candidate, ...]:
     raw = data.get(role)
     if not isinstance(raw, list) or not raw:
         raise RoutingError(f"routing config needs at least one [[{role}]] candidate")
-    return tuple(_candidate(f"{role}[{i}]", c) for i, c in enumerate(raw))
+    out = tuple(_candidate(f"{role}[{i}]", c) for i, c in enumerate(raw))
+    keys = [(c.vendor.casefold(), c.model) for c in out]
+    if dupes := sorted(
+        {f"{c.vendor}/{c.model}" for c, k in zip(out, keys, strict=True) if keys.count(k) > 1}
+    ):
+        raise RoutingError(f"[[{role}]] lists {dupes} more than once: list each candidate once")
+    return out
 
 
 def load_config(path: Path) -> Config:
@@ -125,10 +137,13 @@ def load_config(path: Path) -> Config:
 
 
 def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
-    """(passes, failures) of finished runs per implementer (vendor, model).
+    """(passes, failures) per implementer (vendor, model), over the runs routing planned.
 
-    No history yet (no file, or no run records) is the normal state before the first
-    run, so it gives no rewards rather than an error; an unreadable file is an error.
+    The implementer is the one the plan chose, not what a runner reported. A planned
+    run that never finished (budget spent, a dead letter, the watchdog) is a failure.
+    Ablation runs are left out: a component was switched off, so they don't say how
+    good the implementer is. No history yet (no file, no run records, no routing
+    table) gives no rewards rather than an error; an unreadable file is an error.
     """
     if not runs_db.exists():
         return {}
@@ -139,12 +154,14 @@ def rewards(runs_db: Path) -> dict[tuple[str, str], tuple[int, int]]:
     except MetricsError as err:
         raise RoutingError(str(err)) from err
     try:
-        finished = finished_runs(db)
+        planned = planned_runs(db)
+    except MetricsError as err:
+        raise RoutingError(str(err)) from err
     finally:
         db.close()
     out: dict[tuple[str, str], tuple[int, int]] = {}
-    for run in finished:
-        if run.implementer is None:
+    for run in planned or []:
+        if run.arm:
             continue
         passes, fails = out.get(run.implementer, (0, 0))
         out[run.implementer] = (passes + run.passed, fails + (not run.passed))
@@ -167,7 +184,7 @@ def _implementer(config: Config, runs_db: Path, rng: random.Random, seed: int) -
 
 def _verifier(config: Config, implementer: Choice) -> Choice:
     for c in config.verifiers:
-        if c.vendor != implementer.vendor:
+        if not same_vendor(c.vendor, implementer.vendor):
             return Choice(
                 c.vendor,
                 c.model,
@@ -201,6 +218,10 @@ def record(runs_db: Path, run_id: str, plan: Plan) -> None:
     runs_db.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(runs_db, timeout=30) as db:
         db.executescript(SCHEMA)
+        if db.execute("SELECT 1 FROM routing WHERE run_id = ?", (run_id,)).fetchone():
+            raise RoutingError(
+                f"run {run_id} already has a routing plan: each run gets one plan and one arm"
+            )
         now = time.time()
         db.executemany(
             "INSERT INTO routing(run_id, role, vendor, model, arm, reason, ts)"

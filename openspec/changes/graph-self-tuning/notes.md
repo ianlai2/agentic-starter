@@ -2,7 +2,18 @@
 
 ## Corrections
 
+- [wrong-command] Rebasing onto experiment-graph `ce60e59` stopped on a conflict in `tests/mutants.toml` (both branches appended mutants). I didn't see it stop, and committed a note in the middle of the rebase, so the conflict markers went in, then a resolution that dropped one `[[mutant]]` header. Caught before push by parsing the file → resolved by hand, parse checked (14 mutants), suite rerun. `tests/test_mutants.py` loads the file at import, so CI would have failed too.
+
+- [masked-failure] Review of the first implementation (blocker 2): rewards counted only finished runs, so a run stopped by the budget, a dead letter or the watchdog vanished instead of counting against its implementer → `metrics.planned_runs` lists every run in the routing table, and an unfinished one is a failure; `test_unfinished_planned_runs_count_as_failures`.
+- [masked-failure] Review (blocker 1): `ablate` grouped finished runs only, so an arm whose runs all stopped was invisible, and an ablation arm with no normal arm beside it was "compared" with nothing → every planned arm is shown (planned and finished counts, pass rate over planned), the normal arm is always listed, and every arm, the normal one included, needs `MIN_RUNS` finished runs; `test_an_ablation_without_normal_runs_proposes_nothing`, `test_planned_runs_that_never_finished_are_shown_and_count_as_failed`.
+- [gate-trusts-agent] Review: the reward went to the vendor and model the implementer's runner reported → it goes to the implementer the routing plan chose; runs without a plan earn nothing; `test_the_reward_goes_to_the_planned_implementer_not_the_reported_one`.
+- [masked-failure] Review: a verifier call that didn't end `ok` could still supply a gate result → only an `ok` verifier call counts.
+- [config] Review: one run could get two plans (two arms), a candidate could be listed twice, and `"Anthropic "` and `"anthropic"` were different vendors → `routing.record` refuses a second plan and `planned_runs` fails closed on one; `load_config` refuses duplicates; `same_vendor` compares case- and space-insensitively; `test_a_run_planned_twice_is_refused`, `test_duplicate_candidates_are_refused`, `test_vendor_spelling_doesnt_make_a_verifier_independent`.
+- [unstated-mechanism] Review: the design didn't say whether ablation runs feed the routing reward → they don't (a component was off), stated in `rewards` and the spec; `test_ablation_runs_earn_no_reward`. And a gate pass with an agent "fail" is a pass for routing, now tested: `test_gate_pass_with_an_agent_fail_is_a_pass`.
+
 ## Proofs that checks fail
+
+- Each review fix has a mutant in `tests/mutants.toml`, re-proven in CI by `tests/test_mutants.py`: counting only finished runs, rewarding ablation runs, dropping the always-present normal arm, allowing a second plan, and comparing vendors verbatim. Each mutant makes its named test fail (`14 passed` for the harness, 5 of them this change's).
 
 - `test_unreached_verifier_is_a_failed_gate`, with a finished run counted as passed unless its gate said `fail`: `FAILED tests/graph/test_metrics.py::test_unreached_verifier_is_a_failed_gate` (a leaky run that never reached the verifier would count as a pass).
 - `test_metrics_from_run_records` first asserted 2 verifier calls; the unfinished run reaches the verifier too, so 3 is right. That was a test mistake, not a code mistake.
@@ -23,4 +34,7 @@
 - `experiments/routing.toml` is installed by `--with-graph` only when the template has `graph/`, next to `experiment_graph/`. Its vendors are placeholders with `model = "default"` (the CLI's default), so it names no model.
 - `reflect`'s folder rule became the public `reflect.new_change(repo, prefix, date, proposal)`, so `ablate` writes its proposal the same way (a new folder, never reused; `skip_specs: true`). The `reflect` tests are unchanged and pass.
 - `ablate` with no ablation arm at all reports that and writes nothing, the same as too few runs.
-
+- Rewards now come only from runs routing planned. A `runs.db` with run records but no routing table gives no rewards (as before the first run), because nothing says which implementer the plan chose. A run still in progress when the next plan is made counts as a failure; plans are made one run at a time, so that only happens if two runs overlap.
+- `model = "default"` in the routing config is the plan's identity for the CLI's default model. Since rewards no longer read the runner's reported model, a runner reporting `None` for it can't split one candidate in two.
+- `routing` stays a library (`plan`, `record`, `factory`), called from your launcher; it has no CLI. The docs now say so.
+- `metrics` and `routing` count differently, on purpose. `metrics` describes what happened: the pass rate over *finished* runs, per implementer *as its runner reported it*, including runs nobody planned. `routing` learns only from runs it planned: unfinished ones count as failures, the implementer is the one the plan chose, and ablation runs are left out. So the two numbers can differ for the same implementer. `metrics` is the report; the routing reward is the one that decides.

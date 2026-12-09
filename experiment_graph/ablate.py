@@ -25,7 +25,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .metrics import MetricsError, connect, finished_runs
+from .metrics import MetricsError, Planned, connect, finished_runs, planned_runs
 from .reflect import new_change
 
 MIN_RUNS = 5
@@ -38,8 +38,9 @@ class AblationError(Exception):
 @dataclass(frozen=True)
 class Arm:
     arm: str  # "" for normal runs
+    planned: int  # runs routing planned in this arm, finished or not
     finished: int
-    passed: int
+    passed: int  # a planned run that never finished counts as not passed
     mean_improvement: float | None  # over passing runs; None without any
 
     @property
@@ -49,7 +50,7 @@ class Arm:
 
 @dataclass(frozen=True)
 class Comparison:
-    arms: tuple[Arm, ...]  # the normal arm first, then by name
+    arms: tuple[Arm, ...]  # the normal arm first (always, even with no runs), then by name
     left_out: int  # finished runs with no routing rows (wired by hand)
 
 
@@ -66,49 +67,58 @@ def compare(runs_db: Path) -> Comparison:
     except MetricsError as err:
         raise AblationError(str(err)) from err
     try:
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "routing" not in tables:
+        planned = planned_runs(db)
+        if planned is None:
             raise AblationError(
                 f"{runs_db} has no routing table: plan runs with experiment_graph.routing"
                 " (routing.record) so each run has an arm"
             )
+        if not planned:
+            raise AblationError(f"{runs_db} has a routing table with no plans in it yet")
         finished = finished_runs(db)
-        arms = dict(db.execute("SELECT DISTINCT run_id, arm FROM routing").fetchall())
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         gains: dict[str, float] = {}
         if "experiments" in tables:
             gains = dict(db.execute("SELECT run_id, mean_improvement FROM experiments").fetchall())
+    except MetricsError as err:
+        raise AblationError(str(err)) from err
     except sqlite3.DatabaseError as err:
         raise AblationError(f"{runs_db} can't be read: {err}") from err
     finally:
         db.close()
-    grouped: dict[str, list[tuple[bool, float | None]]] = {}
-    left_out = 0
-    for run in finished:
-        if run.run_id not in arms:
-            left_out += 1
-            continue
-        grouped.setdefault(arms[run.run_id], []).append((run.passed, gains.get(run.run_id)))
+    known = {p.run_id for p in planned}
+    left_out = sum(1 for f in finished if f.run_id not in known)
+    grouped: dict[str, list[Planned]] = {"": []}
+    for p in planned:
+        grouped.setdefault(p.arm, []).append(p)
     out = []
     for arm in sorted(grouped, key=lambda a: (a != "", a)):
         runs = grouped[arm]
-        passing = [g for passed, g in runs if passed and g is not None]
-        mean = sum(passing) / len(passing) if passing else None
-        out.append(Arm(arm, len(runs), sum(p for p, _ in runs), mean))
+        passing = [g for p in runs if p.passed and (g := gains.get(p.run_id)) is not None]
+        out.append(
+            Arm(
+                arm,
+                len(runs),
+                sum(p.finished for p in runs),
+                sum(p.passed for p in runs),
+                sum(passing) / len(passing) if passing else None,
+            )
+        )
     return Comparison(tuple(out), left_out)
 
 
 def _table(c: Comparison) -> list[str]:
     lines = [
-        "| Arm | Finished runs | Gate passed | Pass rate | Mean improvement of passes |",
-        "|---|---|---|---|---|",
+        "| Arm | Planned runs | Finished | Gate passed | Pass rate | Mean improvement of passes |",
+        "|---|---|---|---|---|---|",
     ]
     for a in c.arms:
         mean = "—" if a.mean_improvement is None else f"{a.mean_improvement:+.4f}"
-        lines.append(
-            f"| {a.label} | {a.finished} | {a.passed} | {a.passed / a.finished:.2f} | {mean} |"
-        )
+        rate = f"{a.passed / a.planned:.2f}" if a.planned else "—"
+        lines.append(f"| {a.label} | {a.planned} | {a.finished} | {a.passed} | {rate} | {mean} |")
     if c.left_out:
         lines += ["", f"{c.left_out} finished run(s) had no routing rows and are left out."]
+    lines += ["", "The pass rate is over planned runs: a run that never finished counts as failed."]
     return lines
 
 
@@ -143,6 +153,8 @@ def ablate(repo: Path, runs_db: Path, *, date: str | None = None) -> Result:
     c = compare(runs_db)
     if not any(a.arm for a in c.arms):
         return Result(c, "no ablation arm in the routing plans: nothing to compare", None)
+    # Every arm, the normal one included, needs enough finished runs: an arm whose
+    # runs all stopped early, or no normal runs at all, is nothing to compare with.
     short = [a for a in c.arms if a.finished < MIN_RUNS]
     if short:
         why = "; ".join(
