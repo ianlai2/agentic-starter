@@ -46,9 +46,13 @@ TOOLS="claude,codex,opencode,gemini,antigravity,github-copilot,agents"
 command -v openspec >/dev/null || { echo "openspec not found: run scripts/install-superpowers.sh first"; exit 1; }
 export OPENSPEC_TELEMETRY="${OPENSPEC_TELEMETRY:-0}"
 
+# A path counts as present if it exists or is a symlink, even a dangling one:
+# writing through a dangling link would create a file outside the project.
+present() { [[ -e "$1" || -L "$1" ]]; }
+
 copy_if_absent() {
   local rel="$1"
-  if [[ -e "$TARGET/$rel" ]]; then
+  if present "$TARGET/$rel"; then
     echo "  – $rel exists, left alone. Merge from: $TEMPLATE/$rel"
   else
     mkdir -p "$(dirname "$TARGET/$rel")"
@@ -99,7 +103,7 @@ materialize_claude_skills() {
 # Copy a template folder to a project path, only if the path doesn't exist yet.
 copy_dir_if_absent() {
   local src="$1" rel="$2"
-  if [[ -e "$TARGET/$rel" ]]; then
+  if present "$TARGET/$rel"; then
     echo "  – $rel exists, left alone. Merge from: $src"
     return
   fi
@@ -111,7 +115,7 @@ copy_dir_if_absent() {
 
 copy_file_if_absent() {
   local src="$1" rel="$2"
-  if [[ -e "$TARGET/$rel" ]]; then
+  if present "$TARGET/$rel"; then
     echo "  – $rel exists, left alone. Merge from: $src"
     return
   fi
@@ -163,7 +167,7 @@ symlinks_supported && USE_SYMLINKS=1
 # AGENTS.md for a project: drop template-only paragraphs and start the rule →
 # enforcement table empty (the template's rows point at its own scripts/tests).
 write_project_agents_md() {
-  if [[ -e "$TARGET/AGENTS.md" ]]; then
+  if present "$TARGET/AGENTS.md"; then
     echo "  – AGENTS.md exists, left alone. Merge from: $TEMPLATE/AGENTS.md"
     return
   fi
@@ -183,7 +187,7 @@ echo "Copying instruction files into $TARGET"
 write_project_agents_md
 copy_if_absent scripts/correction-classes.txt
 copy_if_absent .gemini/settings.json
-if [[ -e "$TARGET/CLAUDE.md" ]]; then
+if present "$TARGET/CLAUDE.md"; then
   if grep -q '@AGENTS.md' "$TARGET/CLAUDE.md"; then
     echo "  – CLAUDE.md already imports AGENTS.md"
   else
@@ -203,7 +207,7 @@ openspec config set profile custom >/dev/null
 openspec config set workflows '["propose","explore","apply","update","verify","sync","archive"]' >/dev/null
 
 echo "Running openspec init"
-had_config=0; [[ -e "$TARGET/openspec/config.yaml" ]] && had_config=1
+had_config=0; present "$TARGET/openspec/config.yaml" && had_config=1
 # openspec init rewrites an existing config.yaml; keep the project's own copy.
 # The EXIT trap restores it even if init fails.
 if [[ $had_config -eq 1 ]]; then

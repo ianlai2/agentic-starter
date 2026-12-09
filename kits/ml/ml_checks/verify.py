@@ -165,6 +165,11 @@ def _run(root: Path, command: str, timeout: float, what: str) -> subprocess.Comp
 
 
 def _hash_paths(root: Path, paths: list[str]) -> str:
+    if not paths:
+        raise VerifyError(
+            f"{CONFIG_PATH}: 'data' is empty, so the runs can't record what data they used. "
+            "List the data files or folders"
+        )
     digest = hashlib.sha256()
     for rel in sorted(paths):
         base = root / rel
@@ -282,7 +287,13 @@ def drive(root: Path) -> Path:
         raise VerifyError(f"uncommitted changes outside {RUNS_DIR}/: {dirty[:10]}; commit or stash")
     code_sha = _head(root)
     run_dir = root / RUNS_DIR / code_sha
-    record: dict[str, Any] = {"code_sha": code_sha, "seeds": settings.seeds, "per_seed": {}}
+    # Hash the data before the runs, so evidence can prove the runs saw this data.
+    record: dict[str, Any] = {
+        "code_sha": code_sha,
+        "seeds": settings.seeds,
+        "data_hash": _hash_paths(root, settings.data),
+        "per_seed": {},
+    }
     for seed in settings.seeds:
         record["per_seed"][str(seed)] = _seed_metrics(
             root, settings.eval, seed, run_dir / f"seed-{seed}.json", settings.run_timeout, "eval"
@@ -316,10 +327,6 @@ def _latest_drive(root: Path) -> dict[str, Any]:
 
 def evidence(root: Path) -> Path:
     settings = load_settings(root)
-    if not settings.data:
-        raise VerifyError(
-            f"{CONFIG_PATH}: 'data' is empty, so the evidence can't say what data it used"
-        )
     record = _latest_drive(root)
     bad = _non_finite(record["per_seed"], "metric") + _non_finite(
         record.get("baseline", {}), "baseline"
@@ -327,6 +334,12 @@ def evidence(root: Path) -> Path:
     if bad:
         raise VerifyError("evidence refused: " + "; ".join(bad))
     code_sha = str(record["code_sha"])
+    data_hash = _hash_paths(root, settings.data)
+    if data_hash != record.get("data_hash"):
+        raise VerifyError(
+            "the data changed since drive (its hash differs), so the metrics don't match it. "
+            "repeat drive"
+        )
     changed = _changed_since(root, code_sha) + _dirty_outside_runs(root)
     if changed:
         raise VerifyError(
@@ -339,7 +352,7 @@ def evidence(root: Path) -> Path:
         "seeds": record["seeds"],
         "metrics": {"per_seed": record["per_seed"], "summary": _summary(record["per_seed"])},
         "config": _resolved_config(root, settings.config),
-        "data_hash": _hash_paths(root, settings.data),
+        "data_hash": data_hash,
         "commands": {"smoke": settings.smoke, "eval": settings.eval, "baseline": settings.baseline},
         "versions": _versions(settings.required_packages),
     }
@@ -392,7 +405,12 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     return problems
 
 
-def check_evidence(root: Path, path: Path) -> dict[str, Any]:
+def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> dict[str, Any]:
+    """Refuse evidence that no longer matches the code or the data.
+
+    ``skip_data_hash`` is for places that don't have the data, such as CI with a
+    gitignored dataset. The CLI says so when it is used.
+    """
     if not path.is_file():
         raise VerifyError(f"{path} not found")
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
@@ -410,6 +428,18 @@ def check_evidence(root: Path, path: Path) -> dict[str, Any]:
             f"evidence is from {data['code_sha'][:12]}, and these files changed since: "
             f"{sorted(set(changed))[:10]}. repeat the runs at the current commit"
         )
+    if not skip_data_hash:
+        try:
+            current = _hash_paths(root, load_settings(root).data)
+        except VerifyError as err:
+            raise VerifyError(
+                f"{err}. Run with --skip-data-hash where the data isn't available"
+            ) from err
+        if current != data["data_hash"]:
+            raise VerifyError(
+                f"the data changed since the evidence was recorded at {data['code_sha'][:12]} "
+                "(its hash differs). repeat the runs, or restore the data"
+            )
     return data
 
 
@@ -447,6 +477,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("step", choices=STEPS)
     parser.add_argument("path", nargs="?", help="evidence.json for check-evidence")
     parser.add_argument("--root", default=".", help="repository root (default: .)")
+    parser.add_argument(
+        "--skip-data-hash",
+        action="store_true",
+        help="check-evidence: don't re-hash the data (for CI without the dataset)",
+    )
     args = parser.parse_args(argv)
     root = Path(args.root)
     try:
@@ -467,8 +502,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.step == "check-evidence":
             if not args.path:
                 parser.error("check-evidence needs the path to an evidence.json")
-            data = check_evidence(root, root / args.path)
+            data = check_evidence(root, root / args.path, skip_data_hash=args.skip_data_hash)
             print(f"✓ evidence from {data['code_sha'][:12]} is valid at HEAD")
+            if args.skip_data_hash:
+                print("! data hash not checked (--skip-data-hash)")
         elif args.step == "cleanup":
             print(f"✓ removed {cleanup(root) or 'nothing'}")
     except VerifyError as err:

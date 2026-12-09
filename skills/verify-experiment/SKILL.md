@@ -46,8 +46,12 @@ git add experiments/runs/<code_sha> && git commit -m "<change-id>: evidence at <
 `python -m ml_checks.verify check-evidence experiments/runs/<code_sha>/evidence.json`
 
 Valid only while nothing outside `experiments/runs/` has changed since
-`code_sha`. If it reports changed files, repeat drive and evidence at the
-current commit. Don't edit an evidence file by hand.
+`code_sha`, committed or not, and the data still has the hash recorded at
+drive time. If it reports changed files or data, repeat drive and evidence at
+the current commit. Don't edit an evidence file by hand.
+
+Where the data isn't available (CI with a gitignored dataset), add
+`--skip-data-hash`, and say in your report that the data hash wasn't checked.
 
 ## Reporting
 

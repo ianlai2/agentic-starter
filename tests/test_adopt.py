@@ -261,3 +261,18 @@ def test_failed_init_restores_config_and_leaves_no_probe(
     assert result.returncode != 0, "a failed openspec init must fail adopt.sh"
     assert (scratch_repo / "openspec" / "config.yaml").read_text() == original
     assert not list(scratch_repo.glob(".adopt-symlink-probe*"))
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md", ".gemini/settings.json"])
+def test_dangling_symlink_is_left_alone(scratch_repo: Path, tmp_path: Path, name: str) -> None:
+    target = tmp_path / "outside" / "target.md"
+    link = scratch_repo / name
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks not available")
+    result = run_adopt(scratch_repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert link.is_symlink()
+    assert not target.exists(), f"adopt.sh wrote through the {name} symlink to {target}"

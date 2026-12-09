@@ -33,7 +33,7 @@ def assert_golden_metric(
     large improvement is often leakage or a broken eval. A NaN or infinite
     ``value`` or ``golden`` fails: a diverged run is never within tolerance.
     """
-    for label, number in (("value", value), ("golden", golden)):
+    for label, number in (("value", value), ("golden", golden), ("tolerance", tolerance)):
         if not math.isfinite(number):
             raise CheckFailed(
                 f"{name} {label} is {number!r}, so it can't be compared. A NaN or infinite "

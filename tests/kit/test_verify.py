@@ -329,8 +329,7 @@ def test_missing_data_path_is_reported_not_a_traceback(project: Path) -> None:
         toml.replace('data = ["data/train.csv"]', 'data = ["data/missing.csv"]')
     )
     _git(project, "commit", "-qam", "data path typo")
-    assert verify(project, "drive").returncode == 0
-    result = verify(project, "evidence")
+    result = verify(project, "drive")
     assert result.returncode == 1
     assert "data/missing.csv" in result.stdout + result.stderr
     assert "Traceback" not in result.stderr
@@ -369,3 +368,75 @@ def test_cleanup_refuses_symlink_escape(project: Path, tmp_path: Path) -> None:
     assert result.returncode == 1
     assert (outside / "keep.txt").exists()
     assert "outside the repository" in result.stdout + result.stderr
+
+
+# --- second review (2c1b993) -------------------------------------------------------
+
+
+def _ignore_data(repo: Path) -> None:
+    (repo / ".gitignore").write_text("data/\n")
+    _git(repo, "rm", "-rq", "--cached", "data")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-qm", "data is not tracked")
+
+
+def test_data_changed_between_drive_and_evidence_is_refused(project: Path) -> None:
+    _ignore_data(project)
+    assert verify(project, "drive").returncode == 0
+    (project / "data" / "train.csv").write_text("x,y\n9,9\n")
+    result = verify(project, "evidence")
+    assert result.returncode == 1
+    assert "data changed" in result.stdout + result.stderr
+
+
+@pytest.mark.scenario("Data changed after the runs")
+def test_data_changed_after_evidence_is_refused(project: Path) -> None:
+    _ignore_data(project)
+    code_sha = _commit_evidence(project)
+    (project / "data" / "train.csv").write_text("x,y\n9,9\n")
+    result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+    assert result.returncode == 1
+    assert "data changed" in result.stdout + result.stderr
+
+
+def test_data_hash_check_can_be_skipped_explicitly(project: Path) -> None:
+    _ignore_data(project)
+    code_sha = _commit_evidence(project)
+    (project / "data" / "train.csv").unlink()
+    path = f"experiments/runs/{code_sha}/evidence.json"
+    assert verify(project, "check-evidence", path).returncode == 1
+    result = verify(project, "check-evidence", path, "--skip-data-hash")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "data hash not checked" in result.stdout + result.stderr
+
+
+def test_runs_refuse_empty_data(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace('data = ["data/train.csv"]', "data = []")
+    )
+    _git(project, "commit", "-qam", "no data listed")
+    result = verify(project, "drive")
+    assert result.returncode == 1
+    assert "'data' is empty" in result.stdout + result.stderr
+    assert not list((project / "experiments" / "runs").glob("*/evidence.json"))
+
+
+def test_change_under_experiments_outside_runs_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace("seeds = [0, 1, 2]", "seeds = [3, 4, 5]")
+    )
+    _git(project, "commit", "-qam", "different seeds")
+    result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+    assert result.returncode == 1
+    assert "experiments/verify.toml" in result.stdout + result.stderr
+
+
+def test_duplicate_seeds_do_not_count(project: Path) -> None:
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 0, 1]))
+    _git(project, "commit", "-qam", "repeated seed")
+    result = verify(project, "drive")
+    assert result.returncode == 1
+    assert "3 seeds" in result.stdout + result.stderr

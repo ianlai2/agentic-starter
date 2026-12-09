@@ -39,10 +39,11 @@ def _names_used(node: ast.AST) -> set[str]:
 
 
 def _scan(source: str) -> tuple[set[str], list[str]]:
-    """Checks proven in ``source``, and markers whose test never uses the named check.
+    """Checks proven in ``source``, and markers whose test is hollow.
 
-    A test uses a check if it names it, or calls a module-level helper that does
-    (e.g. a function decorated with ``@shapecheck``).
+    A marked test must use the check, by naming it or by calling a module-level
+    helper that does (e.g. a function decorated with ``@shapecheck``), and must
+    expect a failure with ``pytest.raises``.
     """
     tree = ast.parse(source)
     helpers = {
@@ -62,10 +63,15 @@ def _scan(source: str) -> tuple[set[str], list[str]]:
             target = _proves_target(decorator)
             if target is None:
                 continue
-            if target in used:
-                proven.add(target)
-            else:
+            if target not in used:
                 hollow.append(f"{node.name} is marked proves({target!r}) but never uses {target}")
+            elif "raises" not in used:
+                hollow.append(
+                    f"{node.name} is marked proves({target!r}) but never expects a failure "
+                    "(use pytest.raises(CheckFailed))"
+                )
+            else:
+                proven.add(target)
     return proven, hollow
 
 
@@ -117,17 +123,23 @@ def test_every_public_check_has_a_failing_test() -> None:
 def test_meta_test_reports_a_hollow_marker() -> None:
     source = (
         "@pytest.mark.proves('assert_x')\n"
-        "def test_a():\n    assert_y()\n\n"
+        "def test_a():\n    with pytest.raises(E):\n        assert_y()\n\n"
         "@pytest.mark.proves('assert_y')\n"
-        "def test_b():\n    m.assert_y()\n\n"
+        "def test_b():\n    with pytest.raises(E):\n        m.assert_y()\n\n"
         "@shapecheck\n"
         "def helper():\n    pass\n\n"
         "@pytest.mark.proves('shapecheck')\n"
-        "def test_c():\n    helper()\n"
+        "def test_c():\n    with pytest.raises(E):\n        helper()\n\n"
+        "@pytest.mark.proves('assert_z')\n"
+        "def test_d():\n    assert_z(good_input)\n"
     )
     proven, hollow = _scan(source)
     assert proven == {"assert_y", "shapecheck"}
-    assert hollow == ["test_a is marked proves('assert_x') but never uses assert_x"]
+    assert hollow == [
+        "test_a is marked proves('assert_x') but never uses assert_x",
+        "test_d is marked proves('assert_z') but never expects a failure "
+        "(use pytest.raises(CheckFailed))",
+    ]
 
 
 def test_no_hollow_markers() -> None:

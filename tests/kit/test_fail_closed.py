@@ -87,6 +87,7 @@ FAIL_CLOSED: dict[str, list[tuple[str, Callable[[], Any]]]] = {
             lambda: assert_golden_metric(math.inf, 0.3, 0.01, higher_is_better=False),
         ),
         ("NaN golden", lambda: assert_golden_metric(0.9, math.nan, 0.01)),
+        ("NaN tolerance", lambda: assert_golden_metric(0.5, 0.9, math.nan)),
     ],
     "assert_deterministic": [
         ("one run compares nothing", lambda: assert_deterministic(lambda s: s, 0, runs=1)),
