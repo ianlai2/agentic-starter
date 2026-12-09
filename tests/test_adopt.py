@@ -289,7 +289,16 @@ def test_dangling_symlink_stops_adopt_before_any_write(
 
 @pytest.mark.scenario("Symlinked directory in the target")
 @pytest.mark.parametrize(
-    "directory", [".claude", ".claude/skills", ".agents", "openspec", "scripts", "ml_checks"]
+    "directory",
+    [
+        ".claude",
+        ".claude/skills",
+        ".agents",
+        "openspec",
+        "openspec/changes",
+        "scripts",
+        "ml_checks",
+    ],
 )
 def test_symlinked_directory_is_refused(scratch_repo: Path, tmp_path: Path, directory: str) -> None:
     """Review risk 20: a symlinked directory would let adopt's writes land outside the project."""

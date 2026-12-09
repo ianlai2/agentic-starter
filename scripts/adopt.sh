@@ -72,7 +72,7 @@ for rel in AGENTS.md CLAUDE.md .gitignore .gemini/settings.json \
 done
 # A symlinked directory that adopt (or openspec init) writes into would put the
 # new files wherever the link points, possibly outside the project.
-writes_into=(.agents .agents/skills .claude .claude/skills .gemini openspec scripts)
+writes_into=(.agents .agents/skills .claude .claude/skills .gemini openspec openspec/changes scripts)
 if [[ $WITH_GRAPH -eq 1 ]]; then
   writes_into+=(openspec/schemas experiments ml_checks graph)
 fi

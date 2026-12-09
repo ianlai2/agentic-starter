@@ -1,6 +1,8 @@
 # Settings for `python -m ml_checks.verify`. Commands run from the repo root.
 # {seed} and {out} are substituted; eval and baseline must write a JSON object
 # of metrics (e.g. {"accuracy": 0.91}) to {out}.
+# Write nothing else under experiments/runs/: any other file there counts as code
+# and makes later steps refuse. Logs and checkpoints go elsewhere (e.g. outputs/).
 [verify]
 smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"

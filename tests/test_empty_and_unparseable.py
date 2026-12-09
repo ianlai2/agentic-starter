@@ -173,9 +173,12 @@ PARAMS = [(name, kind) for name, kinds in CASES.items() for kind in kinds]
 @pytest.mark.scenario("Empty or unparseable input")
 @pytest.mark.parametrize(("name", "kind"), PARAMS, ids=[f"{n}:{k}" for n, k in PARAMS])
 def test_fails_on_empty_and_unparseable_input(name: str, kind: str, tmp_path: Path) -> None:
+    # verify's CLI promises a named VerifyError, never a raw crash (JSONDecodeError is a
+    # ValueError, so accepting ValueError there would hide a missing handler).
+    allowed = (verify.VerifyError,) if name.startswith("verify.") else FAILURES
     try:
         result = CASES[name][kind](tmp_path)
-    except FAILURES:
+    except allowed:
         return
     assert isinstance(result, list) and result, (
         f"{name} accepted {kind} input and reported nothing: {result!r}"

@@ -182,3 +182,13 @@ def test_empty_train_set_fails() -> None:
         assert_temporal_order([], [5, 6])
     with pytest.raises(CheckFailed, match="train set is empty"):
         assert_no_row_overlap(pd.DataFrame({"x": []}), pd.DataFrame({"x": [1, 2]}))
+
+
+@pytest.mark.proves("fit_guard")
+def test_shuffled_renumbered_rows_need_ids(frame: pd.DataFrame) -> None:
+    """Delta review: a reset index, then a shuffle, is still a fresh 0..n-1 numbering."""
+    full = frame[["x1", "x2"]].sample(frac=1, random_state=0).reset_index(drop=True)
+    test_ids = full.index[80:]
+    scaler = fit_guard(StandardScaler(), test_ids=test_ids)
+    with pytest.raises((CheckFailed, ValueError), match="ids="):
+        scaler.fit(full.iloc[:80].sample(frac=1, random_state=1))

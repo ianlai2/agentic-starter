@@ -48,6 +48,9 @@
 - [supply-chain] CI actions were pinned by mutable tags (`@v4`, `@v5`) (steering code review, risk 25) → pinned to the commit SHAs those tags point at today, with the version in a comment; `test_workflow_actions_are_pinned_by_commit_sha` names the fix
 - [config] The risk-11 redaction matched `token` anywhere in a key, so `max_tokens`, `pad_token_id` and `tokenizer` would have been dropped from evidence as `<redacted>` (own review before toy-experiment) → a key is secret only when its last word names a credential (`api_token`, `client_secret`, `api_key`, `password`); `test_redaction_keeps_hyperparameters_that_mention_tokens`
 - [missing-test] Replacing `subprocess.run` with `Popen` for risk 10 lost its kill-on-any-exception, so Ctrl-C during `drive` left the eval running in its own session and still writing seed files; and the risk-20 preflight refused a symlinked `experiments/` even in a plain adopt that never writes there (own review) → kill the tree on any exception and re-raise; graph-only directories are checked only with `--with-graph`; `test_interrupt_kills_the_running_command`, `test_plain_adopt_accepts_symlinked_ml_directories`
+- [masked-failure] Delta review at 2046de4 (same vendor, FAIL): `check-evidence` accepted a per-seed entry for a seed not in `seeds` (no seed file behind it), and evidence whose every seed had empty metrics (all checks passed vacuously), and `versions.packages = null`; `fit_guard` missed a reset-then-shuffled 0..n-1 index; and the meta-test accepted a raw `JSONDecodeError` from verify as a "failure" → per-seed keys must equal the seeds, every seed needs a non-empty metrics object, packages must be an object; any unique integer index holding exactly 0..n-1 counts as fresh (a slice of a reset index is listed under "can't detect"); verify cases in the meta-test must raise `VerifyError`
+- [config] The delta review found redaction missing `apikey`, `privatekey`, `secretkey`, `openai_key`, a bare `key` under `[wandb]` and `passphrase` → one-word spellings match, and any `*key` is secret unless it is a known non-secret key (`sort_key`, `rng_key`, …); `test_redaction_catches_secret_spellings`
+- [platform] The risk-10 process group meant a SIGTERM or SIGHUP to `verify` (a CI cancel, `timeout`, a closed terminal) left the command running; Python's default handlers raise nothing, so the cleanup never ran (delta review) → `main` turns both into `SystemExit`; Windows can't catch a termination, which the docstring says
 
 ## Proofs that checks fail
 
@@ -86,6 +89,7 @@
 - Risk 20: `test_symlinked_directory_is_refused` failed for 5 of 6 directories before the preflight (`openspec` already failed inside `openspec init`). Risk 25: `test_workflow_actions_are_pinned_by_commit_sha` failed on the old `ci.yml` (`ci.yml:19: actions/checkout@v4, …`).
 - `[config]` twice (cleanup of `.git`, over-broad redaction): governance failed with `correction class [config] has happened 2 times with no check`. Both tests below were seen failing on the real mistakes (the cleanup one in 8.4); the new row names them.
 - Own review after 9.6: before the fixes, `test_redaction_keeps_hyperparameters_that_mention_tokens`, `test_interrupt_kills_the_running_command` (`the command kept running after Ctrl-C`) and the three `test_plain_adopt_accepts_symlinked_ml_directories` cases failed (`5 failed`). Pass after.
+- Delta review at 2046de4: before the fixes, `test_extra_seed_without_a_seed_file_is_refused`, `test_evidence_with_no_metrics_is_refused`, `test_null_packages_are_refused`, `test_redaction_catches_secret_spellings`, `test_main_turns_termination_into_cleanup`, `test_sigterm_kills_the_running_command` and `test_shuffled_renumbered_rows_need_ids` failed (`7 failed`). Pass after. With `check_evidence`'s `JSONDecodeError` handler removed, the stricter meta-test now fails both `verify.check_evidence` cases (`2 failed, 28 passed`); before, it passed.
 
 ## Decisions made while user away
 
@@ -115,6 +119,10 @@
   - 18 (shallow freeze): documented, with the advice to use tuples or nested `RunConfig`. Deep freezing would change the types users get back.
   - 25: pinned to the SHAs the current `v4`/`v5` tags point at (checkout v4.4.0, setup-node v4.4.0, setup-python v5.6.0), so behaviour is unchanged. Updating them is now a deliberate edit; Dependabot could do it, but that's your call.
 - New correction class `supply-chain` for risk 25: no existing class covers dependencies or actions changing under you.
+- **Delta review (same vendor) at 2046de4: FAIL, 5 defects, all fixed (see Corrections).** Its risks, and what I did:
+  - Took: `openspec/changes` joins the symlinked-directory preflight (a symlinked one made `openspec init` refuse only after adopt had written the instruction files); `verify.toml` says to write nothing else under `experiments/runs/`.
+  - Declined, with reasons: `openspec init` registers the project in `~/.local/share/openspec/projects.json` (a registry, not config; adopt can't stop OpenSpec doing it, and the README's global-config note covers what adopt borrows); `protect_user_skills` moving any `openspec*` entry without OpenSpec's marker is the conservative side; a stored summary with extra keys or `True` for `n` can only match values that equal it; a `#` comment inside a fenced block in Corrections still fails governance on the fence line, so nothing passes silently; `taskkill /T` can't reach grandchildren whose parent already exited (Windows limit).
+  - Not yet tested: the global-config restore when `openspec init` fails (checked by hand by the reviewer: restored after failure, SIGTERM and SIGINT).
 
 ## Verification against the spec deltas (7.2, revised after the review)
 

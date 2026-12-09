@@ -9,6 +9,9 @@ Can't detect (a pass is not proof of no leakage):
 * fitting methods other than ``fit``, ``fit_transform``, ``fit_predict``,
   ``fit_resample`` and ``partial_fit``
 * group ids that are equal in meaning but not in value, e.g. ``"1"`` and ``1``
+* rows renumbered by ``reset_index`` and then sliced (``RangeIndex(5, 75)``):
+  the labels no longer name the original rows. A fresh 0..n-1 numbering, shuffled
+  or not, is refused; pass ``ids=`` with the original row ids whenever you reset
 
 Fails closed: an empty test set, a missing group id or time, and an estimator
 that was never fitted are errors, not passes.
@@ -130,11 +133,16 @@ def assert_temporal_order(
 
 
 def _fresh_range(X: Any) -> bool:
-    """True if X's index is 0..n-1, as after ``reset_index(drop=True)``."""
+    """True if X's index holds exactly 0..n-1, in any order, as after ``reset_index(drop=True)``
+    (and then perhaps a shuffle)."""
     index = getattr(X, "index", None)
-    return (
-        isinstance(index, pd.RangeIndex) and index.start == 0 and index.step == 1 and len(index) > 0
-    )
+    if not isinstance(index, pd.Index) or len(index) == 0:
+        return False
+    if isinstance(index, pd.RangeIndex):
+        return index.start == 0 and index.step == 1
+    if index.dtype.kind not in "iu" or not index.is_unique:
+        return False
+    return bool(index.min() == 0 and index.max() == len(index) - 1)
 
 
 _RESET_HINT = (

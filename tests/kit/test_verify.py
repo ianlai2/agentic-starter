@@ -688,3 +688,136 @@ def test_interrupt_kills_the_running_command(
     while proc.poll() is None and time.monotonic() < deadline:
         time.sleep(0.05)
     assert proc.poll() is not None, "the command kept running after Ctrl-C"
+
+
+# --- delta review at 2046de4 -----------------------------------------------------
+
+
+def _edit_committed_evidence(project: Path, edit) -> str:  # type: ignore[no-untyped-def]
+    sys.path.insert(0, str(KIT))
+    from ml_checks.verify import _summary
+
+    code_sha = _commit_evidence(project)
+    run = project / "experiments" / "runs" / code_sha
+    data = json.loads((run / "evidence.json").read_text())
+    edit(data, run)
+    data["metrics"]["summary"] = _summary(data["metrics"]["per_seed"])
+    (run / "evidence.json").write_text(json.dumps(data))
+    _git(project, "commit", "-qam", "edit evidence")
+    return code_sha
+
+
+def test_extra_seed_without_a_seed_file_is_refused(project: Path) -> None:
+    def add_seed(data, run):  # type: ignore[no-untyped-def]
+        data["metrics"]["per_seed"]["99"] = {"accuracy": 0.99}
+
+    code_sha = _edit_committed_evidence(project, add_seed)
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "99" in result.stdout + result.stderr
+
+
+def test_evidence_with_no_metrics_is_refused(project: Path) -> None:
+    def empty(data, run):  # type: ignore[no-untyped-def]
+        for seed in data["seeds"]:
+            data["metrics"]["per_seed"][str(seed)] = {}
+            (run / f"seed-{seed}.json").write_text("{}")
+
+    code_sha = _edit_committed_evidence(project, empty)
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "no metrics" in result.stdout + result.stderr
+
+
+def test_null_packages_are_refused() -> None:
+    sys.path.insert(0, str(KIT))
+    from ml_checks.verify import validate_evidence
+
+    problems = validate_evidence({"versions": {"python": "3.12", "packages": None}})
+    assert any("packages" in p for p in problems), problems
+
+
+def test_redaction_catches_secret_spellings() -> None:
+    sys.path.insert(0, str(KIT))
+    from ml_checks.verify import REDACTED, _redact
+
+    secret = {
+        "apikey": "a",
+        "APIKEY": "b",
+        "privatekey": "c",
+        "secretkey": "d",
+        "openai_key": "e",
+        "wandb": {"key": "f"},
+        "passphrase": "g",
+        "accessToken": "h",
+    }
+    kept = {"sort_key": "name", "primary_key": "id", "rng_key": 0, "max_tokens": 5}
+    out = _redact({**secret, **kept})
+    for name in secret:
+        if name != "wandb":
+            assert out[name] == REDACTED, name
+    assert out["wandb"]["key"] == REDACTED
+    for name, value in kept.items():
+        assert out[name] == value, name
+
+
+def test_main_turns_termination_into_cleanup() -> None:
+    """Delta review: SIGTERM/SIGHUP must raise, so _run's cleanup kills the command tree."""
+    import signal
+
+    sys.path.insert(0, str(KIT))
+    from ml_checks import verify as v
+
+    saved = {s: signal.getsignal(s) for s in v.TERMINATION_SIGNALS}
+    try:
+        v._exit_on_termination()
+        for sig in v.TERMINATION_SIGNALS:
+            handler = signal.getsignal(sig)
+            assert callable(handler)
+            with pytest.raises(SystemExit):
+                handler(sig, None)
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProcess can't be handled
+
+    def test_sigterm_kills_the_running_command(project: Path) -> None:
+        import signal
+        import time
+
+        pid_file = project / "child.pid"
+        (project / "sleeper.py").write_text(
+            "import os, pathlib, time\n"
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+            "time.sleep(60)\n"
+        )
+        py = Path(sys.executable).as_posix()
+        toml = _toml([0, 1, 2]).replace(f"{py} train.py mode=smoke", f"{py} sleeper.py")
+        (project / "experiments" / "verify.toml").write_text(toml)
+        (project / ".gitignore").write_text("child.pid\n")
+        _git(project, "add", "-A")
+        _git(project, "commit", "-qm", "sleeper")
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "ml_checks.verify", "launch"],
+            cwd=project,
+            env={**os.environ, "PYTHONPATH": str(KIT)},
+        )
+        deadline = time.monotonic() + 20
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        child = int(pid_file.read_text())
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=20)
+        deadline = time.monotonic() + 10
+        alive = True
+        while alive and time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+                time.sleep(0.05)
+            except ProcessLookupError:
+                alive = False
+        if alive:
+            os.kill(child, signal.SIGKILL)
+        assert not alive, "the smoke command kept running after verify got SIGTERM"

@@ -242,13 +242,22 @@ def _hash_paths(root: Path, paths: list[str]) -> str:
     return digest.hexdigest()
 
 
-# A key is secret when its last word names a credential: api_token, hf_token,
-# client_secret, password, api_key, AccessKey, credentials. Settings that merely
-# mention tokens (max_tokens, pad_token_id, tokenizer, bos_token) are kept.
-_SECRET_LAST_WORD = {"token", "secret", "password", "passwd", "pwd", "credential", "credentials"}
-_SECRET_KEY_PREFIX = {"api", "access", "private", "secret", "auth"}
-_TOKENIZER_TOKENS = {"bos", "eos", "pad", "unk", "sep", "cls", "mask"}
+# A key is secret when its last word names a credential (api_token, client_secret,
+# password, passphrase, credentials), when it is spelled as one word (apikey,
+# privatekey, accessToken), or when it ends in "key" (openai_key, a bare `key`
+# under [wandb]) unless the key is a known non-secret one (sort_key, rng_key).
+# Settings that only mention tokens (max_tokens, pad_token_id, bos_token) are kept.
+_SECRET_LAST_WORD = {
+    "token", "secret", "password", "passwd", "pwd", "passphrase", "credential", "credentials",
+}  # fmt: skip
+_SECRET_JOINED = ("apikey", "privatekey", "secretkey", "accesskey", "accesstoken", "authtoken")
 REDACTED = "<redacted>"
+_TOKENIZER_TOKENS = {"bos", "eos", "pad", "unk", "sep", "cls", "mask"}
+_NOT_SECRET_KEY = {
+    "sort", "primary", "foreign", "cache", "group", "join", "hash", "partition", "index",
+    "lookup", "dict", "metric", "label", "target", "id", "feature", "column", "split",
+    "seed", "rng", "prng", "random", "monitor",
+}  # fmt: skip
 
 
 def _is_secret_key(key: str) -> bool:
@@ -258,7 +267,9 @@ def _is_secret_key(key: str) -> bool:
     last, before = words[-1], words[-2] if len(words) > 1 else ""
     if last == "token" and before in _TOKENIZER_TOKENS:
         return False
-    return last in _SECRET_LAST_WORD or (last == "key" and before in _SECRET_KEY_PREFIX)
+    if last in _SECRET_LAST_WORD or "".join(words).endswith(_SECRET_JOINED):
+        return True
+    return last == "key" and before not in _NOT_SECRET_KEY
 
 
 def _redact(value: Any) -> Any:
@@ -500,6 +511,8 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     missing = [str(s) for s in seeds if str(s) not in per_seed]
     if missing:
         problems.append(f"metrics missing for seeds {missing}")
+    problems += _unlisted_seeds(per_seed, seeds, "metrics")
+    problems += _empty_metrics(per_seed, "metric")
     problems += _non_finite(per_seed, "metric")
     problems += _identical_across_seeds(per_seed, "metric")
     problems += _uneven_metrics(per_seed, "metric")
@@ -510,16 +523,38 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
         unpaired = [str(s) for s in seeds if str(s) not in base]
         if unpaired:
             problems.append(f"baseline missing for seeds {unpaired}")
+        problems += _unlisted_seeds(base, seeds, "baseline")
+        problems += _empty_metrics(base, "baseline")
         problems += _non_finite(base, "baseline")
         problems += _uneven_metrics(base, "baseline")
         problems += _summary_mismatch(baseline, "baseline")
     versions = data.get("versions")
     packages = versions.get("packages") if isinstance(versions, dict) else None
-    if isinstance(packages, dict):
+    if not isinstance(packages, dict):
+        problems.append(
+            f"versions.packages must be an object of package versions, got {packages!r}"
+        )
+    else:
         absent = sorted(name for name, version in packages.items() if not version)
         if absent:
             problems.append(f"required packages with no recorded version: {absent}")
     return problems
+
+
+def _unlisted_seeds(per_seed: Any, seeds: list[Any], what: str) -> list[str]:
+    """Every per-seed entry must belong to a listed seed, or it has no seed file behind it."""
+    if not isinstance(per_seed, dict):
+        return [f"{what} per_seed must be an object keyed by seed"]
+    extra = sorted(set(map(str, per_seed)) - {str(s) for s in seeds})
+    return [f"{what} has entries for seeds {extra} that aren't in seeds"] if extra else []
+
+
+def _empty_metrics(per_seed: Any, what: str) -> list[str]:
+    """A seed with no metrics has nothing to verify; every other check would pass vacuously."""
+    if not isinstance(per_seed, dict):
+        return []
+    bad = sorted(str(s) for s, m in per_seed.items() if not isinstance(m, dict) or not m)
+    return [f"{what}s: seeds {bad} have no metrics (an empty or non-object entry)"] if bad else []
 
 
 def _uneven_metrics(per_seed: dict[str, Any], what: str) -> list[str]:
@@ -665,6 +700,26 @@ def cleanup(root: Path) -> list[str]:
 # --- CLI -----------------------------------------------------------------------
 
 
+TERMINATION_SIGNALS = tuple(
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
+)
+
+
+def _exit_on_termination() -> None:
+    """Turn SIGTERM/SIGHUP into SystemExit, so ``_run`` kills the command's process tree.
+
+    The command runs in its own process group (so a timeout can kill the whole
+    tree), which also means it no longer dies with verify. On Windows a
+    termination can't be caught; only Ctrl-C and timeouts clean up there.
+    """
+
+    def stop(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    for sig in TERMINATION_SIGNALS:
+        signal.signal(sig, stop)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ml_checks.verify", description=__doc__)
     parser.add_argument("step", choices=STEPS)
@@ -676,6 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         help="check-evidence: don't re-hash the data (for CI without the dataset)",
     )
     args = parser.parse_args(argv)
+    _exit_on_termination()
     # Windows pipes default to a legacy code page without ✓ and ✗; never crash on output.
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
