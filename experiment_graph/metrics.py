@@ -29,6 +29,10 @@ class MetricsError(Exception):
     """runs.db can't be summarised; the message says why."""
 
 
+class NoRunRecords(MetricsError):
+    """runs.db is readable but holds no run records yet."""
+
+
 @dataclass(frozen=True)
 class Finished:
     """One finished run: who implemented it and whether the gate passed."""
@@ -50,10 +54,10 @@ def connect(runs_db: Path) -> sqlite3.Connection:
         raise MetricsError(f"{runs_db} can't be read as a database: {err}") from err
     if "run_records" not in tables:
         db.close()
-        raise MetricsError(f"{runs_db} has no run_records table: is it the graph's runs.db?")
+        raise NoRunRecords(f"{runs_db} has no run_records table: is it the graph's runs.db?")
     if db.execute("SELECT COUNT(*) FROM run_records").fetchone()[0] == 0:
         db.close()
-        raise MetricsError(f"{runs_db} has no run records yet: run the graph first")
+        raise NoRunRecords(f"{runs_db} has no run records yet: run the graph first")
     return db
 
 

@@ -68,13 +68,14 @@ class Agent:
     name: str = "scripted"
     unprobed: bool = False  # a test stand-in: no CLI, no permission flags to probe
     runs_agent_code: bool = False
+    model: str = "scripted"
     calls: list[AgentInput] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         with self.lock:
             self.calls.append(inp)
-        return RunResult(self.fn(inp, ctx), {"vendor": self.vendor, "model": "scripted"})
+        return RunResult(self.fn(inp, ctx), {"vendor": self.vendor, "model": self.model})
 
 
 def coordinator(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
@@ -265,8 +266,11 @@ def run_graph(
     timeout: float = 120,
     protected: tuple[str, ...] = gates.PROTECTED,
     max_calls: int | None = None,
+    scripted: dict[str, Agent] | None = None,
 ) -> Run:
-    scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
+    """Run the graph once; `scripted` gives the agents themselves (else one per fn)."""
+    if scripted is None:
+        scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
     registry = Registry(tmp / "runs.db")
     nodes = build(
         lambda agent, permission: scripted[agent],

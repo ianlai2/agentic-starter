@@ -1,0 +1,33 @@
+# Who plays each role in the experiment graph (python -m experiment_graph.routing).
+#
+# Only the implementer is chosen from results: from the gate's code-made result of
+# each finished run, never from an agent's verdict. Untried candidates go first.
+# The verifier is the first one below whose vendor differs from the implementer's.
+# `model = "default"` means the CLI's own default model.
+#
+# Don't run the graph with real agent CLIs until upstream's runner-containment fix
+# is vendored (see vendor/graph.json and AGENTS.md, "Orchestrated mode").
+
+[routing]
+allow_same_vendor = false  # true only for single-CLI testing; every run record says so
+
+[[implementer]]
+vendor = "anthropic"
+model = "default"
+
+[[implementer]]
+vendor = "openai"
+model = "default"
+
+[[verifier]]
+vendor = "openai"
+model = "default"
+
+[[verifier]]
+vendor = "google"
+model = "default"
+
+[fixed]
+coordinator = { vendor = "anthropic", model = "default" }
+proposer = { vendor = "anthropic", model = "default" }
+finisher = { vendor = "google", model = "default" }

@@ -34,6 +34,7 @@ from sklearn.preprocessing import StandardScaler
 import corrections
 import governance
 import public_text
+from experiment_graph import metrics, routing
 from ml_checks import verify
 from ml_checks.config import RunConfig, load_config
 from ml_checks.errors import CheckFailed
@@ -63,6 +64,8 @@ PARSER_MODULES = {
     "public_text": public_text,
     "notes_evidence": notes_evidence,
     "vendor_graph": vendor_graph,
+    "metrics": metrics,
+    "routing": routing,
 }
 
 
@@ -114,6 +117,19 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
         "an empty notes file makes no claim; check_repo fails a repo whose notes compare"
         " nothing (its own cases below)"
     ),
+    ("metrics.main", "empty"): CLI,
+    ("metrics.main", "unparseable"): CLI,
+    ("metrics.finished_runs", "empty"): "reads a connection metrics.connect already checked",
+    ("metrics.finished_runs", "unparseable"): "reads a connection metrics.connect already checked",
+    ("routing.rewards", "empty"): NOTHING_IS_FINE + " (no history before the first run)",
+    ("routing.plan", "empty"): "takes a Config load_config validated; reads runs.db via rewards",
+    (
+        "routing.plan",
+        "unparseable",
+    ): "takes a Config load_config validated; reads runs.db via rewards",
+    ("routing.record", "unparseable"): "writes a Plan routing.plan built; parses nothing",
+    ("routing.factory", "empty"): "wraps a Plan in a function; parses nothing",
+    ("routing.factory", "unparseable"): "wraps a Plan in a function; parses nothing",
 }
 
 
@@ -121,6 +137,10 @@ def _ci(tmp: Path, text: str) -> list[str]:
     (tmp / ".github" / "workflows").mkdir(parents=True)
     (tmp / ".github" / "workflows" / "ci.yml").write_text(text, encoding="utf-8")
     return governance.ci_jobs(tmp)
+def _file(tmp: Path, name: str, text: str) -> Path:
+    path = tmp / name
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 REPORTS = "reports"  # the call returns a non-empty list of problems
@@ -492,6 +512,56 @@ CASES: dict[str, dict[str, Case]] = {
     "notes_evidence.check_repo": {
         "empty": reports(lambda t: notes_evidence.check_repo(t)[0]),
         "unparseable": reports(lambda t: _repo_notes(t, "## A run\n\x00 |\n")),
+    },
+    "metrics.connect": {
+        "empty": raises(
+            metrics.MetricsError,
+            "no run_records table",
+            lambda t: metrics.connect(_file(t, "runs.db", "")),
+        ),
+        "unparseable": raises(
+            metrics.MetricsError,
+            "can't be read",
+            lambda t: metrics.connect(_file(t, "runs.db", "not a database")),
+        ),
+    },
+    "metrics.summary": {
+        "empty": raises(
+            metrics.MetricsError,
+            "no run_records table",
+            lambda t: metrics.summary(_file(t, "runs.db", "")),
+        ),
+        "unparseable": raises(
+            metrics.MetricsError,
+            "can't be read",
+            lambda t: metrics.summary(_file(t, "runs.db", "not a database")),
+        ),
+    },
+    "routing.load_config": {
+        "empty": raises(
+            routing.RoutingError,
+            "is empty",
+            lambda t: routing.load_config(_file(t, "routing.toml", "")),
+        ),
+        "unparseable": raises(
+            routing.RoutingError,
+            "can't be parsed",
+            lambda t: routing.load_config(_file(t, "routing.toml", BAD_TOML)),
+        ),
+    },
+    "routing.rewards": {
+        "unparseable": raises(
+            routing.RoutingError,
+            "can't be read",
+            lambda t: routing.rewards(_file(t, "runs.db", "not a database")),
+        ),
+    },
+    "routing.record": {
+        "empty": raises(
+            routing.RoutingError,
+            "needs the run_id",
+            lambda t: routing.record(t / "runs.db", "", routing.Plan({})),
+        ),
     },
     "corrections.load_classes": {
         "empty": raises(ValueError, "lists no correction classes", lambda t: _classes(t, "")),

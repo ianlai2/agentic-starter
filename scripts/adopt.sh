@@ -228,6 +228,7 @@ install_graph_extras() {
     copy_dir_if_absent "$TEMPLATE/graph" graph
     copy_dir_if_absent "$TEMPLATE/experiment_graph" experiment_graph
     copy_file_if_absent "$TEMPLATE/vendor/graph.json" vendor/graph.json
+    copy_file_if_absent "$kit/experiments/routing.toml" experiments/routing.toml
     # The job runner's scratch file and the graph's databases are state, not source.
     local line header=0
     for line in .agentgraph-job.json 'data/agentgraph.db*' 'data/runs.db*'; do

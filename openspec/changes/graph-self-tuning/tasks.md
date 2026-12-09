@@ -9,11 +9,11 @@
 
 ## 3. Routing
 
-- [ ] 3.1 `experiment_graph/routing.py`: `load_config(path)` for `experiments/routing.toml` (implementer candidates, verifier candidates, fixed roles). Tests first: `test_routing_config_is_validated` (a bad config raises an error naming the key: no candidates, missing vendor, unknown role), plus empty and unparseable files, added to `tests/test_empty_and_unparseable.py`.
-- [ ] 3.2 `rewards(runs_db)` per implementer candidate, from the verifier row's `gate_result` of finished runs (0 when the verifier was never reached). Tests first: `test_reward_ignores_agent_verdicts` (scenario "Reward ignores agent verdicts") and `test_unreached_verifier_counts_as_a_failure`.
-- [ ] 3.3 `plan(config, runs_db, seed, arm="")`: untried first, then Thompson sampling, and the verifier by rule. Tests first: `test_untried_candidate_first`, `test_better_implementer_is_preferred` (20 seeds), `test_same_seed_same_plan`, and `test_only_same_vendor_verifiers_is_refused` (scenario "Only same-vendor verifiers"; also `allow_same_vendor=True` passes).
-- [ ] 3.4 `record(runs_db, run_id, plan)` writes the `routing` table, and `factory(plan, runner_for)` gives `build()` its `make`. Tests first: `test_a_plan_is_recorded` (scenario "A plan is recorded"), and `test_routed_graph_runs_end_to_end` (a scripted run built from a plan passes; its run records carry the planned vendors).
-- [ ] 3.5 `kits/ml/experiments/routing.toml` template, installed by `--with-graph`. Test: the adoption tests already check every file adopt writes; `test_routing_template_loads` loads the installed copy.
+- [x] 3.1 `experiment_graph/routing.py`: `load_config(path)` for `experiments/routing.toml` (implementer candidates, verifier candidates, fixed roles). Tests first: `test_routing_config_is_validated` (a bad config raises an error naming the key: no candidates, missing vendor, unknown role), plus empty and unparseable files, added to `tests/test_empty_and_unparseable.py`.
+- [x] 3.2 `rewards(runs_db)` per implementer candidate, from the verifier row's `gate_result` of finished runs (0 when the verifier was never reached). Tests first: `test_reward_ignores_agent_verdicts` (scenario "Reward ignores agent verdicts") and `test_unreached_verifier_counts_as_a_failure`.
+- [x] 3.3 `plan(config, runs_db, seed, arm="")`: untried first, then Thompson sampling, and the verifier by rule. Tests first: `test_untried_candidate_first`, `test_better_implementer_is_preferred` (20 seeds), `test_same_seed_same_plan`, and `test_only_same_vendor_verifiers_is_refused` (scenario "Only same-vendor verifiers"; also `allow_same_vendor=True` passes).
+- [x] 3.4 `record(runs_db, run_id, plan)` writes the `routing` table, and `factory(plan, runner_for)` gives `build()` its `make`. Tests first: `test_a_plan_is_recorded` (scenario "A plan is recorded"), and `test_routed_graph_runs_end_to_end` (a scripted run built from a plan passes; its run records carry the planned vendors).
+- [x] 3.5 `kits/ml/experiments/routing.toml` template, installed by `--with-graph`. Test: the adoption tests already check every file adopt writes; `test_routing_template_loads` loads the installed copy.
 
 ## 4. Ablation
 
