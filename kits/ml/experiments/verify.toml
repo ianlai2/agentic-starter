@@ -6,7 +6,7 @@
 [verify]
 # The pre-registration (metric, threshold, seeds), committed on its own before the
 # code that runs it; check-evidence refuses results from the commit that wrote it.
-# Replace <change-id>. Use [] only if the experiment has no pre-registration.
+# Replace <change-id>. At least one file: an empty list is refused.
 preregistration = ["openspec/changes/<change-id>/experiment.md"]
 smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"
