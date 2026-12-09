@@ -47,7 +47,8 @@ EVIDENCE = "evidence"
 GATE = "gate"
 REWORK = "rework"
 VERDICT = "verdict"
-RESERVED = (APPROVAL, APPROVAL_REQUEST, HANDOFF, EVIDENCE, GATE, REWORK)
+OUTCOME = "outcome"
+RESERVED = (APPROVAL, APPROVAL_REQUEST, HANDOFF, EVIDENCE, GATE, REWORK, OUTCOME)
 # The one node whose code writes each reserved key. Every other node's output has it
 # stripped; the writer's gate either sets it after `clean` or lists it in `keep`.
 WRITERS = {
@@ -57,6 +58,7 @@ WRITERS = {
     EVIDENCE: "job",
     GATE: "verifier",
     REWORK: "verifier",
+    OUTCOME: "finisher",
 }
 APPROVE = re.compile(r"^\s*approve\s+([0-9a-f]{12})\s*$", re.I)
 MIN_SEEDS = 3
@@ -469,6 +471,25 @@ def kit(
     return trusted_python(python, trusted, "ml_checks.verify", step, *args, "--root", str(checkout))
 
 
+def gate_checkout(repo: Path, sha: str) -> Path:
+    """A plain detached checkout of `sha` for the gate's own (code) checks.
+
+    Upstream's verifier checkout deletes agent-tool config (`.claude/`, `.gemini/`, ...)
+    so the verifier's CLI can't load it; to `check-evidence` those deletions are
+    changed files. The gate is code, so it checks the commit as committed. No agent
+    ever runs in this checkout.
+    """
+    full = _git(repo, "rev-parse", "--verify", f"{sha}^{{commit}}")
+    path = repo / ".worktrees" / f"gate-{full[:12]}"
+    if path.exists() and _git(path, "rev-parse", "HEAD") != full:
+        _git(repo, "worktree", "remove", "--force", str(path))
+    if not path.exists():
+        _git(repo, "worktree", "add", "--detach", str(path), full)
+    if _git(path, "status", "--porcelain"):
+        raise RuntimeError(f"the gate's checkout {path} has changes: remove it and run again")
+    return path
+
+
 class ExperimentJob:
     """Code, not an agent: runs verify at the handoff SHA and commits the evidence on top."""
 
@@ -559,10 +580,16 @@ class VerifierGate(Gate):
         prereg_text = inp.artifacts.get(PREREG)
         if prereg_text is None or approved(inp.artifacts) is None:
             raise PreconditionMissing("the approval is not for the current pre-registration")
+        # The agent reads upstream's verifier checkout, stripped of agent-tool config;
+        # the gate's own kit runs read a plain checkout of the same commit (gate_checkout).
         checkout = Worktrees(self.repo).verifier(str(evidence["evidence_sha"]))
         approval = approved(inp.artifacts) or {}
         gate = self._gate(
-            checkout, evidence, parse_preregistration(prereg_text), ctx, str(approval["base"])
+            gate_checkout(self.repo, str(evidence["evidence_sha"])),
+            evidence,
+            parse_preregistration(prereg_text),
+            ctx,
+            str(approval["base"]),
         )
         shown = dataclasses.replace(inp, artifacts={**inp.artifacts, GATE: json.dumps(gate)})
         res = self.inner.run(shown, dataclasses.replace(ctx, workdir=str(checkout)))
@@ -616,7 +643,7 @@ class VerifierGate(Gate):
         gate["check_evidence_output"] = (r.stdout + r.stderr).strip()[-1500:]
         # The data, the baseline and the committed pre-registration are the approved
         # base commit's: re-run the baseline there, from the trusted tree (bind.py).
-        trusted = Worktrees(self.repo).verifier(base)
+        trusted = gate_checkout(self.repo, base)
         argv, env = trusted_python(
             self.python, self.repo, "experiment_graph.bind",
             "--base", str(trusted), "--evidence", str(checkout / str(evidence["path"])),
@@ -680,7 +707,11 @@ class FinisherGate(Gate):
             problems.append("the evidence on the board isn't the evidence the gate checked")
         reasons = [m["content"] for m in inp.inbox if str(m.get("content", "")).startswith("FAIL")]
         if problems or reasons:
-            action["final"] = "FAIL: " + "; ".join(problems + reasons) + f" | finisher said: {said}"
+            # Upstream accepts `final` only after a passing verdict: a failed run ends
+            # without one, stalled for a human, with the finisher's FAIL as `outcome`.
+            action["final"] = ""
+            why = "FAIL: " + "; ".join(problems + reasons) + f" | finisher said: {said}"
+            _set_artifact(action, OUTCOME, why)
             return action, meta
         self.registry.record(
             run_id=inp.run_id,
@@ -696,4 +727,5 @@ class FinisherGate(Gate):
         action["final"] = (
             f"PASS: {gate.get('judge_output')} at {str(gate['code_sha'])[:12]} | {said}"
         )
+        _set_artifact(action, OUTCOME, action["final"])
         return action, meta

@@ -1,11 +1,12 @@
 {
   "repo": "ianlai2/agentgraph",
-  "branch": "terminal-runners",
-  "commit": "aa0732e31294d4e9f90af671ec5a2c11a6e8c2e2",
-  "tree": "a7632723f20b35dea43cc07b2204e2f83648155e",
-  "checked": "CI green at this commit: docker, graph (ubuntu-latest), graph (windows-latest), openspec, vendored, on push and PR (REST check-runs, 2026-12-09). Phase 1 terminal-runners archived here.",
+  "branch": "runner-containment",
+  "commit": "c2d1bbc8e2e10514f7d28df33179d83b67c291c3",
+  "tree": "72c83b6735405cddaa1e9b076e106a8e3985b81d",
+  "checked": "CI green at this commit: docker, graph (ubuntu-latest), graph (windows-latest), openspec, vendored: 5 of 5 check runs success (REST check-runs, 2026-12-09). runner-containment archived here (ianlai2/agentgraph PR #3).",
   "how": "git -C <agentgraph checkout> archive <commit> graph | tar -x, from the template root",
   "previous": [
+    "aa0732e31294d4e9f90af671ec5a2c11a6e8c2e2",
     "f018e56a45a404f5a29abf0a63d18b76b0a697db"
   ]
 }

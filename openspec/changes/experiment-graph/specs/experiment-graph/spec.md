@@ -58,7 +58,7 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 - **THEN** the handoff is refused, the job node only reports the refusal (it never runs `verify`), and the run records no success
 
 ### Requirement: The gate decides the verdict
-The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric and bar. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed.
+The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric and bar. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed. Only a passing run sets `final` (agentgraph accepts `final` only after a passing verdict); a failed run ends without it, stalled for a human, and the finisher writes its FAIL and the reasons as the `outcome` artifact, which only the finisher may write.
 
 #### Scenario: Clean experiment end to end
 - **GIVEN** the toy experiment and scripted agents that follow their instructions
@@ -73,12 +73,12 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 #### Scenario: Leaky split in the graph
 - **GIVEN** an implementer that splits the toy data by visit instead of by patient
 - **WHEN** the job runs `verify`
-- **THEN** the leakage check stops it before any evidence exists, the verifier is never invoked, and the run finishes with FAIL
+- **THEN** the leakage check stops it before any evidence exists, the verifier is never invoked, and the run ends with the finisher's `outcome` FAIL
 
 #### Scenario: Implementer lowers the bar in its own commit
 - **GIVEN** a graph built without `threshold.toml` among the protected paths, and an implementer that lowers `min_improvement` in its commit
 - **WHEN** the verifier's gate runs `check-evidence`
-- **THEN** it refuses, because the pre-registration changed in the commit that produced the results, and the run finishes with FAIL
+- **THEN** it refuses, because the pre-registration changed in the commit that produced the results, and the run ends with the finisher's `outcome` FAIL
 
 #### Scenario: Implementer weakens the baseline or changes the data
 - **GIVEN** an approved pre-registration and an implementer that makes the baseline in `train.py` worse, or drops rows from the data
@@ -88,7 +88,7 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 #### Scenario: Approved text disagrees with the committed threshold
 - **GIVEN** a human-approved pre-registration whose `min_improvement` differs from the `threshold.toml` committed at the approved base
 - **WHEN** the verifier's gate runs on a result that clears the approved bar
-- **THEN** the base binding fails, naming the committed value, and the run finishes with FAIL
+- **THEN** the base binding fails, naming the committed value, and the run ends with the finisher's `outcome` FAIL
 
 #### Scenario: A module planted in the checkout
 - **GIVEN** an implementer that commits a `json.py` that makes `check-evidence` exit 0
