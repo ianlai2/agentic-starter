@@ -24,3 +24,12 @@
 
 - [x] 5.1 `AGENTS.md` "Orchestrated mode" and the README: metrics, routing and ablation commands. The scripted-only warning stays. Test: `tests/test_tooling.py` still passes, and governance's table check passes.
 - [x] 5.2 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR. (Review: steering's FAIL on the first implementation, fixed; a fresh same-vendor reviewer's FAIL at `efe2e5a`, one blocker, fixed at wrap-up. A cross-vendor review is still pending before merge.)
+
+## 6. Open from steering's batch-4 review (not started; each needs a test seen failing first)
+
+- [ ] 6.1 Defect 3: move the run registry out of any implementer worktree's reach, and have routing read only integrity-checked rows that the gate wrote.
+- [ ] 6.2 Risk 6: give routing the bounds and proposal step the design implies (a change of implementer is proposed, not applied), or say in the design that it has none.
+- [ ] 6.3 Risk 7: attribute an unfinished run to the stage it stopped at.
+- [ ] 6.4 Risk 8: record the routing table's seed and SHA with each plan, and have `record()` refuse a run that doesn't exist.
+- [ ] 6.5 Risk 9: `ablate` reports "helps" only past a noise bar (for example the paired verdict from `ml_checks.stats`).
+- [ ] 6.6 Wire `routing.plan()` into a run path. Today only tests call it, so routing changes no real run.

@@ -12,6 +12,7 @@
 - [unstated-mechanism] Review: the design didn't say whether ablation runs feed the routing reward → they don't (a component was off), stated in `rewards` and the spec; `test_ablation_runs_earn_no_reward`. And a gate pass with an agent "fail" is a pass for routing, now tested: `test_gate_pass_with_an_agent_fail_is_a_pass`.
 - [platform] Windows CI failed at `0c260dc` and `8bf432e`: the conflict-marker lint opened every path `git ls-files` lists, and the tracked symlink `.claude/skills/openspec` is a directory in the Windows checkout, so it raised `PermissionError` → the lint reads only regular tracked files (index mode 100644 or 100755); `test_the_conflict_lint_reads_only_regular_files` (with every tracked name selected: `assert ['link', 'skills/a.md'] == ['skills/a.md']`).
 - [masked-failure] Review at `efe2e5a` (fresh reviewer, same vendor), FAIL with one blocker: `rewards` returned nothing while `run_records` was empty or missing, even with plans in the routing table. The orchestrator writes a record only after a call returns, so a run planned while the first run's first call was still going (or killed during it) was ignored, and the same implementer was picked again as "untried". This is the same hole as blocker 2, one step earlier → `rewards` reads the routing table whether or not any run record exists (`metrics.connect(require_records=False)`, and `finished_runs` treats a missing table as none finished); `test_a_plan_counts_before_any_run_record_lands` (empty table, and no table).
+- [gate-trusts-agent] Steering's batch-4 review (11:28), defect 3, **open**: `data/runs.db` is reachable from an implementer worktree, so an agent can write its own routing reward → not fixed yet: task 6.1, plus experiment-graph's task 7.2 (the inventory check).
 
 ## Proofs that checks fail
 
@@ -66,3 +67,7 @@
 - Next: a cross-vendor review against the spec deltas; the user's call on scheduling `ablate`.
 - Watch out: the open risks above.
 
+## 2026-12-09 — Claude Code (Anthropic), after steering's batch-4 review
+- Done: nothing new in code. Defect 3 and risks 6–9 are recorded as tasks 6.1–6.6; tasks 1–5 stay ticked.
+- Next: task 6.1 (registry out of agent reach), after experiment-graph's 7.2. This change is not ready to merge until 6.1 is done.
+- Watch out: `routing.plan()` has no caller outside tests, so nothing routes real runs yet.
