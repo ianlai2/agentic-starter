@@ -65,8 +65,9 @@ For a paired comparison (the same seeds for candidate and baseline), use
 
 ```python
 from ml_checks.stats import assert_significant_improvement, paired_differences
-diffs = paired_differences(evidence, "accuracy")       # candidate - baseline, per seed
-assert_significant_improvement(diffs, min_improvement=0.01)   # raises with every reason
+
+diffs = paired_differences(evidence, "accuracy")  # candidate - baseline, per seed
+assert_significant_improvement(diffs, min_improvement=0.01)  # raises with every reason
 ```
 
 It passes only when the mean improvement reaches the pre-registered
