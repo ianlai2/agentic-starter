@@ -1,0 +1,38 @@
+# Spec Delta
+
+## Purpose
+How `scripts/adopt.sh` adds the agentic-starter setup to an existing project, with and without the opt-in `--with-graph` ML and orchestration extras.
+
+## ADDED Requirements
+
+### Requirement: Plain adoption is language-agnostic
+Running `adopt.sh` without `--with-graph` SHALL add no Python files, no `graph/` directory, no `ml_checks/` directory, no `experiments/` directory and no `ml-experiment` schema to the target project.
+
+#### Scenario: Adopt without the flag
+- **GIVEN** an empty git repository
+- **WHEN** `adopt.sh <repo>` runs
+- **THEN** no file ending in `.py`, `.pyi` or `.ipynb` exists in the repository
+- **AND** none of `graph/`, `ml_checks/`, `experiments/` or `openspec/schemas/ml-experiment/` exists
+
+### Requirement: Opt-in adoption adds the ML kit
+Running `adopt.sh --with-graph` SHALL add the ML check kit (`ml_checks/`), the experiments map (`experiments/`), the `verify-experiment` skill and the `ml-experiment` OpenSpec schema, and SHALL set `schema: ml-experiment` in a newly created `openspec/config.yaml`.
+
+#### Scenario: Adopt with the flag
+- **GIVEN** an empty git repository
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** `ml_checks/__init__.py`, `experiments/README.md`, `experiments/verify.toml`, `.agents/skills/verify-experiment/SKILL.md` and `openspec/schemas/ml-experiment/schema.yaml` exist
+- **AND** `openspec validate --all` exits 0
+
+#### Scenario: Graph not yet available
+- **GIVEN** the template has no `graph/` directory yet
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** it prints that `graph/` arrives with the `experiment-graph` change and still installs the kit
+
+### Requirement: Adoption never overwrites
+`adopt.sh`, with or without `--with-graph`, SHALL NOT modify any file that existed in the target before it ran, other than appending `.worktrees/` to `.gitignore`.
+
+#### Scenario: Existing files are preserved
+- **GIVEN** a repository with its own `AGENTS.md`, `experiments/README.md` and `ml_checks/__init__.py`
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** each of those files is byte-for-byte unchanged
+- **AND** the output names each skipped file and the template path to merge from
