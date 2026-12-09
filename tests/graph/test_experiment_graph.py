@@ -1587,3 +1587,22 @@ def test_the_verifier_is_told_to_judge_the_change_only() -> None:
     assert "Whether the gate is isolated is a fact the gate reports" in text, text
     assert "never a reason to fail the change" in text, text
     assert "inconclusive (gate not isolated)" in text and "human gate" in text, text
+def test_fixture_matches_a_real_graph_run(toy: Project, tmp_path: Path) -> None:
+    """tests/graph/runs_fixture.py writes the rows a real scripted run writes."""
+    from runs_fixture import FakeRun, write_runs
+
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    fields = ("agent", "outcome", "vendor", "model", "gate_result", "verdict")
+
+    def shape(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+        return [tuple(r[f] for f in fields) for r in rows]
+
+    fake_db = tmp_path / "fake.db"
+    (run_id,) = write_runs(fake_db, [FakeRun(implementer=("v-implementer", "scripted"))])
+    with sqlite3.connect(fake_db) as db:
+        db.row_factory = sqlite3.Row
+        q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
+        fake = [dict(r) for r in db.execute(q, (run_id,))]
+    assert shape(fake) == shape(run.records())
+    assert len(Registry(fake_db).rows()) == len(run.registry.rows()) == 1

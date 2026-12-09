@@ -1,11 +1,11 @@
 ## 1. Fixtures
 
-- [ ] 1.1 `tests/graph/runs_fixture.py` writes a `runs.db` with agentgraph's own `RunRecords` (and the registry) from a compact description of finished runs: implementer vendor and model, gate result, verifier agent verdict, whether the verifier was reached. No hand-written SQL for `run_records`, so a schema change upstream breaks these tests at re-vendor. Test: `test_fixture_matches_a_real_graph_run` compares the fixture's rows for a passing run with the rows of a scripted `run_graph` run (same agents, outcomes and gate fields).
+- [x] 1.1 `tests/graph/runs_fixture.py` writes a `runs.db` with agentgraph's own `RunRecords` (and the registry) from a compact description of finished runs: implementer vendor and model, gate result, verifier agent verdict, whether the verifier was reached. No hand-written SQL for `run_records`, so a schema change upstream breaks these tests at re-vendor. Test: `test_fixture_matches_a_real_graph_run` compares the fixture's rows for a passing run with the rows of a scripted `run_graph` run (same agents, outcomes and gate fields).
 
 ## 2. Metrics
 
-- [ ] 2.1 `experiment_graph/metrics.py`: `summary(runs_db)` per `(agent, vendor, model)`, with calls, outcomes, refusal rate, tokens, wall time, and the implementer's gate pass rate over finished runs. Tests first: `test_metrics_from_run_records` (scenario "Metrics from run records") and `test_metrics_on_an_empty_database` (scenario "Metrics on an empty database"; also a missing file and a database without `run_records`).
-- [ ] 2.2 `python -m experiment_graph.metrics --runs <db> [--json]`. Test: `test_metrics_cli_json` (the JSON parses and matches `summary`; exit 1 with the error on an empty database).
+- [x] 2.1 `experiment_graph/metrics.py`: `summary(runs_db)` per `(agent, vendor, model)`, with calls, outcomes, refusal rate, tokens, wall time, and the implementer's gate pass rate over finished runs. Tests first: `test_metrics_from_run_records` (scenario "Metrics from run records") and `test_metrics_on_an_empty_database` (scenario "Metrics on an empty database"; also a missing file and a database without `run_records`).
+- [x] 2.2 `python -m experiment_graph.metrics --runs <db> [--json]`. Test: `test_metrics_cli_json` (the JSON parses and matches `summary`; exit 1 with the error on an empty database).
 
 ## 3. Routing
 

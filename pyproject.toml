@@ -44,7 +44,7 @@ ignore = ["F722"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = ["kits/ml", "scripts", "tests", "graph", "."]
+mypy_path = ["kits/ml", "scripts", "tests", "tests/graph", "graph", "."]
 files = ["."]
 exclude = ["^\\.venv/", "^\\.agents/", "^\\.claude/", "^openspec/", "^graph/"]
 explicit_package_bases = true
