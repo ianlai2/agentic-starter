@@ -138,6 +138,9 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
         "unparseable",
     ): "takes a Config load_config validated; reads runs.db via rewards",
     ("routing.record", "unparseable"): "writes a Plan routing.plan built; parses nothing",
+    ("routing.outside_work_trees", "empty"): "takes a path, not content: an empty path is the"
+    " current directory, judged like any other (refused inside a work tree)",
+    ("routing.outside_work_trees", "unparseable"): "checks where a path is; reads no file",
     ("routing.factory", "empty"): "wraps a Plan in a function; parses nothing",
     ("routing.factory", "unparseable"): "wraps a Plan in a function; parses nothing",
 }
