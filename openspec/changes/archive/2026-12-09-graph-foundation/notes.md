@@ -131,6 +131,8 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 
 ## Decisions made while user away
 
+- Archived by steering's order C (finished OpenSpec changes are archived): `openspec archive graph-foundation` merged its four spec deltas into `openspec/specs/`. graph-self-tuning is archived on its own branch. experiment-graph and toy-experiment stay open: stats-verdict still edits their spec deltas, and toy-experiment has an unticked task; archiving them earlier would split one change across PRs. Corrections in archived notes still count for the twice rule (`corrections.py` reads archived changes too).
+
 - The PR checklist check runs in its own workflow (`pr-body.yml`, on opened, edited, reopened and synchronize), not in `ci.yml`: editing a PR body must re-check it, and in `ci.yml` an `edited` event would cancel the running code jobs. The checklist lives once, word for word, in `governance.PR_CHECKLIST`; the template carries it (a test keeps them equal), and an answer goes on the item's own line: `| Answer: pass|fail|inconclusive|n/a | Evidence: ...`.
 
 - Docs-only PRs (steering's order B: match docs by extension): `*.md` by extension, but Markdown the template ships or tests read (`.agents/`, `.claude/`, `.github/`, `kits/`, `skills/`, `examples/`, `graph/`, `AGENTS.md`, `CLAUDE.md`) counts as code, since tests read it; the more conservative reading. Pushes to a PR branch don't start a second run (push runs on main only).
