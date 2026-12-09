@@ -8,7 +8,7 @@
 ## 2. Kit integration
 
 - [x] 2.1 Add `stats` to `CHECKS`, with fail-closed and empty-and-unparseable cases in the meta-tests. Test: `tests/kit/test_fail_closed.py::test_every_check_has_a_fail_closed_case` and `tests/test_empty_and_unparseable.py::test_every_check_and_parser_has_both_cases` pass with the module added.
-- [ ] 2.2 The `verify-experiment` skill and the kit README say when to use the stats check, and how many seeds it needs. Test: `tests/test_tooling.py` (still passes; the docs have no code).
+- [x] 2.2 The `verify-experiment` skill and the kit README say when to use the stats check, and how many seeds it needs. Test: `tests/test_tooling.py` (still passes; the docs have no code).
 
 ## 3. Verification
 

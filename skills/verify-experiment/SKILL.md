@@ -57,6 +57,25 @@ the current commit. Don't edit an evidence file by hand.
 Where the data isn't available (CI with a gitignored dataset), add
 `--skip-data-hash`, and say in your report that the data hash wasn't checked.
 
+## Judging the result
+
+The evidence says what ran; whether it beat the baseline is a separate judgement.
+For a paired comparison (the same seeds for candidate and baseline), use
+`ml_checks.stats`:
+
+```python
+from ml_checks.stats import assert_significant_improvement, paired_differences
+diffs = paired_differences(evidence, "accuracy")       # candidate - baseline, per seed
+assert_significant_improvement(diffs, min_improvement=0.01)   # raises with every reason
+```
+
+It passes only when the mean improvement reaches the pre-registered
+`min_improvement`, the bootstrap interval excludes 0, and an exact paired
+sign-flip test is significant. With n seeds the smallest possible p-value is
+2⁻ⁿ, so at `alpha = 0.05` you need **at least 5 seeds** (`verify`'s minimum of 3
+can never be significant); it refuses fewer and names how many you need.
+Pre-register `alpha` and the seed count with the threshold, before running.
+
 ## Reporting
 
 Report the verdict as **inconclusive (gate not isolated)**, which is what
