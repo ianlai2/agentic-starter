@@ -18,3 +18,19 @@
 
 - Proposal pre-approved: steering relayed the user's "i approve everything until then" (13:00 UTC). Taken from steering's list of items that don't touch `graph/`. `skill-evals`, the next item in the backlog, needs real `claude` CLI runs as judge, which spend the user's usage, so it is left for the user's call.
 - Not wired into the toy judge or the graph's gate: that needs an `alpha` in the pre-registration, which changes what a project commits to before it runs. That is the user's call.
+
+## Review risks left open (non-blocking, from the review at `8bf432e`)
+
+- **Lower-is-better metrics can't pass.** There is no direction flag, so a loss needs its differences negated by the caller. Neither the skill nor the README says so yet. **User's call:** add a `higher_is_better` field to the pre-registration, or document negating.
+- **Zero differences aren't counted against the seed budget.** Four non-zero differences out of five can't reach 0.05, and that fails as "not significant" instead of "too few informative seeds". The p-value is right; only the message is weaker.
+- **The up-front seed refusal only applies up to 16 seeds.** Beyond that, a very small `alpha` fails only after testing. This can only ever fail, never pass wrongly.
+- **Tiny differences are treated as ties** (an absolute floor of 1e-12), which only ever pushes towards failing.
+- **The false-positive test's margin is thin.** It is deterministic at its fixed seed (0.045 against 0.08); other seeds gave up to 0.0675.
+- **The proposal and tasks name `kits/ml/README`, which doesn't exist.** The docs went into the root `README.md`.
+- **Integer `per_seed` keys, which only a Python caller that skipped JSON would pass, are refused as unlisted.** This refuses; it never passes wrongly.
+
+## 2026-12-09 — Claude Code (Anthropic)
+- Done: all tasks. The review blocker (repeated seeds) and risks 1–2 are fixed test-first, the skill test reads UTF-8 for Windows, and a same-vendor review passed at `f2fabf8`.
+- Next: a cross-vendor review against the spec deltas; the user's call on wiring the verdict into the judge or gate (needs `alpha` and 5+ seeds) and on lower-is-better metrics.
+- Watch out: the open risks above.
+

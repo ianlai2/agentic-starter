@@ -12,4 +12,4 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR.
+- [x] 3.1 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR. (Review: a fresh same-vendor reviewer gave FAIL at `8bf432e` with one blocker, fixed, then PASS at `f2fabf8`. A cross-vendor review is still pending before merge.)
