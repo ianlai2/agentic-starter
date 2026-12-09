@@ -23,15 +23,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_experiment_graph import (  # type: ignore[import-not-found]  # a sibling test module
+from test_experiment_graph import (  # type: ignore[import-not-found, unused-ignore]  # sibling
     _approve_when_asked,
     _tune,
     cooperative,
-    copy_project,
     implement,
     run_graph,
 )
-from toy_helpers import Project, adopt_toy
+from toy_helpers import Project, adopt_toy, copy_project
 
 from experiment_graph import gates
 
