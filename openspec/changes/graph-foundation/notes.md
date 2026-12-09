@@ -58,6 +58,7 @@
 - [config] `adopt.sh` borrowed the user's global OpenSpec config and restored it in an EXIT trap, so a kill left it changed (batch-2 review) → OpenSpec's config commands and `init` run with a throwaway `XDG_CONFIG_HOME` (which OpenSpec prefers on every platform); the real file is never written
 - [prereg-order] `check-evidence` never looked at when the pre-registration was committed, so the toy example's threshold, chosen after the results and committed with them, passed every check (batch-2 review) → `verify.toml` requires `preregistration`; `check-evidence` refuses unless those files are in `code_sha` and last changed in a strict ancestor of it; `doctor` reports uncommitted ones
 - [masked-failure] Steering's batch-5 ledger: `preregistration = []` was accepted, and `_require_preregistered_first` returned early on an empty list, so one line in `verify.toml` switched the order check off → `load_settings` and the order check both refuse an empty list; `test_an_empty_preregistration_is_refused`, `test_the_order_check_refuses_an_empty_list` (mutant in experiment-graph's `tests/mutants.toml`, where the harness lives).
+- [ci-cost] Every push to the five stacked draft PRs ran the whole matrix (Windows included) with no concurrency cancel and no job timeouts, spending Actions minutes the account then ran out of (user, via steering) → ci.yml: concurrency per workflow and ref with cancel-in-progress, drafts run the Linux jobs only (full set when ready, on the `full-ci` label, and on main), docs-only commits skip the code jobs, pip/uv caches, `timeout-minutes` on every job; `tests/test_tooling.py::test_ci_keeps_its_cost_controls` fails if a control is dropped
 
 ## Proofs that checks fail
 
@@ -100,6 +101,17 @@
 
 - Batch-2 review: before the fixes, `test_renumbered_then_sliced_rows_need_ids` (`DID NOT RAISE ValueError`), `test_row_without_leading_pipe_is_an_error` and `test_row_of_empty_cells_is_an_error_not_a_separator` (`AssertionError: []`), the two `test_seed_in_a_comment_is_not_a_seed` cases, `test_evidence_outside_the_repo_is_a_clear_error`, `test_preregistration_in_the_same_commit_as_the_code_is_refused`, `test_preregistration_must_be_committed_at_code_sha`, `test_preregistration_setting_is_required` (6 failed) and `test_global_openspec_config_is_never_changed` (`the global config was changed while init ran`) failed. The rewritten meta-test, run against the old `leakage.py`, `regression.py`, `config.py`, `governance.py` and `corrections.py`, failed 10 cases (the five crashes, `parse_table` empty and broken, `load_classes` empty and malformed). All pass after. `test_preregistration_changed_after_the_runs_is_refused` passed before: the changed-since check already covers it, and the test guards that.
 - Empty pre-registration list, before the fix: `doctor` exited 0 (`assert 0 == 1`), and `_require_preregistered_first(root, sha, [])` didn't raise (`Failed: DID NOT RAISE VerifyError`).
+
+### CI cost controls (ci-cost)
+
+`ci_cost_gaps` on the workflow as it was before the fix (the parent of the commit "chore: CI runs less on draft PRs and docs-only commits"), and on the fixed one:
+
+```
+new: []
+old: ['concurrency keyed on workflow and ref', 'cancel-in-progress: true', 'ready_for_review and labeled in the pull_request types', 'the draft gate (the changes job reads pull_request.draft)', 'the full-ci label', 'the test matrix from the changes job', 'the docs-only filter', 'timeout-minutes on job openspec', 'timeout-minutes on job lint', 'timeout-minutes on job test']
+```
+
+`tests/test_tooling.py::test_the_cost_check_catches_the_old_ci` keeps that proof in the suite.
 
 ## Decisions made while user away
 

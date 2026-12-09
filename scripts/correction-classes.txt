@@ -16,3 +16,4 @@ metric-regression — a metric got worse without being caught
 artifact — generated or build output committed to git
 supply-chain — dependencies or CI actions that can change under you (unpinned versions, mutable tags)
 prereg-order — a threshold, metric or seed set fixed after seeing results, or committed with them
+ci-cost — CI that spends runner minutes it doesn't need (no cancel of superseded runs, the full matrix on drafts or docs-only commits, jobs without a timeout)
