@@ -32,12 +32,22 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** the evidence holds baseline metrics for seeds 0, 1 and 2, paired with the candidate's
 
 ### Requirement: Evidence stays valid only while the code is unchanged
-Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing except verify's own output files (`experiments/runs/<code_sha>/{drive,evidence,seed-N,baseline-seed-N}.json`) and the working tree has no other uncommitted changes. Any other file under `experiments/runs/` counts as code. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked.
+Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing except verify's own output files (`experiments/runs/<code_sha>/{drive,evidence,seed-N,baseline-seed-N}.json`) and the working tree has no other uncommitted changes. Any other file under `experiments/runs/` counts as code. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked. It SHALL also refuse evidence whose per-seed metrics differ from the committed `seed-N.json` files, whose summary differs from the per-seed values, or whose run folder differs from the committed copy. Config values under keys that look secret (token, secret, password, api key, credential, private key) SHALL be written to evidence as `<redacted>`.
 
 #### Scenario: Evidence committed on top of the code
 - **GIVEN** runs made at `abc123` and a later commit that adds only `experiments/runs/abc123/evidence.json`
 - **WHEN** `verify check-evidence` runs at the new `HEAD`
 - **THEN** it accepts the evidence
+
+#### Scenario: Metrics edited by hand
+- **GIVEN** committed evidence, and a later commit that raises one seed's metric in both `evidence.json` and `seed-0.json`
+- **WHEN** `verify check-evidence` runs
+- **THEN** it refuses, because the summary no longer matches the per-seed values
+
+#### Scenario: Secret in the run config
+- **GIVEN** a run config with `api_token = "sk-live-123"`
+- **WHEN** `verify evidence` writes the evidence
+- **THEN** the token's value is `<redacted>` and appears nowhere in `evidence.json`
 
 #### Scenario: Code changed after the runs
 - **GIVEN** runs made at `abc123` and a later commit that changes `src/train.py`

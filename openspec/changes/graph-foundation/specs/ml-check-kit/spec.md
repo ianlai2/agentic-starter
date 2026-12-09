@@ -15,7 +15,7 @@ Each check in `ml_checks` SHALL have a self-test in the template that seeds the 
 - **AND** a meta-test fails if any public check has no such test
 
 ### Requirement: Checks fail closed
-A check SHALL raise `CheckFailed` on input it cannot judge: a NaN or infinite metric, an empty test set, a missing group id or time, a guard that was never fitted, or a determinism check with fewer than two runs. A meta-test SHALL fail if a public check has neither a fail-closed case nor a stated reason why it has none. Every public check, and every parser or validator in `verify`, `governance` and `corrections`, SHALL fail on empty input and on unparseable input, and a meta-test SHALL require a case of each kind (or a stated reason) for each of them.
+A check SHALL raise `CheckFailed` on input it cannot judge: a NaN or infinite metric, an empty train or test set, a missing group id or time, a guard that was never fitted, or a determinism check with fewer than two runs. A meta-test SHALL fail if a public check has neither a fail-closed case nor a stated reason why it has none. Every public check, and every parser or validator in `verify`, `governance` and `corrections`, SHALL fail on empty input and on unparseable input, and a meta-test SHALL require a case of each kind (or a stated reason) for each of them.
 
 #### Scenario: Diverged run
 - **GIVEN** a run whose accuracy is NaN
@@ -26,6 +26,11 @@ A check SHALL raise `CheckFailed` on input it cannot judge: a NaN or infinite me
 - **GIVEN** any public check, or the evidence, settings, enforcement-table or corrections parser
 - **WHEN** it is given empty input, or input it can't parse
 - **THEN** it raises or reports a problem; it never passes silently
+
+#### Scenario: Empty train set
+- **GIVEN** a train split that a filter emptied
+- **WHEN** `assert_no_group_overlap`, `assert_temporal_order` or `assert_no_row_overlap` runs
+- **THEN** it fails and says the train set is empty
 
 #### Scenario: Guard never used
 - **GIVEN** a `fit_guard` wrapper whose estimator was fitted directly, bypassing the wrapper

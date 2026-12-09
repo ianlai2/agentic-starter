@@ -14,3 +14,4 @@ config — run-config mistakes (typos, wrong defaults, unvalidated keys)
 nondeterminism — results that change between runs with the same seed
 metric-regression — a metric got worse without being caught
 artifact — generated or build output committed to git
+supply-chain — dependencies or CI actions that can change under you (unpinned versions, mutable tags)

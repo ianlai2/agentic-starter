@@ -502,6 +502,7 @@ def test_hand_edited_committed_metrics_are_refused(project: Path) -> None:
     assert "evidence.json" in result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Metrics edited by hand")
 def test_metrics_edited_consistently_with_seed_file_are_refused(project: Path) -> None:
     """Risk 8: edit both the seed file and evidence and commit; the summary must match."""
     code_sha = _commit_evidence(project)
@@ -547,6 +548,7 @@ def test_timeout_kills_grandchildren_holding_the_output(project: Path) -> None:
     assert time.monotonic() - start < 20
 
 
+@pytest.mark.scenario("Secret in the run config")
 def test_secret_looking_config_values_are_redacted(project: Path) -> None:
     """Risk 11: a token in the run config must not land in committed evidence."""
     (project / "configs" / "run.toml").write_text(

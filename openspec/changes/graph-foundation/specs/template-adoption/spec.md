@@ -42,6 +42,11 @@ Running `adopt.sh --with-graph` SHALL add the ML check kit (`ml_checks/`), the e
 - **WHEN** `adopt.sh <repo>` runs
 - **THEN** it exits non-zero, names `AGENTS.md`, and writes nothing, inside or outside the repository
 
+#### Scenario: Symlinked directory in the target
+- **GIVEN** a repository whose `.claude`, `.agents`, `openspec`, `scripts` or `ml_checks` directory is a symlink
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** it exits non-zero, names the directory, and writes nothing where the link points
+
 #### Scenario: openspec init fails
 - **GIVEN** a repository with its own `openspec/config.yaml`, and an `openspec init` that rewrites it and then fails
 - **WHEN** `adopt.sh <repo>` runs
@@ -56,8 +61,8 @@ When the target does not support symlinks (for example a Windows checkout), `ado
 - **THEN** `.claude/skills/verify-experiment/SKILL.md` and each `.claude/skills/openspec-*/SKILL.md` is a regular file whose frontmatter has `name` and `description`
 
 #### Scenario: Adopt on Windows in CI
-- **WHEN** the adopt tests run on `windows-latest` under Git Bash
-- **THEN** they pass
+- **WHEN** the full test suite runs on `windows-latest` under Git Bash
+- **THEN** it passes with no skipped tests (CI sets `FAIL_ON_SKIP=1`, so a skip fails the run)
 
 ### Requirement: Projects get a project version of AGENTS.md
 When the target has no `AGENTS.md`, `adopt.sh` SHALL write one without the template-only paragraphs and with an empty rule → enforcement table (header and separator only), so the table's checker passes in the new project.

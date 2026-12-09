@@ -287,6 +287,7 @@ def test_dangling_symlink_stops_adopt_before_any_write(
     assert tracked_files(scratch_repo) == before, "adopt.sh wrote files before refusing"
 
 
+@pytest.mark.scenario("Symlinked directory in the target")
 @pytest.mark.parametrize(
     "directory", [".claude", ".claude/skills", ".agents", "openspec", "scripts", "ml_checks"]
 )

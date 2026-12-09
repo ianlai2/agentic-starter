@@ -170,6 +170,7 @@ def test_reset_index_cannot_hide_test_rows(frame: pd.DataFrame) -> None:
         scaler.fit(leaky.iloc[len(X_train) // 2 :].reset_index(drop=True))
 
 
+@pytest.mark.scenario("Empty train set")
 @pytest.mark.proves("assert_no_group_overlap")
 @pytest.mark.proves("assert_temporal_order")
 @pytest.mark.proves("assert_no_row_overlap")

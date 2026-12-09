@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def test_scratch_repo_is_isolated_empty_git_repo(scratch_repo: Path) -> None:
     out = subprocess.run(
@@ -56,3 +58,16 @@ def test_workflow_actions_are_pinned_by_commit_sha() -> None:
         "pin each action to a full commit SHA, with the tag in a comment, e.g. "
         "`uses: actions/checkout@<sha>  # v4.4.0`: " + ", ".join(unpinned)
     )
+
+
+@pytest.mark.parametrize(
+    "path", ["pkg.egg-info/PKG-INFO", "src/__pycache__/m.cpython-312.pyc", ".venv/bin/python"]
+)
+def test_build_outputs_are_gitignored(path: str) -> None:
+    """[artifact] twice: build output (an egg-info folder) was committed once."""
+    from paths import REPO_ROOT
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "--no-index", path], cwd=REPO_ROOT, check=False
+    )
+    assert ignored.returncode == 0, f"{path} is not gitignored: add its pattern to .gitignore"
