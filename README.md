@@ -40,7 +40,13 @@ This also installs:
 - the `ml-experiment` OpenSpec schema, which requires a pre-registration (`experiment.md`) before tasks
 - the governance check (`scripts/governance.py`)
 
-The orchestrator (`graph/`) will come with it once the `experiment-graph` change lands.
+- the orchestrator: `graph/` (vendored from agentgraph, recorded in `vendor/graph.json`) and `experiment_graph/`, the experiment lifecycle on top of it, with `reflect` (`python -m experiment_graph.reflect --runs data/runs.db`)
+
+> **Don't run the graph with real agent CLIs yet.** The vendored `graph/` has
+> known containment gaps (edit mode isn't confined to the worktree, read-only
+> mode can read any file you can, and the test gate runs agent-written code as
+> you). They are being fixed upstream in `runner-containment`; until that is
+> vendored here, use scripted runners only.
 
 ## What's in here
 
@@ -121,9 +127,9 @@ the rule → enforcement table in `AGENTS.md`. In this template (and in
 
 ## Orchestrated mode and the trust ladder
 
-`graph/` (coming with the `experiment-graph` change) runs terminal coding
-agents through a fixed experiment lifecycle, with gates in code and a human
-gate before implementation. Use it only after the rungs below it are reliable:
+`graph/`, driven by `experiment_graph/`, runs terminal coding agents through a
+fixed experiment lifecycle, with gates in code and a human gate before
+implementation (see the warning above: scripted runners only for now). Use it only after the rungs below it are reliable:
 
 1. **One agent, by hand,** following the workflow above, until the
    verification skill (`verify-experiment` for ML) passes end to end.

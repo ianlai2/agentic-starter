@@ -169,15 +169,20 @@ project.
 
 ## Orchestrated mode
 
-> Arrives with the `experiment-graph` change. Until then, `graph/` doesn't
-> exist; this section describes the intended rules so other work stays
-> compatible.
+> **Don't run the graph with real agent CLIs yet.** The vendored `graph/` has
+> containment gaps that upstream is fixing in `runner-containment`. Until that
+> commit is vendored (see `vendor/graph.json`), run it with scripted or replay
+> runners only.
 
 `adopt.sh --with-graph` adds an opt-in orchestrator, `graph/`, that drives
 terminal coding agents (`claude -p`, `codex exec`, `gemini -p`,
 `opencode run`) through a fixed experiment lifecycle: coordinator → proposer →
 human gate → implementer → job runner → verifier → finisher, with `reflect`
-running afterwards. It makes no LLM API calls itself.
+running afterwards. It makes no LLM API calls itself. `graph/` is vendored:
+never edit it here; fix it upstream and re-vendor. The lifecycle and its gates
+live in `experiment_graph/` (`graph.build`, `gates.py`), and
+`python -m experiment_graph.reflect --runs data/runs.db` proposes fixes from
+the run records.
 
 Climb the trust ladder in order and don't skip a rung:
 
