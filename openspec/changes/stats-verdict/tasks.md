@@ -1,0 +1,15 @@
+## 1. Statistics
+
+- [ ] 1.1 `paired_differences(evidence, metric)` and input validation. Tests first: `test_evidence_with_a_missing_baseline_seed` (scenario "Evidence with a missing baseline seed") and `test_differences_fail_closed` (empty, NaN, inf, bool, string, no baseline).
+- [ ] 1.2 `paired_permutation_test`: exact up to 16 differences, seeded Monte Carlo beyond. Tests first: `test_exact_p_values` (hand-computed small cases), `test_no_effect_false_positive_rate` (scenario "No effect"), `test_monte_carlo_matches_exact` (n = 16 forced to Monte Carlo is close to exact), and `test_same_seed_same_answer`.
+- [ ] 1.3 `paired_bootstrap_ci`. Tests first: `test_interval_coverage` (scenario "Interval coverage") and `test_bootstrap_rejects_bad_settings` (confidence outside (0, 1), resamples < 1).
+- [ ] 1.4 `verdict` and `assert_significant_improvement`. Tests first: `test_real_effect` (scenario "Real effect"), `test_too_few_seeds` (scenario "Too few seeds"), and `test_improvement_below_the_bar` (scenario "Improvement below the bar").
+
+## 2. Kit integration
+
+- [ ] 2.1 Add `stats` to `CHECKS`, with fail-closed and empty-and-unparseable cases in the meta-tests. Test: `tests/kit/test_fail_closed.py::test_every_check_has_a_fail_closed_case` and `tests/test_empty_and_unparseable.py::test_every_check_and_parser_has_both_cases` pass with the module added.
+- [ ] 2.2 The `verify-experiment` skill and the kit README say when to use the stats check, and how many seeds it needs. Test: `tests/test_tooling.py` (still passes; the docs have no code).
+
+## 3. Verification
+
+- [ ] 3.1 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR.
