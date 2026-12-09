@@ -45,6 +45,48 @@
 - jaxtyping gotcha found while testing: in modules using `from __future__ import annotations`, `@shapecheck` on functions defined inside other functions checks nothing. Documented in `shapes.py`; the shape tests use module-level functions.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
+## Verification against the spec deltas (7.2)
+
+Every scenario maps to a test that fails if the behaviour breaks, except where noted.
+
+| Spec | Scenario | Test |
+|---|---|---|
+| template-adoption | Adopt without the flag | `test_adopt.py::test_plain_adopt_adds_no_python_or_graph` |
+| template-adoption | Adopt with the flag | `test_adopt.py::test_with_graph_installs_kit`, `::test_with_graph_project_validates` |
+| template-adoption | Graph not yet available | `test_adopt.py::test_with_graph_notice_without_graph` |
+| template-adoption | Existing files are preserved | `test_adopt.py::test_adopt_preserves_existing_files`, `::test_with_graph_never_overwrites`, `::test_adopt_never_overwrites_any_file_it_writes` |
+| template-adoption | Adopt on a filesystem without symlinks | `test_adopt.py::test_copies_when_symlinks_unsupported`, `::test_with_graph_copies_skill_without_symlinks` |
+| template-adoption | Adopt on Windows in CI | CI job `test (windows-latest)` runs `tests/test_adopt.py` (no unit test; CI is the check) |
+| template-adoption | Fresh project table | `test_adopt.py::test_adopted_agents_md_has_empty_enforcement_table` |
+| ml-check-kit | A check that cannot fail is rejected | `kit/test_every_check_is_proven.py::test_meta_test_reports_an_unproven_check`, `::test_every_public_check_has_a_failing_test` |
+| ml-check-kit | Scaler fitted before the split | `kit/test_leakage.py::test_scaler_fitted_before_split`, `::test_fit_transform_is_guarded_too` |
+| ml-check-kit | Patient appears in train and test | `kit/test_leakage.py::test_patient_in_train_and_test` |
+| ml-check-kit | Wrong tensor shape | `kit/test_shapes.py::test_wrong_rank_names_the_parameter`, `::test_mismatched_dimension_across_arguments` |
+| ml-check-kit | Typo in a config key | `kit/test_contracts.py::test_typo_in_config_key` |
+| ml-check-kit | Unseeded randomness | `kit/test_regression.py::test_unseeded_randomness_is_caught` |
+| ml-check-kit | Non-bit-exact but within tolerance | `kit/test_regression.py::test_tolerance_allows_tiny_float_noise`, `::test_exact_by_default` |
+| ml-check-kit | Metric regression | `kit/test_regression.py::test_metric_regression_reports_values` |
+| ml-check-kit | Leakage checks without the optional libraries | `kit/test_lazy_imports.py::test_leakage_and_regression_work_without_optional_libraries`, `::test_blocker_actually_blocks` |
+| experiment-verification | Doctor names the fix | `kit/test_verify.py::test_doctor_names_the_fix_for_a_dirty_tree`, `::test_doctor_reports_missing_data` |
+| experiment-verification | Drive needs at least three seeds | `kit/test_verify.py::test_drive_rejects_two_seeds`, `::test_doctor_requires_three_seeds` |
+| experiment-verification | Complete evidence | `kit/test_verify.py::test_full_run_writes_complete_evidence` |
+| experiment-verification | Baseline recorded on the same seeds | `kit/test_verify.py::test_baseline_is_paired_by_seed` |
+| experiment-verification | Evidence committed on top of the code | `kit/test_verify.py::test_committed_evidence_is_accepted` |
+| experiment-verification | Code changed after the runs | `kit/test_verify.py::test_code_change_after_runs_is_refused`, `::test_tampered_evidence_is_refused` |
+| experiment-verification | Smoke run hangs | `kit/test_verify.py::test_launch_times_out` |
+| experiment-verification | Tasks blocked without pre-registration | `test_schema.py::test_tasks_blocked_without_preregistration` |
+| agent-governance | Dangling enforcement reference | `test_governance.py::test_table_paths_exist`, `::test_table_tests_exist` |
+| agent-governance | Second occurrence without a check | `test_governance.py::test_repeated_class_needs_row` |
+| agent-governance | First occurrence is allowed | `test_governance.py::test_repeated_class_needs_row` (the `once` case) |
+| agent-governance | Unknown class | `test_corrections.py::test_unknown_class_message_names_the_fix` |
+| agent-governance | PR template asks for the verdict | `test_governance.py::test_pr_template_has_review_fields` |
+
+Gaps found:
+
+- **Different-vendor review is a template field, not a check.** Nothing verifies that the vendor in a PR differs from the implementer's. That's deliberate for now: there is no machine-readable record of who implemented a change until `experiment-graph` adds its gates in code (spec: "Gates are code, not prose"). Left for that change.
+- **"Second occurrence" across changes:** the scenario says the two corrections are in different changes; the test puts both in one `notes.md`. Cross-change collection is covered separately by `test_corrections.py::test_archived_changes_are_included`, so the behaviour is tested, just not in one test. Accepted as is.
+- **Windows** is checked only by CI, and only for `tests/test_adopt.py`; the ML kit isn't run on Windows. Recorded as untested in the PR.
+
 ## Handoffs
 
 ## 2026-12-09 — Claude Code (agentic-starter cloud session)
