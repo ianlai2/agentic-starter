@@ -112,6 +112,20 @@ def assert_temporal_order(
         )
 
 
+def _fresh_range(X: Any) -> bool:
+    """True if X's index is 0..n-1, as after ``reset_index(drop=True)``."""
+    index = getattr(X, "index", None)
+    return (
+        isinstance(index, pd.RangeIndex) and index.start == 0 and index.step == 1 and len(index) > 0
+    )
+
+
+_RESET_HINT = (
+    "X has a fresh 0..n-1 index, so its labels may not be the original row ids "
+    "(e.g. after reset_index(drop=True)). pass ids= with the original row ids"
+)
+
+
 def _row_ids(X: Any, ids: Iterable[Any] | None) -> set[Any]:
     if ids is not None:
         return set(np.asarray(list(ids)).tolist())
@@ -135,6 +149,7 @@ class GuardedEstimator:
     def __init__(self, estimator: Any, test_ids: Iterable[Any], raise_on_fit: bool = True):
         self._estimator = estimator
         self._test_ids = set(np.asarray(list(test_ids)).tolist())
+        _require_test_rows(len(self._test_ids), "fit_guard")
         self._raise_on_fit = raise_on_fit
         self.fitted_ids: set[Any] = set()
         self.fitted = False
@@ -143,8 +158,17 @@ class GuardedEstimator:
         seen = _row_ids(X, ids)
         self.fitted_ids = self.fitted_ids | seen if accumulate else seen
         self.fitted = True
+        fresh = ids is None and _fresh_range(X)
+        if fresh and not seen & self._test_ids:
+            # A reset index can make test rows look like train rows; don't pass on it.
+            raise ValueError(f"fit_guard: {_RESET_HINT}.")
         if self._raise_on_fit:
-            _check_excludes(self.fitted_ids, self._test_ids, type(self._estimator).__name__)
+            _check_excludes(
+                self.fitted_ids,
+                self._test_ids,
+                type(self._estimator).__name__,
+                hint=_RESET_HINT if fresh else "",
+            )
 
     def fit(self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any) -> Any:
         self._record(X, ids)
@@ -180,12 +204,13 @@ class GuardedEstimator:
         return getattr(self._estimator, name)
 
 
-def _check_excludes(fitted: set[Any], test_ids: set[Any], what: str) -> None:
+def _check_excludes(fitted: set[Any], test_ids: set[Any], what: str, hint: str = "") -> None:
     overlap = fitted & test_ids
     if overlap:
+        extra = f" Note: {hint}." if hint else ""
         raise CheckFailed(
             f"{what} was fitted on {len(overlap)} test rows: {_preview(overlap)}. "
-            "Split first, then fit preprocessing on the train rows only."
+            f"Split first, then fit preprocessing on the train rows only.{extra}"
         )
 
 
@@ -201,13 +226,11 @@ def assert_fit_excludes(guarded: GuardedEstimator, test_ids: Iterable[Any]) -> N
 
     Fails if it was never fitted through the guard: then nothing was checked.
     """
+    expected = set(np.asarray(list(test_ids)).tolist())
+    _require_test_rows(len(expected), "assert_fit_excludes")
     if not guarded.fitted:
         raise CheckFailed(
             f"{type(guarded._estimator).__name__} was never fitted through fit_guard, so "
             "nothing was checked. Call fit on the guarded wrapper, not the raw estimator."
         )
-    _check_excludes(
-        guarded.fitted_ids,
-        set(np.asarray(list(test_ids)).tolist()),
-        type(guarded._estimator).__name__,
-    )
+    _check_excludes(guarded.fitted_ids, expected, type(guarded._estimator).__name__)

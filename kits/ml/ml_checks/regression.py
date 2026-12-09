@@ -7,6 +7,7 @@ that was itself wrong.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -106,9 +107,11 @@ def assert_deterministic(
     """
     if runs < 2:
         raise CheckFailed(f"runs={runs} compares nothing; pass runs=2 or more.")
-    first = fn(seed)
+    # Deep-copy each output: a function that returns a shared buffer it writes in
+    # place would otherwise be compared with itself and always pass.
+    first = copy.deepcopy(fn(seed))
     for run in range(1, runs):
-        found = _first_difference(first, fn(seed), "$", atol, rtol)
+        found = _first_difference(first, copy.deepcopy(fn(seed)), "$", atol, rtol)
         if found:
             raise CheckFailed(
                 f"run 1 and run {run + 1} with seed {seed} differ at {found} "

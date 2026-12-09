@@ -72,3 +72,17 @@ def test_exact_by_default() -> None:
     calls = iter([np.array([1.0]), np.array([1.0 + 1e-7])])
     with pytest.raises(CheckFailed):
         assert_deterministic(lambda seed: next(calls), seed=0)
+
+
+_BUFFER = np.zeros(3)
+
+
+def _shared_buffer(seed: int) -> np.ndarray:
+    _BUFFER[:] = np.random.default_rng().normal(size=3)  # unseeded, written in place
+    return _BUFFER
+
+
+@pytest.mark.proves("assert_deterministic")
+def test_shared_output_buffer_is_not_compared_with_itself() -> None:
+    with pytest.raises(CheckFailed, match="differ"):
+        assert_deterministic(_shared_buffer, seed=0)

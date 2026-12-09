@@ -63,7 +63,7 @@ def _partial_fit_accumulates() -> None:
 
     guarded = fit_guard(Online(), [2], raise_on_fit=False)
     guarded.partial_fit(TRAIN.iloc[2:])
-    guarded.partial_fit(TRAIN.iloc[:1])  # later batch is clean; the test row is still learned
+    guarded.partial_fit(TRAIN.iloc[1:2])  # later batch is clean; the test row is still learned
     assert_fit_excludes(guarded, [2])
 
 

@@ -64,3 +64,13 @@ before it is checked. Push after each task.
 - [x] 8.8 Fixes from the second review at 2c1b993 (PASS): data hashed at drive time and re-checked by evidence and check-evidence (`--skip-data-hash` for CI); tests for empty `data`, changes under `experiments/` outside `runs/` and duplicate seeds; proves-marked tests must expect a failure; NaN tolerance fails; adopt.sh treats dangling symlinks as present; `.gitattributes` keeps `*.sh` LF
 - [x] 8.9 Fixes from the delta review at 9c1ed36 (PASS) and Windows CI: adopt refuses before writing if a touched file is a dangling symlink or `.gitignore` is a symlink; proves-marked tests must call the check (or what it returned) inside `pytest.raises`; test that `*.sh` stays LF
 - [x] 8.10 `adopt.sh --with-graph` gitignores `__pycache__/`, so `verify doctor` sees a clean tree in an adopted project
+
+## 9. Fixes from steering's code review at 3f759b1 (7 defects, 18 risks)
+
+- [x] 9.1 Defects 1–3: `fit_guard`/`assert_fit_excludes` require a non-empty test set; a fresh 0..n-1 index (after `reset_index`) needs `ids=`; `assert_deterministic` deep-copies each output
+- [ ] 9.2 Defects 4–5: only the tool's own outputs under `experiments/runs/` are exempt from the dirty check and diff; eval and baseline commands must contain `{seed}`; evidence whose per-seed metrics are all identical is refused
+- [ ] 9.3 Defects 6–7: the table parser errors on rows it can't parse; corrections under any heading spelling, or in the wrong file, are reported
+- [ ] 9.4 Meta-test: every public check, parser and validator fails on empty and on unparseable input; table row
+- [ ] 9.5 Risks 19, 21, 24: adopt never deletes a user's `openspec-*` folder; the global OpenSpec config change is stated plainly; full suite on Windows, failing on unexpected skips
+- [ ] 9.6 Other risks taken (see notes.md), or recorded as declined with a reason
+

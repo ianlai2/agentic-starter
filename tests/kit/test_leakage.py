@@ -136,7 +136,35 @@ def test_explicit_ids_for_arrays(frame: pd.DataFrame) -> None:
 @pytest.mark.proves("assert_fit_excludes")
 def test_after_the_fact_check(frame: pd.DataFrame) -> None:
     X = frame[["x1", "x2"]]
-    scaler = fit_guard(StandardScaler(), test_ids=[], raise_on_fit=False)
+    scaler = fit_guard(StandardScaler(), test_ids=X.index[:3], raise_on_fit=False)
     scaler.fit(X)
     with pytest.raises(CheckFailed, match="fitted on 3 test rows"):
         assert_fit_excludes(scaler, test_ids=X.index[:3])
+
+
+# --- steering review at 3f759b1 ------------------------------------------------
+
+
+@pytest.mark.proves("fit_guard")
+def test_guard_needs_a_test_set() -> None:
+    with pytest.raises(CheckFailed, match="test set is empty"):
+        fit_guard(StandardScaler(), test_ids=[])
+
+
+@pytest.mark.proves("assert_fit_excludes")
+def test_after_the_fact_check_needs_a_test_set(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]]
+    scaler = fit_guard(StandardScaler(), test_ids=X.index[:3], raise_on_fit=False)
+    scaler.fit(X)
+    with pytest.raises(CheckFailed, match="test set is empty"):
+        assert_fit_excludes(scaler, test_ids=[])
+
+
+@pytest.mark.proves("fit_guard")
+def test_reset_index_cannot_hide_test_rows(frame: pd.DataFrame) -> None:
+    X = frame[["x1", "x2"]]
+    X_train, X_test = train_test_split(X, test_size=0.2, random_state=0)
+    leaky = pd.concat([X_train, X_test]).reset_index(drop=True)  # labels are 0..n-1 now
+    scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
+    with pytest.raises((CheckFailed, ValueError), match="ids="):
+        scaler.fit(leaky.iloc[len(X_train) // 2 :].reset_index(drop=True))
