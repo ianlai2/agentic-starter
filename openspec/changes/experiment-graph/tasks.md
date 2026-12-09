@@ -38,7 +38,8 @@
 
 ## 7. Open from steering's batch-4 review (not started; each needs a test seen failing first)
 
-- [ ] 7.1 Defect 2: the gate scores saved predictions with scoring code and eval config taken from the approved base, never from the implementer's worktree.
+- [x] 7.0 Defect 2, cheap half: `gates.TOY_PROTECTED` protects the toy's `train.py` and `data/`; a candidate-only score edit is refused (`test_a_candidate_only_edit_to_the_scoring_path_is_refused`).
+- [ ] 7.1 Defect 2: the gate scores saved predictions with scoring code and eval config taken from the approved base, never from the implementer's worktree (also closes the toy's writable `[split] test_size`).
 - [ ] 7.2 `gate-trusts-agent`, third occurrence: a test that lists every file and database a gate or a reward reads, and fails if any is writable from an implementer worktree.
 - [ ] 7.3 Risk 4: `bind` fails when it compares zero files (today it skips `experiment.md` and compares nothing for a template adopter).
 - [ ] 7.4 Risk 5: `graph.build` refuses every runner not explicitly marked scripted or replay, not only the ones it recognises as agent CLIs.

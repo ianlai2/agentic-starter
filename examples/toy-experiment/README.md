@@ -46,6 +46,11 @@ python judge.py experiments/runs/<code_sha>/evidence.json
 - `configs/model.toml`: the model's settings, the only thing a candidate tunes.
   `configs/eval.toml`: how it is scored (the split), protected.
 
+To run this example through the experiment graph, build it with
+`protected=experiment_graph.gates.TOY_PROTECTED`: the candidate is the hyperparameters in
+`configs/run.toml`, and `train.py` and `data/` are protected, so an implementer can't make
+only the candidate score higher.
+
 ## See the checks catch a mistake
 
 Add a switch to the `eval` command in `experiments/verify.toml`, commit, and rerun:

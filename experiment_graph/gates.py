@@ -73,6 +73,11 @@ PROTECTED = (
     "graph/",
     "vendor/",
 )
+# The toy example's list: its candidate is the hyperparameters in configs/run.toml, so
+# its scoring code (train.py) and data are protected too, and an implementer can't make
+# only the candidate score higher. Pass it as `build(..., protected=TOY_PROTECTED)`.
+# configs/run.toml stays writable, so its [split] test_size is still an open eval knob.
+TOY_PROTECTED = (*PROTECTED, "train.py", "data/")
 VERIFY_STEPS = ("doctor", "launch", "drive", "evidence")
 IDENTITY = ["-c", "user.name=agentgraph", "-c", "user.email=agentgraph@localhost"]
 

@@ -79,3 +79,10 @@ file = "experiment_graph/gates.py"
 find = '    env["PYTHONIOENCODING"] = "utf-8"'
 replace = "    pass"
 test = "tests/graph/test_bind.py::test_children_of_the_graph_write_utf8"
+
+[[mutant]]
+name = "the toy's scoring code is writable by the implementer"
+file = "experiment_graph/gates.py"
+find = "TOY_PROTECTED = (*PROTECTED, \"train.py\", \"data/\")"
+replace = "TOY_PROTECTED = PROTECTED"
+test = "tests/graph/test_experiment_graph.py::test_a_candidate_only_edit_to_the_scoring_path_is_refused"

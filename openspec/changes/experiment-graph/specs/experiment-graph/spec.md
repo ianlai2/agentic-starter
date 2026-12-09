@@ -57,6 +57,11 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 - **WHEN** the implementer hands off
 - **THEN** the handoff is refused, the job node only reports the refusal (it never runs `verify`), and the run records no success
 
+#### Scenario: Implementer edits the toy's scoring code
+- **GIVEN** the graph built with the toy's protected list (`gates.TOY_PROTECTED`, which adds `train.py` and `data/`) and an implementer that edits `train.py` so only the candidate scores higher
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused before the verifier is reached, naming `train.py`, while a change to the toy's hyperparameters in `configs/run.toml` still passes
+
 ### Requirement: The gate decides the verdict
 The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric and bar. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed. Only a passing run sets `final` (agentgraph accepts `final` only after a passing verdict); a failed run ends without it, stalled for a human, and the finisher writes its FAIL and the reasons as the `outcome` artifact, which only the finisher may write.
 
