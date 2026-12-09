@@ -38,8 +38,8 @@ before it is checked. Push after each task.
 
 ## 5. Adoption with the flag
 
-- [ ] 5.1 `adopt.sh --with-graph`: copy the kit, experiments map, skill (`.claude` copy or link per D9), schema, and the governance check (`scripts/governance.py`, `scripts/corrections.py`); set `schema: ml-experiment` only in a newly created config; when `graph/` is absent, print a notice to stderr and exit 0. Tests: `tests/test_adopt.py::test_with_graph_installs_kit`, `::test_with_graph_never_overwrites`, `::test_with_graph_project_validates`, `::test_with_graph_notice_without_graph`
-- [ ] 5.2 shellcheck clean. Test: the CI shellcheck job
+- [x] 5.1 `adopt.sh --with-graph`: copy the kit, experiments map, skill (`.claude` copy or link per D9), schema, and the governance check (`scripts/governance.py`, `scripts/corrections.py`); set `schema: ml-experiment` only in a newly created config; when `graph/` is absent, print a notice to stderr and exit 0. Tests: `tests/test_adopt.py::test_with_graph_installs_kit`, `::test_with_graph_never_overwrites`, `::test_with_graph_project_validates`, `::test_with_graph_notice_without_graph`
+- [x] 5.2 shellcheck clean. Test: the CI shellcheck job
 
 ## 6. Docs
 

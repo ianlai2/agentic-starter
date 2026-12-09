@@ -101,3 +101,122 @@ def test_adopted_agents_md_has_empty_enforcement_table(scratch_repo: Path) -> No
     assert "scripts/governance.py" not in text, "plain projects don't get governance.py"
     template_rows = governance.parse_table((REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8"))
     assert template_rows, "the template's own table must keep its rows"
+
+
+WITH_GRAPH_FILES = [
+    "ml_checks/__init__.py",
+    "ml_checks/leakage.py",
+    "ml_checks/verify.py",
+    "experiments/README.md",
+    "experiments/verify.toml",
+    ".agents/skills/verify-experiment/SKILL.md",
+    "openspec/schemas/ml-experiment/schema.yaml",
+    "openspec/schemas/ml-experiment/templates/experiment.md",
+    "scripts/governance.py",
+    "scripts/corrections.py",
+]
+
+
+def test_with_graph_installs_kit(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode == 0, result.stdout + result.stderr
+    missing = [f for f in WITH_GRAPH_FILES if not (scratch_repo / f).is_file()]
+    assert missing == [], f"--with-graph did not install {missing}"
+    assert not list(scratch_repo.rglob("__pycache__")), "copied __pycache__ into the project"
+    config = (scratch_repo / "openspec" / "config.yaml").read_text()
+    assert "schema: ml-experiment" in config
+    skills = _assert_claude_skills_readable(scratch_repo)
+    assert "verify-experiment" in [s.name for s in skills]
+
+
+def test_with_graph_copies_skill_without_symlinks(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo, "--with-graph", env={"AGENTIC_STARTER_NO_SYMLINKS": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    skill = scratch_repo / ".claude" / "skills" / "verify-experiment"
+    assert skill.is_dir() and not skill.is_symlink()
+    assert _frontmatter(skill / "SKILL.md")["name"] == "verify-experiment"
+
+
+def test_with_graph_never_overwrites(scratch_repo: Path) -> None:
+    from adopt_helpers import file_hashes
+
+    (scratch_repo / "AGENTS.md").write_text("# mine\n")
+    (scratch_repo / "experiments").mkdir()
+    (scratch_repo / "experiments" / "README.md").write_text("# my experiments\n")
+    (scratch_repo / "ml_checks").mkdir()
+    (scratch_repo / "ml_checks" / "__init__.py").write_text("# my own package\n")
+    (scratch_repo / "openspec").mkdir()
+    (scratch_repo / "openspec" / "config.yaml").write_text("schema: spec-driven\n")
+    before = file_hashes(scratch_repo)
+
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode == 0, result.stdout + result.stderr
+    after = file_hashes(scratch_repo)
+    changed = [p for p, h in before.items() if after.get(p) != h]
+    assert changed == [], f"--with-graph modified existing files: {changed}"
+    assert not (scratch_repo / "ml_checks" / "leakage.py").exists(), "merged into an existing dir"
+    out = result.stdout + result.stderr
+    for name in ["experiments/README.md", "ml_checks", "openspec/config.yaml"]:
+        assert name in out, f"no skip notice for {name}:\n{out}"
+
+
+def test_with_graph_project_validates(scratch_repo: Path) -> None:
+    import subprocess
+
+    assert run_adopt(scratch_repo, "--with-graph").returncode == 0
+    result = subprocess.run(
+        ["openspec", "validate", "--all"], cwd=scratch_repo, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_with_graph_notice_without_graph(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode == 0
+    assert "graph/ arrives with the experiment-graph change" in result.stderr
+
+
+def test_unknown_flag_is_rejected(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo, "--with-grpah")
+    assert result.returncode != 0
+    assert "unknown option" in result.stderr
+
+
+# OpenSpec owns and regenerates these; everything else adopt.sh writes must be preserved.
+OPENSPEC_MANAGED = (
+    ".agents/skills/openspec",
+    ".claude/skills/openspec",
+    ".agents/skills/.openspec",
+)
+
+
+def _written_by_adopt(tmp: Path, *args: str) -> list[Path]:
+    import subprocess
+
+    probe = tmp / "probe"
+    probe.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=probe, check=True)
+    assert run_adopt(probe, *args).returncode == 0
+    return [
+        p
+        for p in tracked_files(probe)
+        if not p.as_posix().startswith(OPENSPEC_MANAGED) and p != Path(".gitignore")
+    ]
+
+
+def test_adopt_never_overwrites_any_file_it_writes(scratch_repo: Path) -> None:
+    """Generic guard: pre-create every file adopt.sh (with --with-graph) can write."""
+    from adopt_helpers import file_hashes
+
+    written = _written_by_adopt(scratch_repo.parent, "--with-graph")
+    assert len(written) > 20
+    for rel in written:
+        (scratch_repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (scratch_repo / rel).write_text(f"pre-existing {rel.as_posix()}\n")
+    before = file_hashes(scratch_repo)
+
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode == 0, result.stdout + result.stderr
+    after = file_hashes(scratch_repo)
+    changed = sorted(p.as_posix() for p, h in before.items() if after.get(p) != h)
+    assert changed == [], f"adopt.sh overwrote files that already existed: {changed}"

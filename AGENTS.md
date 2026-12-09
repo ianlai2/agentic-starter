@@ -137,6 +137,7 @@ same check into a project.
 |---|---|---|---|---|
 | A plain `adopt.sh` adds no Python files and no `graph/` | — | test | `scripts/adopt.sh` | `tests/test_adopt.py::test_plain_adopt_adds_no_python_or_graph` |
 | `adopt.sh` never modifies a file that already exists | — | test | `scripts/adopt.sh` | `tests/test_adopt.py::test_adopt_preserves_existing_files` |
+| Adoption tests check every file `adopt.sh` actually writes, not a hand-picked list | missing-test | test | `tests/test_adopt.py` | `tests/test_adopt.py::test_adopt_never_overwrites_any_file_it_writes`, `tests/test_adopt.py::test_adopted_agents_md_has_empty_enforcement_table` |
 | Skills load where symlinks don't work (Windows) | platform | test, CI on windows-latest | `scripts/adopt.sh`, `.github/workflows/ci.yml` | `tests/test_adopt.py::test_copies_when_symlinks_unsupported`, `tests/test_adopt.py::test_skills_are_readable_files` |
 | Corrections use a known class | — | CI test | `scripts/corrections.py`, `scripts/correction-classes.txt` | `tests/test_corrections.py::test_unknown_class_message_names_the_fix` |
 | A class seen twice gets a check and a row here | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_repeated_class_needs_row` |

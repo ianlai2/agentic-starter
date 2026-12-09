@@ -2,6 +2,9 @@
 # Adds this OpenSpec + Superpowers setup to an existing project.
 #
 #   ./scripts/adopt.sh /path/to/project
+#   ./scripts/adopt.sh --with-graph /path/to/project   # plus the opt-in ML kit
+#
+# Without --with-graph it stays language-agnostic: no Python files are added.
 #
 # It never overwrites a file that already exists. It tells you what to merge
 # by hand instead.
@@ -9,7 +12,19 @@
 set -euo pipefail
 
 TEMPLATE="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET="${1:?usage: adopt.sh /path/to/project}"
+USAGE="usage: adopt.sh [--with-graph] /path/to/project"
+WITH_GRAPH=0
+TARGET=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --with-graph) WITH_GRAPH=1 ;;
+    -h|--help) echo "$USAGE"; exit 0 ;;
+    -*) echo "unknown option: $1" >&2; echo "$USAGE" >&2; exit 2 ;;
+    *) TARGET="$1" ;;
+  esac
+  shift
+done
+[[ -n "$TARGET" ]] || { echo "$USAGE" >&2; exit 2; }
 TARGET="$(cd "$TARGET" && pwd)"
 TOOLS="claude,codex,opencode,gemini,antigravity,github-copilot,agents"
 
@@ -64,6 +79,67 @@ materialize_claude_skills() {
   done
 }
 
+# Copy a template folder to a project path, only if the path doesn't exist yet.
+copy_dir_if_absent() {
+  local src="$1" rel="$2"
+  if [[ -e "$TARGET/$rel" ]]; then
+    echo "  – $rel exists, left alone. Merge from: $src"
+    return
+  fi
+  mkdir -p "$(dirname "$TARGET/$rel")"
+  cp -R "$src" "$TARGET/$rel"
+  find "$TARGET/$rel" -name __pycache__ -type d -prune -exec rm -rf {} +
+  echo "  ✓ $rel"
+}
+
+copy_file_if_absent() {
+  local src="$1" rel="$2"
+  if [[ -e "$TARGET/$rel" ]]; then
+    echo "  – $rel exists, left alone. Merge from: $src"
+    return
+  fi
+  mkdir -p "$(dirname "$TARGET/$rel")"
+  cp "$src" "$TARGET/$rel"
+  echo "  ✓ $rel"
+}
+
+# Install a skill for every agent: .agents/skills/<name>, plus .claude/skills/<name>
+# as a symlink where that works and a copy where it doesn't.
+install_skill() {
+  local name="$1"
+  copy_dir_if_absent "$TEMPLATE/skills/$name" ".agents/skills/$name"
+  local link="$TARGET/.claude/skills/$name"
+  if [[ -e "$link" || -L "$link" ]]; then
+    echo "  – .claude/skills/$name exists, left alone"
+    return
+  fi
+  mkdir -p "$TARGET/.claude/skills"
+  if [[ $USE_SYMLINKS -eq 1 ]]; then
+    ln -s "../../.agents/skills/$name" "$link"
+  else
+    cp -R "$TARGET/.agents/skills/$name" "$link"
+  fi
+  echo "  ✓ .claude/skills/$name"
+}
+
+install_graph_extras() {
+  local kit="$TEMPLATE/kits/ml"
+  echo
+  echo "Installing the opt-in ML kit (--with-graph)"
+  copy_dir_if_absent "$kit/ml_checks" ml_checks
+  copy_file_if_absent "$kit/experiments/README.md" experiments/README.md
+  copy_file_if_absent "$kit/experiments/verify.toml" experiments/verify.toml
+  copy_dir_if_absent "$kit/openspec/schemas/ml-experiment" openspec/schemas/ml-experiment
+  copy_file_if_absent "$TEMPLATE/scripts/governance.py" scripts/governance.py
+  copy_file_if_absent "$TEMPLATE/scripts/corrections.py" scripts/corrections.py
+  install_skill verify-experiment
+  if [[ -d "$TEMPLATE/graph" ]]; then
+    copy_dir_if_absent "$TEMPLATE/graph" graph
+  else
+    echo "note: graph/ arrives with the experiment-graph change; installed the ML kit without it" >&2
+  fi
+}
+
 USE_SYMLINKS=0
 symlinks_supported && USE_SYMLINKS=1
 
@@ -111,7 +187,17 @@ openspec config set workflows '["propose","explore","apply","update","verify","s
 
 echo "Running openspec init"
 had_config=0; [[ -e "$TARGET/openspec/config.yaml" ]] && had_config=1
+# openspec init rewrites an existing config.yaml; keep the project's own copy.
+saved_config=""
+if [[ $had_config -eq 1 ]]; then
+  saved_config="$(mktemp)"
+  cp "$TARGET/openspec/config.yaml" "$saved_config"
+fi
 openspec init "$TARGET" --tools "$TOOLS" --profile custom --no-copilot-cloud --scope project
+if [[ -n "$saved_config" ]]; then
+  cp "$saved_config" "$TARGET/openspec/config.yaml"
+  rm -f "$saved_config"
+fi
 materialize_claude_skills
 
 if [[ $had_config -eq 0 ]]; then
@@ -119,6 +205,17 @@ if [[ $had_config -eq 0 ]]; then
   echo "  ✓ openspec/config.yaml (context, rules and apply/archive guidance)"
 else
   echo "  – openspec/config.yaml existed. Merge rules from: $TEMPLATE/openspec/config.yaml"
+fi
+
+if [[ $WITH_GRAPH -eq 1 ]]; then
+  install_graph_extras
+  if [[ $had_config -eq 0 ]]; then
+    sed 's/^schema: spec-driven$/schema: ml-experiment/' "$TARGET/openspec/config.yaml" \
+      > "$TARGET/openspec/config.yaml.tmp" && mv "$TARGET/openspec/config.yaml.tmp" "$TARGET/openspec/config.yaml"
+    echo "  ✓ openspec/config.yaml: schema: ml-experiment (pre-registration before tasks)"
+  else
+    echo "  – openspec/config.yaml existed: set 'schema: ml-experiment' yourself to require pre-registration"
+  fi
 fi
 
 cat <<EOF
