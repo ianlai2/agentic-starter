@@ -19,7 +19,7 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** it exits non-zero and says at least 3 seeds are required
 
 ### Requirement: Evidence record
-`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. The data hash SHALL be taken by `drive`, before the runs. `evidence` SHALL refuse to write if any field is missing, if `data` lists nothing, if any metric is not a finite number, or if the data's hash changed since `drive`.
+`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. The data hash SHALL be taken by `drive`, before the runs. `evidence` SHALL refuse to write if any field is missing, if `data` lists nothing, if any metric is not a finite number, if an eval metric is identical across all seeds, or if the data's hash changed since `drive`.
 
 #### Scenario: Complete evidence
 - **GIVEN** a clean tree at commit `abc123` and a successful `drive` over 3 seeds
@@ -32,7 +32,7 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** the evidence holds baseline metrics for seeds 0, 1 and 2, paired with the candidate's
 
 ### Requirement: Evidence stays valid only while the code is unchanged
-Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing outside `experiments/runs/` and the working tree has no uncommitted changes outside it. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked.
+Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing except verify's own output files (`experiments/runs/<code_sha>/{drive,evidence,seed-N,baseline-seed-N}.json`) and the working tree has no other uncommitted changes. Any other file under `experiments/runs/` counts as code. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked.
 
 #### Scenario: Evidence committed on top of the code
 - **GIVEN** runs made at `abc123` and a later commit that adds only `experiments/runs/abc123/evidence.json`

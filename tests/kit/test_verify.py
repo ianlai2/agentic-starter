@@ -23,7 +23,7 @@ TRAIN = textwrap.dedent(
         time.sleep(60)
     if args.get("mode") == "smoke":
         print("smoke ok"); sys.exit(0)
-    seed = int(args["seed"])
+    seed = 0 if args.get("fixed") else int(args["seed"])
     bonus = float(args.get("bonus", "0.05"))
     json.dump({"accuracy": 0.80 + bonus + seed * 0.001}, open(args["out"], "w"))
     """
@@ -440,3 +440,48 @@ def test_duplicate_seeds_do_not_count(project: Path) -> None:
     result = verify(project, "drive")
     assert result.returncode == 1
     assert "3 seeds" in result.stdout + result.stderr
+
+
+# --- steering code review at 3f759b1 -------------------------------------------------
+
+
+def test_code_under_runs_changed_after_evidence_is_refused(project: Path) -> None:
+    helper = project / "experiments" / "runs" / "tools" / "metric.py"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("SCALE = 1.0\n")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "an eval helper kept under runs/")
+    code_sha = _commit_evidence(project)
+    helper.write_text("SCALE = 2.0\n")
+    path = f"experiments/runs/{code_sha}/evidence.json"
+    dirty = verify(project, "check-evidence", path)
+    assert dirty.returncode == 1
+    assert "experiments/runs/tools/metric.py" in dirty.stdout + dirty.stderr
+    _git(project, "commit", "-qam", "change the helper")
+    committed = verify(project, "check-evidence", path)
+    assert committed.returncode == 1
+    assert "experiments/runs/tools/metric.py" in committed.stdout + committed.stderr
+
+
+def test_eval_command_must_use_the_seed(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    no_seed = toml.replace('seed={seed} out={out}"\nseeds', 'seed=1 out={out}"\nseeds')
+    assert no_seed != toml
+    (project / "experiments" / "verify.toml").write_text(no_seed)
+    _git(project, "commit", "-qam", "seed hard-coded")
+    for step in ["doctor", "drive"]:
+        result = verify(project, step)
+        assert result.returncode == 1, step
+        assert "{seed}" in result.stdout + result.stderr
+
+
+def test_identical_metrics_across_seeds_are_refused(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    fixed = toml.replace('seed={seed} out={out}"\nseeds', 'seed={seed} out={out} fixed=1"\nseeds')
+    assert fixed != toml
+    (project / "experiments" / "verify.toml").write_text(fixed)
+    _git(project, "commit", "-qam", "eval ignores the seed")
+    assert verify(project, "drive").returncode == 0
+    result = verify(project, "evidence")
+    assert result.returncode == 1
+    assert "identical across all seeds" in result.stdout + result.stderr

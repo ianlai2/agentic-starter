@@ -12,12 +12,18 @@ Steps, in order (the verify-experiment skill walks an agent through them):
 
 Configured by ``experiments/verify.toml``. The eval and baseline commands get
 ``{seed}`` and ``{out}`` substituted, and must write a JSON object of metrics
-to ``{out}``.
+to ``{out}``. Both must contain ``{seed}``, and every eval metric must vary
+with the seed: identical values across all seeds are refused, because they
+usually mean the seed never reached the randomness. Report constants (such as
+the test-set size) somewhere other than the metrics file.
 
 Evidence records ``code_sha``, the commit the runs were made from. Committing
 the evidence moves HEAD, so evidence stays valid at a later HEAD only while
 ``git diff --no-renames --name-only <code_sha>..HEAD`` touches nothing outside
 ``experiments/runs/`` and the working tree has no uncommitted changes outside it.
+Only verify's own files under ``experiments/runs/<sha>/`` (``drive.json``,
+``seed-*.json``, ``baseline-seed-*.json``, ``evidence.json``) are exempt; any
+other file there counts as code.
 
 Can't detect or prevent:
 
@@ -55,6 +61,12 @@ SCHEMA_VERSION = 1
 MIN_SEEDS = 3
 STEPS = ("doctor", "launch", "drive", "evidence", "check-evidence", "cleanup")
 RUNS_DIR = "experiments/runs"
+# Only the files verify itself writes are exempt from "the code changed" checks.
+# Anything else under experiments/runs/ (a helper script, say) counts as code.
+TOOL_OUTPUT = re.compile(
+    r"experiments/runs/(?:[0-9a-f]{40}|[0-9a-f]{64})/"
+    r"(?:drive|evidence|seed-\d+|baseline-seed-\d+)\.json"
+)
 COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 CONFIG_PATH = "experiments/verify.toml"
 EVIDENCE_FIELDS = (
@@ -108,13 +120,13 @@ def _dirty_outside_runs(root: Path) -> list[str]:
         root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", strip=False
     )
     paths = [entry[3:] for entry in out.split("\0") if entry]
-    return [p for p in paths if not p.startswith(RUNS_DIR + "/")]
+    return [p for p in paths if not TOOL_OUTPUT.fullmatch(p)]
 
 
 def _changed_since(root: Path, code_sha: str) -> list[str]:
     # --no-renames: a rename into runs/ must still list the file it removed.
     changed = _git(root, "diff", "--no-renames", "--name-only", f"{code_sha}..HEAD").splitlines()
-    return [p for p in changed if p and not p.startswith(RUNS_DIR + "/")]
+    return [p for p in changed if p and not TOOL_OUTPUT.fullmatch(p)]
 
 
 def load_settings(root: Path) -> Settings:
@@ -128,6 +140,12 @@ def load_settings(root: Path) -> Settings:
     for key in ("smoke", "eval", "seeds"):
         if key not in raw:
             raise VerifyError(f"{CONFIG_PATH}: [verify] needs '{key}'")
+    for key in ("eval", "baseline"):
+        if raw.get(key) and "{seed}" not in str(raw[key]):
+            raise VerifyError(
+                f"{CONFIG_PATH}: the '{key}' command has no {{seed}}, so every seed would run "
+                "the same thing. Pass the seed to your script with {seed}"
+            )
     return Settings(
         smoke=str(raw["smoke"]),
         eval=str(raw["eval"]),
@@ -381,6 +399,18 @@ def _non_finite(per_seed: dict[str, Any], what: str) -> list[str]:
     return bad
 
 
+def _identical_across_seeds(per_seed: dict[str, Any], what: str) -> list[str]:
+    if len(per_seed) < 2:
+        return []
+    names = set.intersection(*(set(m or {}) for m in per_seed.values()))
+    return [
+        f"{what} {name} is identical across all seeds ({next(iter(per_seed.values()))[name]!r}): "
+        "the seed probably isn't reaching the randomness"
+        for name in sorted(names)
+        if len({repr(m[name]) for m in per_seed.values()}) == 1
+    ]
+
+
 def validate_evidence(data: dict[str, Any]) -> list[str]:
     problems = [f"missing field {f}" for f in EVIDENCE_FIELDS if data.get(f) in (None, "", [], {})]
     code_sha = data.get("code_sha")
@@ -396,6 +426,7 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     if missing:
         problems.append(f"metrics missing for seeds {missing}")
     problems += _non_finite(per_seed, "metric")
+    problems += _identical_across_seeds(per_seed, "metric")
     if "baseline" in data:
         base = data["baseline"].get("per_seed", {})
         unpaired = [str(s) for s in seeds if str(s) not in base]

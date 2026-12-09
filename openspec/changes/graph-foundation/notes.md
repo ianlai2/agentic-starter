@@ -34,6 +34,7 @@
 - [masked-failure] The proves meta-test accepted any `raises` anywhere in a marked test, e.g. an unrelated `pytest.raises(KeyError)` beside a passing call to the check (delta review) → the check, or an object it returned, must be called inside the `with pytest.raises(...)` block
 - [missing-test] In a freshly adopted `--with-graph` project, the first `python -m ml_checks.verify doctor` created `ml_checks/__pycache__/`, and doctor then reported a dirty tree; no test ran `verify` inside an adopted project (found while planning toy-experiment) → `--with-graph` gitignores `__pycache__/`; `test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree` runs doctor in the adopted copy
 - [masked-failure] `fit_guard`/`assert_fit_excludes` accepted an empty test set; a `reset_index(drop=True)` before the fit hid test rows behind fresh labels; `assert_deterministic` compared a shared output buffer with itself (steering code review at 3f759b1, defects 1–3) → non-empty test set required; a fresh 0..n-1 index without `ids=` is refused unless it already overlaps; outputs deep-copied
+- [masked-failure] Everything under `experiments/runs/` was exempt from the dirty check and the diff, so a helper script kept there could change after evidence; an eval command without `{seed}` gave identical runs that counted as 3 seeds (steering code review, defects 4–5) → only verify's own output files are exempt; `{seed}` required in eval and baseline; eval metrics identical across all seeds are refused
 
 ## Proofs that checks fail
 
@@ -60,6 +61,7 @@
 - Delta-review fixes (8.9): `test_dangling_symlink_stops_adopt_before_any_write` and `test_symlinked_gitignore_is_refused` failed `6 failed` before the preflight (adopt exited 0 and wrote the `.gitignore` target). The stricter meta-test first flagged two real `fit_guard` tests, whose failure comes from the returned wrapper; names assigned from the check now count, and the self-test covers both a stray `raises` (reported) and a returned wrapper (accepted).
 - Pycache (8.10): before the fix, `test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree` failed with doctor reporting `uncommitted changes outside experiments/runs/: ['ml_checks/__pycache__/__init__.cpython-312.pyc', …]`. Passes after.
 - Steering defects 1–3 (9.1): before the fixes, `test_guard_needs_a_test_set`, `test_after_the_fact_check_needs_a_test_set`, `test_reset_index_cannot_hide_test_rows` and `test_shared_output_buffer_is_not_compared_with_itself` failed (`4 failed, 23 passed`). Pass after.
+- Steering defects 4–5 (9.2): before the fixes, `test_code_under_runs_changed_after_evidence_is_refused`, `test_eval_command_must_use_the_seed` and `test_identical_metrics_across_seeds_are_refused` failed (`3 failed, 33 passed`). Pass after.
 
 ## Decisions made while user away
 
@@ -77,6 +79,7 @@
 - New governance rule from the twice rule: every spec scenario names its test (`@pytest.mark.scenario`). It only checks changes whose tasks are all ticked, so a proposal PR doesn't fail CI before its tests exist; the template's own test checks graph-foundation now.
 - Documented rather than built (8.6): the smoke timeout doesn't kill grandchild processes (a process-group kill is POSIX-only and the kit isn't tested on Windows), mixed-type group ids (`"1"` vs `1`), and nested config sections that aren't `RunConfig` subclasses.
 - `check-evidence` re-hashes the data by default and fails if the data isn't there. CI usually doesn't have a gitignored dataset, so `--skip-data-hash` exists and prints that the hash wasn't checked. Failing closed by default, with an explicit opt-out, was the conservative choice.
+- Eval metrics identical across every seed are refused (steering defect 5). The cost is that a legitimately constant metric, such as the test-set size, can't go in the metrics file; the verify docstring says so.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Verification against the spec deltas (7.2, revised after the review)
