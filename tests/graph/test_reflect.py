@@ -1,0 +1,120 @@
+"""experiment_graph.reflect: propose an OpenSpec change from run records; write nothing else."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from agentgraph.core.records import RunRecords
+
+from experiment_graph.reflect import reflect
+from experiment_graph.registry import Registry
+
+DATE = "2026-12-09"
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "openspec" / "changes").mkdir(parents=True)
+    (repo / "README.md").write_text("project\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run([*git, "-C", str(repo), "commit", "-qm", "base"], check=True)
+    return repo
+
+
+def _append(records: RunRecords, agent: str, outcome: str, detail: str = "", **meta: str) -> None:
+    records.append(
+        run_id="run1",
+        agent=agent,
+        attempt=1,
+        runner="scripted",
+        outcome=outcome,
+        wall_seconds=0.1,
+        meta=meta,
+        detail=detail,
+    )
+
+
+def _records(tmp_path: Path) -> Path:
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    _append(
+        records,
+        "verifier",
+        "invalid_action",
+        "InvalidAction: nothing to verify: no evidence, or no approved pre-registration",
+    )
+    _append(records, "verifier", "ok", verdict="fail", gate_result="fail", sha="a" * 40)
+    _append(records, "finisher", "ok")
+    records.close()  # type: ignore[no-untyped-call]
+    return path
+
+
+def _status(repo: Path) -> list[str]:
+    out = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return sorted(line[3:] for line in out.splitlines())
+
+
+@pytest.mark.scenario("Reflect after failed runs")
+def test_reflect_names_refusals_and_failed_gates(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    proposal = reflect(repo, _records(tmp_path), Registry(tmp_path / "runs.db"), date=DATE)
+    assert proposal == repo / "openspec" / "changes" / f"reflect-{DATE}" / "proposal.md"
+    text = proposal.read_text(encoding="utf-8")
+    assert "nothing to verify" in text and "invalid_action" in text
+    assert "gate fail" in text and "aaaaaaaaaaaa" in text
+    assert "## Why" in text and "## What Changes" in text
+    openspec = shutil.which("openspec")
+    assert openspec, "openspec CLI not on PATH"
+    valid = subprocess.run(
+        [openspec, "validate", "--all"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env={**__import__("os").environ, "OPENSPEC_TELEMETRY": "0"},
+    )
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+
+
+def test_reflect_writes_nothing_else(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    reflect(repo, _records(tmp_path), None, date=DATE)
+    change = f"openspec/changes/reflect-{DATE}"
+    assert _status(repo) == [f"{change}/.openspec.yaml", f"{change}/proposal.md"]
+
+
+def test_reflect_never_overwrites_an_earlier_reflection(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    first = reflect(repo, _records(tmp_path), None, date=DATE)
+    assert first is not None
+    before = first.read_text(encoding="utf-8")
+    second = reflect(repo, _records(tmp_path), None, date=DATE)
+    assert second is not None and second != first
+    assert second.parent.name == f"reflect-{DATE}-2"
+    assert first.read_text(encoding="utf-8") == before
+
+
+def test_nothing_to_reflect_on_writes_nothing(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    _append(records, "proposer", "ok")
+    records.close()  # type: ignore[no-untyped-call]
+    assert reflect(repo, path, Registry(path), date=DATE) is None
+    assert _status(repo) == []
+
+
+def test_reflect_refuses_missing_records(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    with pytest.raises(FileNotFoundError, match=r"runs\.db"):
+        reflect(repo, tmp_path / "runs.db", None, date=DATE)

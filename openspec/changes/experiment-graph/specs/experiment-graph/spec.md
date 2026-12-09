@@ -66,9 +66,9 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **THEN** the recorded verdict is `fail`, and the finisher can't finish with success
 
 ### Requirement: reflect only proposes
-`reflect` SHALL write a proposed OpenSpec change summarising failures and corrections from the run records and registry, and SHALL NOT edit any other file.
+`reflect` SHALL write a new proposed OpenSpec change, `openspec/changes/reflect-<date>/` (a `proposal.md` summarising refusals, failed gates and verdicts from the run records and registry, and an `.openspec.yaml` with `skip_specs: true` so it validates before a human adds deltas), and SHALL NOT create or edit any other file. With nothing to reflect on it SHALL write nothing. It never overwrites an earlier reflect change.
 
 #### Scenario: Reflect after failed runs
 - **GIVEN** run records with a refused verifier message and a failing gate
 - **WHEN** `reflect` runs
-- **THEN** it writes `openspec/changes/reflect-<date>/proposal.md` naming both, and no other file changes
+- **THEN** it writes `openspec/changes/reflect-<date>/proposal.md` naming both, `openspec validate --all` passes, and no other file changes

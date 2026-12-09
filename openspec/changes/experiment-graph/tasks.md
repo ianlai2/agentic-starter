@@ -22,7 +22,7 @@
 ## 5. Registry and reflect
 
 - [x] 5.1 `experiments` table in `runs.db`, one row per successful finish. Test: the end-to-end test reads the row; the failing-gate test finds none.
-- [ ] 5.2 `reflect` writes `openspec/changes/reflect-<date>/proposal.md` from run records and the registry, and nothing else. Tests: `test_reflect_names_refusals_and_failed_gates`, `test_reflect_writes_nothing_else`, and empty records produce a "nothing to reflect on" result rather than a file.
+- [x] 5.2 `reflect` writes a new `openspec/changes/reflect-<date>/` (`proposal.md`, and `.openspec.yaml` with `skip_specs: true` so it validates) from run records and the registry, and nothing else. Tests (`tests/graph/test_reflect.py`): `test_reflect_names_refusals_and_failed_gates` (also runs `openspec validate --all`), `test_reflect_writes_nothing_else`, `test_reflect_never_overwrites_an_earlier_reflection`, `test_nothing_to_reflect_on_writes_nothing`, `test_reflect_refuses_missing_records`.
 
 ## 6. Verification
 

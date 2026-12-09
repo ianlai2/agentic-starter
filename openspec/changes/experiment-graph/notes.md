@@ -15,6 +15,7 @@
 - `test_with_graph_installs_the_graph`, before the `adopt.sh` change: `AssertionError: ... experiment_graph/gates.py ... is_file`.
 - `test_with_graph_keeps_a_gitignore_without_final_newline` does **not** fail with the new header line removed: the `__pycache__/` block earlier in `install_graph_extras` already starts with a newline. The header stays as defence in depth; the test guards the combined behaviour, not that one line.
 - With the old `"graph"` pattern, `test_vendored_graph_is_checked_by_its_own_tools` and `test_template_lint_covers_tests_graph_but_not_vendored_graph` failed (`2 failed`); linting `tests/graph/` then found 3 real errors (import order, two long lines), fixed.
+- `reflect` (5.2): the tests failed at collection before the module existed. With the `.openspec.yaml` write removed, `test_reflect_names_refusals_and_failed_gates` fails (`openspec validate`: `Change must have at least one delta`) and `test_reflect_writes_nothing_else` fails (`2 failed`).
 
 ## Decisions made while user away
 
@@ -24,3 +25,4 @@
 - `data/` is not in adopt's symlink preflight: adopt only writes `.gitignore` lines about it, and a symlinked data folder is common.
 - Steering's batch-2 review asked to carry the pre-registration-order gate into this change. It is carried by construction: the verifier gate runs `check-evidence` in the checkout, which now refuses a pre-registration not committed before `code_sha` (graph-foundation 9.7), and the protected-path gate stops the implementer from committing `experiment.md` or `threshold.toml` at all, so the handoff commit can never be the one that wrote them. The rebased toy example runs fresh seeds 3–5; the tests' board pre-registration reads its seeds from the example, and a mismatch fails the gate (seen when the rebase first ran: `gate fail`).
 - Not yet done: the gate judges against the approved board pre-registration, while `judge.py` in the project reads `threshold.toml`. They agree in the tests, but nothing checks they agree. Recorded for review.
+- `reflect` writes `.openspec.yaml` (`schema: spec-driven`, `skip_specs: true`) beside the proposal: a proposal-only change fails `openspec validate --all`, so without it a reflection would break the project's CI until a human wrote deltas. The spec now says so. It never overwrites an earlier reflection (`reflect-<date>-2`, …).
