@@ -11,6 +11,7 @@
 - [platform] Template shipped `.claude/skills/*` as symlinks; on the user's Windows/Git Bash checkout they arrive as small text files and skills don't load (steering review) → adopt.sh copies when symlinks are unsupported; adopt tests run on windows-latest (D9, task 1.5)
 - [spec-contradiction] Spec required evidence at `HEAD`, but committing evidence moves `HEAD` (steering review) → evidence records `code_sha`; valid while the diff since then touches only `experiments/runs/` (D3)
 - [unstated-mechanism] Preprocessing-leakage check had no stated detection mechanism (steering review) → fit guard recording row ids passed to `.fit`, limits documented (D8)
+- [masked-failure] Committed 5037474 with mypy failing: `mypy | tail -1` in a `&&` chain hid the exit code (own mistake) → added `tests` to `mypy_path`; run checks without pipes
 
 ## Proofs that checks fail
 
