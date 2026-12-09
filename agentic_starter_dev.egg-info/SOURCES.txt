@@ -1,8 +1,0 @@
-README.md
-pyproject.toml
-agentic_starter_dev.egg-info/PKG-INFO
-agentic_starter_dev.egg-info/SOURCES.txt
-agentic_starter_dev.egg-info/dependency_links.txt
-agentic_starter_dev.egg-info/requires.txt
-agentic_starter_dev.egg-info/top_level.txt
-tests/test_tooling.py

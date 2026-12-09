@@ -13,3 +13,4 @@ shape — tensor or array shape and dtype mistakes
 config — run-config mistakes (typos, wrong defaults, unvalidated keys)
 nondeterminism — results that change between runs with the same seed
 metric-regression — a metric got worse without being caught
+artifact — generated or build output committed to git

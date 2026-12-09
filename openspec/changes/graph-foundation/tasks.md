@@ -51,3 +51,14 @@ before it is checked. Push after each task.
 - [x] 7.2 `openspec-verify-change` against these spec deltas; record gaps in notes.md
 - [ ] 7.3 Review at the head SHA. Tonight only `claude` is available: record "same vendor (override), cross-vendor review pending" with the SHA in the PR, and don't block
 - [ ] 7.4 Retro: mine the Corrections; propose any rule or skill edits as principles; put per-phase metrics in the PR (review comments, CI failures by class, reverts, time per task)
+
+## 8. Fixes from the review at d3ee6dd (FAIL)
+
+- [x] 8.1 Windows CI: `test_with_graph_project_validates` resolves `openspec` with `shutil.which` (npm installs `openspec.cmd`); untrack `*.egg-info/`
+- [ ] 8.2 Checks fail closed on input they can't judge: NaN metric, never-fitted guard, `runs < 2`, empty test set, missing group ids; `fit_guard` covers `fit_predict`, `partial_fit` (accumulating), `fit_resample`; table-driven test plus a meta-test that every check has a fail-closed case
+- [ ] 8.3 Evidence validity: `--no-renames`; check-evidence refuses a dirty tree outside `experiments/runs/`; `code_sha` must be 40 hex and match its directory; non-finite metrics refused; empty `data` flagged by doctor; missing data path is a `VerifyError`
+- [ ] 8.4 Cleanup refuses `.git` and git-tracked paths; symlink-escape test
+- [ ] 8.5 `adopt.sh`: one EXIT trap restores `openspec/config.yaml` and removes the symlink probe on failure; test with a failing fake `openspec`; spec names the regenerated `openspec-*` skill folders as the second exemption
+- [ ] 8.6 Proven-by meta-test also fails on a public check missing from `CHECKS`; document the remaining can't-detect cases (grandchild processes on timeout, mixed-type group ids, nested config models)
+- [ ] 8.7 Log corrections, run governance, revise the 7.2 notes, and get a fresh review at the new head
+

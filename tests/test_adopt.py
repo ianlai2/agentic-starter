@@ -161,11 +161,15 @@ def test_with_graph_never_overwrites(scratch_repo: Path) -> None:
 
 
 def test_with_graph_project_validates(scratch_repo: Path) -> None:
+    import shutil
     import subprocess
 
     assert run_adopt(scratch_repo, "--with-graph").returncode == 0
+    # On Windows npm installs openspec.cmd, which a bare "openspec" doesn't find.
+    openspec = shutil.which("openspec")
+    assert openspec, "openspec CLI not on PATH"
     result = subprocess.run(
-        ["openspec", "validate", "--all"], cwd=scratch_repo, capture_output=True, text=True
+        [openspec, "validate", "--all"], cwd=scratch_repo, capture_output=True, text=True
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
