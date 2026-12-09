@@ -17,6 +17,7 @@
 - [masked-failure] Review of 5bf57d8: malformed evidence (a list for `metrics`, a string seed row) raised `AttributeError` inside the gate instead of failing it → `gates.judge` fails closed on any error, and so does `bind`; `test_malformed_evidence_fails_the_judge_without_raising` (6 shapes), `test_evidence_that_is_not_an_object_is_a_problem`, `test_cli_fails_on_empty_or_unparseable_evidence`.
 - [config] Review of 5bf57d8: nothing stopped `build` from wiring a real agent CLI before containment is vendored → `live_agents=True` is required for a runner with a `command`; `test_live_agent_runners_need_the_explicit_opt_in`.
 - [missing-test] Review of 5bf57d8: the "Proofs that checks fail" were run by hand once → `tests/mutants.toml` lists broken variants and `tests/test_mutants.py` runs each in a copy of the repo in CI, requiring its named test to fail (exit 1, not a collection error), and fails when a mutant no longer matches the code.
+- [spec-contradiction] Review at `7d28808` (fresh reviewer, same vendor), FAIL with one blocker: the scenario "Coordinator messages the verifier" said the action is refused as an edge violation, but the gate drops the send on the sending side and lets the rest through (as G3 and "Implementer before approval" say). The marked test only compared the `EDGES` dict, and the behavioural test, which asserts the drop, had no marker. The requirement's edge list also omitted proposer → finisher and job → finisher → the scenario and the requirement now say what the code does, and the marker is on `test_coordinator_cannot_reach_the_verifier`. Neither earlier defect reproduced. The same review found that "Edited vendored file" named no test, which governance would have reported as soon as 6.1 was ticked (seen: `scenario 'Edited vendored file' … names no test`) → marked on `test_graph_tree_matches_the_recorded_upstream_tree`.
 
 ## Proofs that checks fail
 
@@ -74,26 +75,26 @@
 
 ## End-to-end verification (scripted runners, real kit)
 
-The bar steering set before `graph-self-tuning` code: run `experiment-graph` on `toy-experiment` with scripted runners and the real kit, through proposal → human gate → implement → smoke and full run → verifier with 3 seeds → report. Show both seeded failures, and the pre-registration order check, blocked by the graph's gates. Each case is a test in `tests/graph/test_experiment_graph.py`: `test_clean_experiment_end_to_end`, `test_leaky_split_is_stopped_before_any_evidence`, `test_agent_pass_cannot_override_a_failing_gate` and `test_preregistration_order_backs_up_the_protected_paths`. The agents are scripted. Adoption, `verify` (doctor, smoke, 3 seeds and 3 baselines, evidence), `check-evidence`, the judge and git are all real. Output of one run of all four (the script in the session scratchpad imports the test helpers):
+The bar steering set before `graph-self-tuning` code: run `experiment-graph` on `toy-experiment` with scripted runners and the real kit, through proposal → human gate → implement → smoke and full run → verifier with 3 seeds → report. Show both seeded failures, and the pre-registration order check, blocked by the graph's gates. Each case is a test in `tests/graph/test_experiment_graph.py`: `test_clean_experiment_end_to_end`, `test_leaky_split_is_stopped_before_any_evidence`, `test_agent_pass_cannot_override_a_failing_gate` and `test_preregistration_order_backs_up_the_protected_paths`. The agents are scripted. Adoption, `verify` (doctor, smoke, 3 seeds and 3 baselines, evidence), `check-evidence`, the judge and git are all real. Output of one run of all four at `7d28808`, after the re-vendor at `c2d1bbc` (the script in the session scratchpad imports the test helpers). A failed run now ends `stalled` for a human, with its FAIL in the `outcome` artifact, because upstream rejects `final` without a passing verdict:
 
 ```
 ### clean
 status=done calls=7 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 1, 'finisher': 1} registry_rows=1
 gate: {'check_evidence': 'pass', 'judge': 'pass', 'result': 'pass', 'agent_verdict': 'pass', 'verdict': 'pass', 'mean_improvement': 0.27083333333333337, 'min_improvement': 0.15}
-result: PASS: mean paired improvement +0.2708 vs min_improvement 0.15 at 9217d477f3df | experiment finished 
+result: PASS: mean paired improvement +0.2708 vs min_improvement 0.15 at 8b2a25a0d248 | experiment finished
 
 ### leaky split
-status=done calls=6 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 0, 'finisher': 1} registry_rows=0
+status=stalled calls=6 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 0, 'finisher': 1} registry_rows=0
 gate: None
-result: FAIL: no passing gate (gate None, verdict None); FAIL: verify launch failed at 6a51b50e791a: ✗ smoke run exited 1: python train.py --smoke … ml_checks.errors.CheckFailed: 55 groups are in both train and test … Use a grouped split
+result: FAIL: no passing gate (gate None, verdict None); FAIL: verify launch failed at ba7e3f98c667: ✗ smoke run exited 1: python train.py --smoke … ml_checks.errors.CheckFailed: 55 groups are in both train and test … Use a grouped split
 
 ### below threshold (noise features), verifier says pass
-status=done calls=7 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 1, 'finisher': 1} registry_rows=0
+status=stalled calls=7 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 1, 'finisher': 1} registry_rows=0
 gate: {'check_evidence': 'pass', 'judge': 'fail', 'result': 'fail', 'agent_verdict': 'pass', 'verdict': 'fail', 'mean_improvement': -0.01666666666666668, 'min_improvement': 0.15}
-result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experiment finished 
+result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experiment finished
 
 ### threshold lowered in the code commit
-status=done calls=7 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 1, 'finisher': 1} registry_rows=0
+status=stalled calls=7 invoked={'coordinator': 1, 'proposer': 2, 'implementer': 1, 'verifier': 1, 'finisher': 1} registry_rows=0
 gate: {'check_evidence': 'fail', 'judge': 'pass', 'result': 'fail', 'agent_verdict': 'pass', 'verdict': 'fail', 'mean_improvement': 0.27083333333333337, 'min_improvement': 0.15}
 result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experiment finished
 ```
@@ -103,5 +104,28 @@ result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experim
 - **Proofs:**
   - With the group-overlap call removed from the example's `train.py`, the leaky run reaches the verifier with a passing gate, and `test_leaky_split_is_stopped_before_any_evidence` fails. The leakage check is the only thing stopping that run.
   - With `_require_preregistered_first` made a no-op in the kit, `test_preregistration_order_backs_up_the_protected_paths` fails (`'check_evidence': 'pass'`).
-- **Live agents:** verification with real agent CLIs is deferred until `runner-containment` is vendored (task 6.1).
+- **Live agents:** verification with real agent CLIs is still deferred. `runner-containment` is vendored at `c2d1bbc`, but its review cleared only `claude` on Linux, so `build` refuses a live runner unless `live_agents=True` is passed (steering: keep the explicit opt-in refusal).
+
+## Review risks left open (non-blocking, from the review at `7d28808`)
+
+- **The job runs implementer code as the user.** `train.py` could, while running, write a `json.py` into the trusted repo (which `PYTHONPATH` puts first), or edit `experiment_graph/bind.py` or `runs.db`. `-P` covers committed modules, not writes at run time. This is the containment risk, and it stays with the user: live agents are off.
+- **Weak scenario tests:**
+  - "Approval from someone other than the human" would pass without the `from == HUMAN` filter, because the forged approval arrives before any pre-registration exists. The reviewer probed `ProposerGate.after` directly and the filter holds.
+  - A stale approval reaching the implementer later has no graph-level test.
+  - "Implementer rewrites the judge" doesn't assert that no `evidence` exists.
+- **`preregistration` isn't a reserved key.** An agent can overwrite it after approval. That fails closed (`PreconditionMissing`, the run stalls), but a non-proposer agent can stall a run.
+- **The registry row is written before upstream accepts the finisher's `final`.** A rejected `final` would leave a row for a run that isn't `done`.
+- **`reflect` creates the `experiments` table in `runs.db`,** even with nothing to reflect on (gitignored state; no proposal is written).
+
+## 2026-12-09 — Claude Code (Anthropic)
+- Done:
+  - all tasks, 6.1 included;
+  - re-vendored at `c2d1bbc`;
+  - review fixes for `5bf57d8`;
+  - the Windows cp1252 fixes;
+  - a fresh same-vendor review at `7d28808`, whose spec/test blocker is fixed.
+- Next:
+  - a cross-vendor review against the spec deltas;
+  - the user's call on a protected scorer, on `bind` versus pinning values at the human gate, and on clearing live agents per CLI and OS.
+- Watch out: the open risks above, and the candidate-metrics hole under "Decisions made while user away".
 

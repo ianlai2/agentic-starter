@@ -19,12 +19,12 @@ The template SHALL contain `graph/` exactly as the upstream tree at the commit r
 - **THEN** it fails and names the recorded upstream commit to re-vendor from
 
 ### Requirement: The lifecycle is a strict pipeline
-The experiment graph SHALL connect coordinator → proposer → (human, implementer) → job → verifier → (finisher, implementer), and only the finisher can finish. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. `build` SHALL refuse a runner that starts a real agent CLI unless `live_agents=True` is passed. Vendoring `runner-containment` doesn't lift this: live agents stay off until a human clears them for each CLI and OS.
+The experiment graph SHALL have exactly these edges: coordinator → proposer; proposer → human, implementer, finisher; implementer → job; job → verifier, finisher; verifier → finisher, implementer. Only the finisher can finish. The proposer's edge to the finisher carries a declined proposal, and the job's carries a refused handoff or a failed `verify` launch; neither can pass a gate, because the finisher's PASS needs a passing gate. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. `build` SHALL refuse a runner that starts a real agent CLI unless `live_agents=True` is passed. Vendoring `runner-containment` doesn't lift this: live agents stay off until a human clears them for each CLI and OS.
 
 #### Scenario: Coordinator messages the verifier
 - **GIVEN** a coordinator that sends the verifier a message
 - **WHEN** the run proceeds
-- **THEN** the action is refused as an edge violation and nothing reaches the verifier
+- **THEN** the send to the verifier is dropped by code (and recorded in the action's notes), the rest of the action goes through, and nothing from the coordinator reaches the verifier
 
 #### Scenario: Live agent CLI without the opt-in
 - **GIVEN** a `make` that returns a runner that starts an agent CLI

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import subprocess
 
+import pytest
+
 from paths import REPO_ROOT
 
 RECORD = REPO_ROOT / "vendor" / "graph.json"
@@ -16,6 +18,7 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
+@pytest.mark.scenario("Edited vendored file")
 def test_graph_tree_matches_the_recorded_upstream_tree() -> None:
     record = json.loads(RECORD.read_text(encoding="utf-8"))
     assert set(record) >= {"repo", "branch", "commit", "tree"}, record

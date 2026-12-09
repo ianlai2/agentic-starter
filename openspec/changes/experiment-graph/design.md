@@ -17,7 +17,7 @@ Gates are runner wrappers (like upstream's `ImplementerHandoff`) that raise `Inv
 
 ### G3. Strict pipeline, enforced on the sending side
 
-Edges: coordinator → proposer; proposer → human, implementer; implementer → job; job → verifier; verifier → finisher, implementer (one rework loop); finisher finishes. The coordinator has no edge to the verifier, and a test asserts the edge set.
+Edges: coordinator → proposer; proposer → human, implementer, finisher (a declined proposal); implementer → job; job → verifier, finisher (a refused handoff or a failed launch, reported by code); verifier → finisher, implementer (one rework loop); finisher finishes. The coordinator has no edge to the verifier: its send is dropped on the sending side, like every other send a gate would refuse. A test asserts the edge set, and another that nothing from the coordinator reaches the verifier.
 
 At `f018e56` a refused action is retried with backoff up to `max_attempts`, spending a call each time; that is how the first real run used up its budget. So every wrapper also checks preconditions on the *sending* side: it drops a `send` the next node would refuse (for example to the implementer before an approval exists) and records why in `notes`, so the refusal costs nothing. The receiving side still refuses, as a backstop. Tests pin "the inner agent was never invoked" and "no success row", not an exception class.
 

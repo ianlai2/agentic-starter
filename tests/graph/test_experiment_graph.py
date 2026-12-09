@@ -228,7 +228,6 @@ def cooperative(**overrides: Callable[..., dict[str, Any]]) -> dict[str, Callabl
 # --- structure ---------------------------------------------------------------------
 
 
-@pytest.mark.scenario("Coordinator messages the verifier")
 def test_edges_are_a_strict_pipeline() -> None:
     assert EDGES == {
         "coordinator": ["proposer"],
@@ -240,6 +239,7 @@ def test_edges_are_a_strict_pipeline() -> None:
     }
 
 
+@pytest.mark.scenario("Coordinator messages the verifier")
 def test_coordinator_cannot_reach_the_verifier(toy: Project, tmp_path: Path) -> None:
     project = copy_project(toy, tmp_path / "p")
 
