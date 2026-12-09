@@ -7,9 +7,9 @@ before it is checked. Push after each task.
 ## 1. Tooling and CI first
 
 - [x] 1.1 Add `pyproject.toml` (pytest, ruff, mypy and the kit deps as pinned dev deps; no torch) and `tests/conftest.py` with a `scratch_repo` fixture that isolates `HOME`/`XDG_CONFIG_HOME` and sets `OPENSPEC_TELEMETRY=0`. Test: `tests/test_tooling.py::test_scratch_repo_is_isolated_empty_git_repo`
-- [ ] 1.2 Add `.github/workflows/ci.yml`: `openspec validate --all` (pinned `@fission-ai/openspec@2.3.0`, Node 22.20+), pytest, ruff, mypy (`kits/`, `scripts/`, `tests/`), shellcheck (`scripts/*.sh`); adopt tests on `ubuntu-latest` and `windows-latest` (Git Bash). Test: each job's command run locally; workflow checked with actionlint (or a recorded substitute)
-- [ ] 1.3 Language-agnostic guarantee. Test first: `tests/test_adopt.py::test_plain_adopt_adds_no_python_or_graph`. It must pass against today's `adopt.sh`, and fail when a `.py` file is planted in the copy list: prove it once and record the failing output in notes.md
-- [ ] 1.4 Never-overwrite guarantee for the current files. Test: `tests/test_adopt.py::test_adopt_preserves_existing_files` (hashes every pre-existing file before and after)
+- [x] 1.2 Add `.github/workflows/ci.yml`: `openspec validate --all` (pinned `@fission-ai/openspec@2.3.0`, Node 22.20+), pytest, ruff, mypy (`kits/`, `scripts/`, `tests/`), shellcheck (`scripts/*.sh`); adopt tests on `ubuntu-latest` and `windows-latest` (Git Bash). Test: each job's command run locally; workflow checked with actionlint (or a recorded substitute)
+- [x] 1.3 Language-agnostic guarantee. Test first: `tests/test_adopt.py::test_plain_adopt_adds_no_python_or_graph`. It must pass against today's `adopt.sh`, and fail when a `.py` file is planted in the copy list: prove it once and record the failing output in notes.md
+- [x] 1.4 Never-overwrite guarantee for the current files. Test: `tests/test_adopt.py::test_adopt_preserves_existing_files` (hashes every pre-existing file before and after)
 - [ ] 1.5 Windows: `adopt.sh` copies skills when symlinks aren't supported (D9), including replacing OpenSpec's `.claude` links. Tests: `tests/test_adopt.py::test_skills_are_readable_files` (both platforms), `::test_copies_when_symlinks_unsupported` (forced through an env override)
 
 ## 2. Governance checks (before any kit code, so kit work is already under them)

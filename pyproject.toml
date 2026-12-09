@@ -19,6 +19,8 @@ dev = [
   "beartype==0.23.1",
   "pydantic==2.14.4",
   "scikit-learn==1.9.1",
+  "shellcheck-py==0.11.0.1",
+  "actionlint-py==1.7.12.25",
 ]
 
 [tool.pytest.ini_options]
@@ -45,3 +47,7 @@ explicit_package_bases = true
 [[tool.mypy.overrides]]
 module = ["sklearn.*", "pandera.*"]
 ignore_missing_imports = true
+
+# No installable package: `pip install -e ".[dev]"` only pulls the dev tools.
+[tool.setuptools]
+packages = []

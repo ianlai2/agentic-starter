@@ -12,11 +12,16 @@
 - [spec-contradiction] Spec required evidence at `HEAD`, but committing evidence moves `HEAD` (steering review) → evidence records `code_sha`; valid while the diff since then touches only `experiments/runs/` (D3)
 - [unstated-mechanism] Preprocessing-leakage check had no stated detection mechanism (steering review) → fit guard recording row ids passed to `.fit`, limits documented (D8)
 
+## Proofs that checks fail
+
+- **1.3 plain-adopt guarantee:** a copy of the template had `copy_if_absent tools/leak.py` planted in `adopt.sh`, and the test failed with `AssertionError: A plain adopt.sh must stay language-agnostic, but it added Python files: [PosixPath('tools/leak.py')]. Move them behind --with-graph.` (2026-12-09)
+
 ## Decisions made while user away
 
 - ML rules: `ml-experiment` schema with a required pre-registration artifact, installed only by `--with-graph` (D1); the template's own config stays language-agnostic. Steering confirmed.
 - `adopt.sh --with-graph` without `graph/`: notice on stderr, install the kit, exit 0. No `--require-graph` for now. Steering confirmed.
 - Took all 6 steering suggestions: optional `baseline` command, `schema_version`, determinism tolerance, `launch_timeout`, fixed correction-class list, lazy imports.
+- shellcheck and actionlint come from the pinned `shellcheck-py` and `actionlint-py` wheels, so CI and local runs use the same versions without system packages.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Handoffs

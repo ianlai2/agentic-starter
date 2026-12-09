@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  OPENSPEC_TELEMETRY: "0"
+  OPENSPEC_VERSION: "2.3.0"
+
+jobs:
+  openspec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20"
+      - run: npm install -g "@fission-ai/openspec@${OPENSPEC_VERSION}"
+      - run: openspec validate --all
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: ruff
+        run: ruff check . && ruff format --check .
+      - name: mypy
+        run: mypy
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: actionlint
+        run: actionlint
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows, matching how adopt.sh is run there
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm install -g "@fission-ai/openspec@${OPENSPEC_VERSION}"
+      - run: pip install -e ".[dev]"
+      - name: pytest (full suite on Linux, adoption tests on Windows)
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            pytest tests/test_adopt.py
+          else
+            pytest
+          fi
