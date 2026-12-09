@@ -27,7 +27,11 @@ SPEC = (
 
 def _openspec(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["openspec", *args], cwd=repo, capture_output=True, text=True, check=True
+        [shutil.which("openspec") or "openspec", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
 
 

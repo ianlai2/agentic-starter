@@ -1,0 +1,25 @@
+"""Fail the test run when any test is skipped and FAIL_ON_SKIP is set (CI sets it).
+
+A skip hides an untested platform behind a green check: the symlink tests skip on
+a Windows runner without Developer Mode, and a missing tool skips its tests. Any
+value other than empty or "0" turns it on, so a typo like "true" can't turn it off.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if os.environ.get("FAIL_ON_SKIP", "") in ("", "0"):
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    skipped = reporter.stats.get("skipped", []) if reporter is not None else []
+    if not skipped:
+        return
+    names = ", ".join(str(getattr(r, "nodeid", "?")) for r in skipped[:10])
+    print(f"\nFAIL_ON_SKIP: {len(skipped)} test(s) skipped, CI must run them all: {names}")
+    if session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED

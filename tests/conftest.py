@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fail_on_skip import pytest_sessionfinish  # noqa: F401  (hook, see fail_on_skip.py)
 
 from paths import REPO_ROOT  # noqa: F401  (re-exported)
 

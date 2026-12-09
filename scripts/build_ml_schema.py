@@ -115,7 +115,12 @@ def fork_upstream(workdir: Path) -> Path:
     env = {**os.environ, "OPENSPEC_TELEMETRY": "0"}
     for args in (["init", "--tools", "none"], ["schema", "fork", "spec-driven", NAME]):
         subprocess.run(
-            ["openspec", *args], cwd=workdir, env=env, check=True, capture_output=True, text=True
+            [shutil.which("openspec") or "openspec", *args],
+            cwd=workdir,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
         )
     return workdir / "openspec" / "schemas" / NAME
 
