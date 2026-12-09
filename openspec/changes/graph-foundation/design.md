@@ -84,9 +84,14 @@ stay in this template's `tests/` and run in its CI.
 
 **Evidence and `HEAD`.** Committing `evidence.json` moves `HEAD`, so evidence
 can't be required to sit at `HEAD`. Instead, evidence is valid at a later
-`HEAD` only if `git diff --name-only <code_sha>..HEAD` lists nothing outside
-`experiments/runs/`. The same rule is exposed as `verify check-evidence`, for
-the verifier node in `experiment-graph` to use.
+`HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists
+nothing outside `experiments/runs/` and the working tree has no uncommitted
+changes outside it. `--no-renames` matters: without it, a file renamed into
+`experiments/runs/` shows only its new name. `drive` hashes the data before the
+runs; `evidence` and `check-evidence` re-hash and refuse on a mismatch, so a
+gitignored dataset can't drift silently. `--skip-data-hash` is the explicit
+opt-out for CI without the data. The same rules are exposed as
+`verify check-evidence`, for the verifier node in `experiment-graph` to use.
 
 The thresholds and significance tests against the baseline belong to that
 verifier node. Here, `evidence` only records what it needs.
@@ -137,11 +142,16 @@ The kit detects it by watching the fit instead:
 
 - `fit_guard(estimator, test_ids)` wraps any object with a `.fit` (sklearn
   transformers, pipelines, or anything with that method). It records the row
-  ids of each `X` passed to `.fit` and `.fit_transform`, read from a pandas
-  index or an explicit `ids=` argument. It fails if those ids intersect the
-  declared test ids, and the failure lists the overlapping ids.
+  ids of each `X` passed to `fit`, `fit_transform`, `fit_predict`,
+  `fit_resample` and `partial_fit`, read from a pandas index or an explicit
+  `ids=` argument. A full fit replaces what was recorded; `partial_fit` adds to
+  it. It fails if those ids intersect the declared test ids, and the failure
+  lists the overlapping ids.
 - `assert_fit_excludes(estimator, test_ids)` checks a guard after the fact,
-  for use in tests.
+  for use in tests. It fails if the guard was never fitted, because then
+  nothing was checked.
+- Every check fails closed: input it can't judge (NaN, an empty test set, a
+  missing id or time) raises instead of passing.
 
 **What it can't catch**, stated in the kit's README and docstrings so a pass
 isn't read as proof of no leakage:

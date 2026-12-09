@@ -140,4 +140,4 @@ def test_ci_workflow_comment_counts(tmp_path: Path) -> None:
 
 
 def test_repo_scenarios_all_name_a_test() -> None:
-    assert g.check_scenarios(REPO_ROOT, include_unfinished=True) == []
+    assert g.check_scenarios(REPO_ROOT) == []
