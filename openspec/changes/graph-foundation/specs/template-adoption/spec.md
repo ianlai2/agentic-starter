@@ -48,3 +48,12 @@ When the target does not support symlinks (for example a Windows checkout), `ado
 #### Scenario: Adopt on Windows in CI
 - **WHEN** the adopt tests run on `windows-latest` under Git Bash
 - **THEN** they pass
+
+### Requirement: Projects get a project version of AGENTS.md
+When the target has no `AGENTS.md`, `adopt.sh` SHALL write one without the template-only paragraphs and with an empty rule → enforcement table (header and separator only), so the table's checker passes in the new project.
+
+#### Scenario: Fresh project table
+- **GIVEN** an empty git repository
+- **WHEN** `adopt.sh <repo>` runs
+- **THEN** the rule → enforcement table in the new `AGENTS.md` has no rows
+- **AND** the template's own `AGENTS.md` still has its rows

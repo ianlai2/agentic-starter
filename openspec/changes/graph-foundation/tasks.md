@@ -14,10 +14,12 @@ before it is checked. Push after each task.
 
 ## 2. Governance checks (before any kit code, so kit work is already under them)
 
-- [ ] 2.1 `scripts/correction-classes.txt` (fixed list) and `scripts/corrections.py`: parse `## Corrections` entries across `openspec/changes/**/notes.md`, archive included; count classes; reject unknown classes. Tests: `tests/test_corrections.py` (parsing, archived changes, malformed lines, unknown class message)
-- [ ] 2.2 AGENTS.md rule → enforcement table plus its checker. Tests: `tests/test_governance.py::test_table_paths_exist`, `::test_table_tests_exist`, each proven to fail on a planted dangling row
-- [ ] 2.3 Repeated-class rule. Test: `tests/test_governance.py::test_repeated_class_needs_row` (fails with two `[x]` entries and no row; passes with one). Add the `platform` row now: the first correction is already logged
-- [ ] 2.4 AGENTS.md sections: "Orchestrated mode" (marked as arriving with `experiment-graph`), the "Corrections become checks" procedure, the different-vendor review rule. Add `.github/pull_request_template.md` with fields for vendor, verdict and head SHA. Test: `tests/test_governance.py::test_pr_template_has_review_fields`
+- [x] 2.1 `scripts/correction-classes.txt` (fixed list) and `scripts/corrections.py`: parse `## Corrections` entries across `openspec/changes/**/notes.md`, archive included; count classes; reject unknown classes. Tests: `tests/test_corrections.py` (parsing, archived changes, malformed lines, unknown class message)
+- [x] 2.2 AGENTS.md rule → enforcement table plus its checker. Tests: `tests/test_governance.py::test_table_paths_exist`, `::test_table_tests_exist`, each proven to fail on a planted dangling row
+- [x] 2.3 Repeated-class rule. Test: `tests/test_governance.py::test_repeated_class_needs_row` (fails with two `[x]` entries and no row; passes with one). Add the `platform` row now: the first correction is already logged
+- [x] 2.4 AGENTS.md sections: "Orchestrated mode" (marked as arriving with `experiment-graph`), the "Corrections become checks" procedure, the different-vendor review rule. Add `.github/pull_request_template.md` with fields for vendor, verdict and head SHA. Test: `tests/test_governance.py::test_pr_template_has_review_fields`
+
+- [x] 2.5 Project version of AGENTS.md (D11): `adopt.sh` strips template-only paragraphs and empties the table; README "New project" goes through `adopt.sh`. Test: `tests/test_adopt.py::test_adopted_agents_md_has_empty_enforcement_table`
 
 ## 3. ML check kit (`kits/ml/ml_checks/`)
 
@@ -36,7 +38,7 @@ before it is checked. Push after each task.
 
 ## 5. Adoption with the flag
 
-- [ ] 5.1 `adopt.sh --with-graph`: copy the kit, experiments map, skill (`.claude` copy or link per D9) and schema; set `schema: ml-experiment` only in a newly created config; when `graph/` is absent, print a notice to stderr and exit 0. Tests: `tests/test_adopt.py::test_with_graph_installs_kit`, `::test_with_graph_never_overwrites`, `::test_with_graph_project_validates`, `::test_with_graph_notice_without_graph`
+- [ ] 5.1 `adopt.sh --with-graph`: copy the kit, experiments map, skill (`.claude` copy or link per D9), schema, and the governance check (`scripts/governance.py`, `scripts/corrections.py`); set `schema: ml-experiment` only in a newly created config; when `graph/` is absent, print a notice to stderr and exit 0. Tests: `tests/test_adopt.py::test_with_graph_installs_kit`, `::test_with_graph_never_overwrites`, `::test_with_graph_project_validates`, `::test_with_graph_notice_without_graph`
 - [ ] 5.2 shellcheck clean. Test: the CI shellcheck job
 
 ## 6. Docs

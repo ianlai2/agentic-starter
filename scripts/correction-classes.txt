@@ -1,0 +1,15 @@
+# Correction classes. One per line: class — what it covers.
+# Reuse an existing class before adding a new one; synonyms defeat the twice rule.
+platform — OS, shell or filesystem differences (Windows, symlinks, paths, line endings)
+spec-contradiction — requirements that can't all hold at once
+unstated-mechanism — a check or behaviour specified without saying how it works or what it can't see
+masked-failure — a failing command or check that was reported or committed as passing
+missing-test — behaviour shipped without a test that would fail if it broke
+wrong-command — wrong or stale command, flag, path or version
+scope-creep — work outside the change's stated scope
+docs-drift — docs that no longer match the code or scripts
+leakage — train/test or future-data leakage in an experiment
+shape — tensor or array shape and dtype mistakes
+config — run-config mistakes (typos, wrong defaults, unvalidated keys)
+nondeterminism — results that change between runs with the same seed
+metric-regression — a metric got worse without being caught

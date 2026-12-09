@@ -97,9 +97,79 @@ anything is done, and show the command output as evidence.
 
 ## Review
 
-Review with a **different provider** from the one that wrote the code when you
-can. That catches more than a model reviewing its own work. Review against the
-change's spec deltas, not just the diff.
+The final review of a change is done by a model from a **different vendor**
+than the one that implemented it, against the change's spec deltas and not just
+the diff. Green CI is not a verdict. The reviewer starts fresh, checks the head
+SHA, and gives **PASS** or **FAIL**. Record it in the PR's Review section: the
+reviewing vendor, the verdict and the head SHA.
+
+If only one vendor is available, record "same vendor (override), cross-vendor
+review pending" and get the cross-vendor review before merge.
+
+## Corrections become checks
+
+A correction is anything that had to be fixed after an agent called it done:
+review comments, the user's edits, CI failures, and your own failed attempts.
+
+1. **Log it** in the change's `notes.md` under `## Corrections`, as
+   `- [class] what happened → what fixed it`. Use a class from
+   `scripts/correction-classes.txt`, or add one there if none fits. CI rejects
+   unknown classes, because synonyms would dodge rule 2.
+2. **The second time a class happens, turn it into a check** in the same
+   change. Use the highest layer that works: architecture (make the mistake
+   impossible to write), then types, then lint or CI with an error message that
+   names the fix, then tests, and docs last. Add a lint first to stop the
+   mistake spreading, then clean up.
+3. **Prove the check fails** on the real past mistake: reintroduce it, show the
+   failure, and record the output in `notes.md` under "Proofs that checks fail".
+4. **Add a row** to the table below with that class.
+
+<!-- template-only:start -->
+In this template, `scripts/governance.py` runs in CI and fails when a class has
+two or more corrections and no row, when a row points at a path or test that
+doesn't exist, or when a class is unknown. `adopt.sh --with-graph` installs the
+same check into a project.
+<!-- template-only:end -->
+
+## Rule → enforcement
+
+| Rule | Class | Layer | Enforced by | Proven by |
+|---|---|---|---|---|
+| A plain `adopt.sh` adds no Python files and no `graph/` | — | test | `scripts/adopt.sh` | `tests/test_adopt.py::test_plain_adopt_adds_no_python_or_graph` |
+| `adopt.sh` never modifies a file that already exists | — | test | `scripts/adopt.sh` | `tests/test_adopt.py::test_adopt_preserves_existing_files` |
+| Skills load where symlinks don't work (Windows) | platform | test, CI on windows-latest | `scripts/adopt.sh`, `.github/workflows/ci.yml` | `tests/test_adopt.py::test_copies_when_symlinks_unsupported`, `tests/test_adopt.py::test_skills_are_readable_files` |
+| Corrections use a known class | — | CI test | `scripts/corrections.py`, `scripts/correction-classes.txt` | `tests/test_corrections.py::test_unknown_class_message_names_the_fix` |
+| A class seen twice gets a check and a row here | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_repeated_class_needs_row` |
+| This table only points at real files and tests | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_table_paths_exist`, `tests/test_governance.py::test_table_tests_exist` |
+| PRs record the reviewer's vendor, verdict and head SHA | — | template, CI test | `.github/pull_request_template.md` | `tests/test_governance.py::test_pr_template_has_review_fields` |
+
+## Orchestrated mode
+
+> Arrives with the `experiment-graph` change. Until then, `graph/` doesn't
+> exist; this section describes the intended rules so other work stays
+> compatible.
+
+`adopt.sh --with-graph` adds an opt-in orchestrator, `graph/`, that drives
+terminal coding agents (`claude -p`, `codex exec`, `gemini -p`,
+`opencode run`) through a fixed experiment lifecycle: coordinator → proposer →
+human gate → implementer → job runner → verifier → finisher, with `reflect`
+running afterwards. It makes no LLM API calls itself.
+
+Climb the trust ladder in order and don't skip a rung:
+
+1. **One agent, by hand.** Use the normal lifecycle above until the project's
+   verification skill (for ML, `verify-experiment`) passes end to end.
+2. **One agent plus parallel helpers,** once step 1 is reliable.
+3. **The graph,** once both are reliable.
+
+Rules that hold in orchestrated mode:
+
+- Gates are code, not prose. The verifier must be a different vendor from the
+  implementer unless `--allow-same-vendor` is passed for single-CLI testing.
+- The graph never merges, deploys, force-pushes or deletes. It stops at
+  merge-ready and waits for a human.
+- `reflect` only proposes fixes, as OpenSpec changes behind a human gate. It
+  never applies anything itself.
 
 ## Conventions
 

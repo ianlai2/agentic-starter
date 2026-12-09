@@ -39,6 +39,8 @@ jobs:
         run: shellcheck scripts/*.sh
       - name: actionlint
         run: actionlint
+      - name: governance (rule → enforcement table, corrections)
+        run: python scripts/governance.py
 
   test:
     strategy:

@@ -67,8 +67,28 @@ materialize_claude_skills() {
 USE_SYMLINKS=0
 symlinks_supported && USE_SYMLINKS=1
 
+# AGENTS.md for a project: drop template-only paragraphs and start the rule →
+# enforcement table empty (the template's rows point at its own scripts/tests).
+write_project_agents_md() {
+  if [[ -e "$TARGET/AGENTS.md" ]]; then
+    echo "  – AGENTS.md exists, left alone. Merge from: $TEMPLATE/AGENTS.md"
+    return
+  fi
+  awk '
+    /<!-- template-only:start -->/ { skip = 1; next }
+    /<!-- template-only:end -->/   { skip = 0; next }
+    skip { next }
+    /^## Rule → enforcement$/ { intable = 1; print; next }
+    intable && /^## / { intable = 0 }
+    intable && /^\|/ { rows++; if (rows <= 2) print; next }
+    { print }
+  ' "$TEMPLATE/AGENTS.md" > "$TARGET/AGENTS.md"
+  echo "  ✓ AGENTS.md"
+}
+
 echo "Copying instruction files into $TARGET"
-copy_if_absent AGENTS.md
+write_project_agents_md
+copy_if_absent scripts/correction-classes.txt
 copy_if_absent .gemini/settings.json
 if [[ -e "$TARGET/CLAUDE.md" ]]; then
   if grep -q '@AGENTS.md' "$TARGET/CLAUDE.md"; then

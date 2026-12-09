@@ -17,7 +17,7 @@ Set up for: Claude Code, Codex CLI, OpenCode, Gemini CLI, Gemini Code Assist, An
 
 Codex and OpenCode install plugins from inside the app, so for those two the script prints the steps instead. Use `--dry-run` to see what it would do first.
 
-**New project:** on GitHub, click **Use this template** on this repo, clone the new repo, and fill in the **Project** section of `AGENTS.md`.
+**New project:** create an empty repo, then run `adopt.sh` on it (below) and fill in the **Project** section of `AGENTS.md`. Don't use GitHub's **Use this template** button: this repo carries its own tests, CI and Python tooling, which a new project shouldn't inherit.
 
 **Existing project:**
 

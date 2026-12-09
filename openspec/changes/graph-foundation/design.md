@@ -179,6 +179,22 @@ pydantic) inside the module, not in `ml_checks/__init__.py`. That way
 `from ml_checks.leakage import ...` works with only numpy and pandas installed.
 A test imports each module in a subprocess with the other dependencies hidden.
 
+### D11. Projects get a project version of AGENTS.md, and adopt.sh is the only entry point
+
+The template's `AGENTS.md` now carries the template's own enforcement rows,
+which point at `scripts/adopt.sh` and `tests/...`. A project doesn't have those
+files. So `adopt.sh` writes a project version: it drops paragraphs between
+`<!-- template-only:start -->` and `<!-- template-only:end -->`, and keeps only
+the header and separator of the rule → enforcement table. Markers go around
+whole paragraphs only, because a comment line inside a Markdown table ends the
+table. `scripts/correction-classes.txt` is plain text, so plain adoption copies it.
+
+GitHub's "Use this template" route would also hand a new project this repo's
+`pyproject.toml`, `tests/`, CI and `kits/`, with no test covering it. The
+README now sends new projects through `adopt.sh` on an empty repo, so the
+language-agnostic guarantee test covers every route. This supersedes the
+earlier advice to tick "Template repository" in the repo settings.
+
 ## Risks / Trade-offs
 
 - **The template now has Python dev tooling.** It's needed for its CI and the
