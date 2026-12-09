@@ -314,16 +314,16 @@ SHA = "c" * 40
         "[1, 2]",
         "{not json",
         "",
-        json.dumps({"code_sha": SHA, "seeds": [3, 4, 5], "metrics": [1], "baseline": {}}),
+        json.dumps({"code_sha": SHA, "seeds": [3, 4, 5, 6, 7], "metrics": [1], "baseline": {}}),
         json.dumps(
             {
                 "code_sha": SHA,
-                "seeds": [3, 4, 5],
-                "metrics": {"per_seed": {"3": "x", "4": None, "5": []}},
+                "seeds": [3, 4, 5, 6, 7],
+                "metrics": {"per_seed": {"3": "x", "4": None, "5": [], "6": {}, "7": 1}},
                 "baseline": {"per_seed": "nope"},
             }
         ),
-        json.dumps({"code_sha": SHA, "seeds": "345"}),
+        json.dumps({"code_sha": SHA, "seeds": "34567"}),
     ],
     ids=["list", "not-json", "empty", "metrics-a-list", "rows-not-objects", "seeds-a-string"],
 )
