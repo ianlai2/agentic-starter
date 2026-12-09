@@ -53,12 +53,41 @@ def test_evidence_with_a_missing_baseline_seed() -> None:
         (_evidence({"0": True, "1": 0.5}, {"0": 0.5, "1": 0.5}), "not a finite number"),
         (_evidence({"0": "0.8", "1": 0.5}, {"0": 0.5, "1": 0.5}), "not a finite number"),  # type: ignore[dict-item]
         (_evidence({"0": 0.8, "1": 0.5}, {"0": 0.5, "1": 0.5}) | {"seeds": [0, 1, 7]}, "seed 7"),
+        (
+            _evidence({"0": 0.9, "1": 0.9, "2": 0.9}, {"0": 0.5, "1": 0.5, "2": 0.5})
+            | {"seeds": [0, 1, 2, 0, 1, 2]},
+            "listed more than once",
+        ),
+        (
+            _evidence({"0": 0.9, "1": 0.9, "2": 0.9}, {"0": 0.5, "2": 0.5}) | {"seeds": [0, 2]},
+            "not in the evidence's seeds",
+        ),
     ],
-    ids=["empty", "no baseline", "nan", "inf", "bool", "string", "seed without metrics"],
+    ids=[
+        "empty",
+        "no baseline",
+        "nan",
+        "inf",
+        "bool",
+        "string",
+        "seed without metrics",
+        "repeated seeds",
+        "unlisted seed",
+    ],
 )
 def test_differences_fail_closed(evidence: dict[str, Any], message: str) -> None:
     with pytest.raises(CheckFailed, match=message):
         paired_differences(evidence, "accuracy")
+
+
+@pytest.mark.proves("assert_significant_improvement")
+@pytest.mark.parametrize(
+    "diffs", [{1: -0.5, 2: -0.4, 3: -0.3, 4: -0.2, 5: -0.1}, "12345"], ids=["dict", "str"]
+)
+def test_differences_must_be_a_sequence_of_numbers(diffs: Any) -> None:
+    """A dict would be judged on its keys (seed ids), not its negative differences."""
+    with pytest.raises(CheckFailed, match="a sequence of numbers"):
+        assert_significant_improvement(diffs, min_improvement=0.05)
 
 
 # --- the permutation test ----------------------------------------------------------------

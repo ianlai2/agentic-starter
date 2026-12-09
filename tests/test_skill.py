@@ -21,15 +21,17 @@ def test_frontmatter_is_valid() -> None:
 
 
 def test_every_step_named_in_the_skill_exists() -> None:
-    named = set(re.findall(r"python -m ml_checks\.verify ([a-z-]+)", SKILL.read_text()))
+    named = set(
+        re.findall(r"python -m ml_checks\.verify ([a-z-]+)", SKILL.read_text(encoding="utf-8"))
+    )
     assert named == set(verify.STEPS), f"skill names {named}, CLI has {verify.STEPS}"
 
 
 def test_template_verify_toml_loads(tmp_path) -> None:  # type: ignore[no-untyped-def]
     (tmp_path / "experiments").mkdir()
     template = REPO_ROOT / "kits" / "ml" / "experiments" / "verify.toml"
-    (tmp_path / "experiments" / "verify.toml").write_text(template.read_text())
+    (tmp_path / "experiments" / "verify.toml").write_text(template.read_text(encoding="utf-8"))
     settings = verify.load_settings(tmp_path)
     assert len(settings.seeds) >= verify.MIN_SEEDS
     assert "{seed}" in settings.eval and "{out}" in settings.eval
-    assert tomllib.loads(template.read_text())["verify"]["launch_timeout"] == 120
+    assert tomllib.loads(template.read_text(encoding="utf-8"))["verify"]["launch_timeout"] == 120

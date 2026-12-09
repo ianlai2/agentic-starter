@@ -79,6 +79,18 @@ def paired_differences(evidence: Mapping[str, Any], metric: str) -> list[float]:
     baseline = (evidence.get("baseline") or {}).get("per_seed") or {}
     if not baseline:
         raise CheckFailed("paired_differences: the evidence has no baseline to compare with")
+    repeated = sorted({s for s in seeds if seeds.count(s) > 1})
+    if repeated:
+        raise CheckFailed(
+            f"paired_differences: seed(s) {repeated} listed more than once: each seed is one"
+            " pair, so a repeat would count it twice and make p too small"
+        )
+    unlisted = sorted((set(candidate) | set(baseline)) - set(seeds))
+    if unlisted:
+        raise CheckFailed(
+            f"paired_differences: seed(s) {unlisted} have results but are not in the evidence's"
+            " seeds: run check-evidence first"
+        )
     diffs = []
     for seed in seeds:
         for side, runs in (("candidate", candidate), ("baseline", baseline)):
@@ -95,6 +107,10 @@ def paired_differences(evidence: Mapping[str, Any], metric: str) -> list[float]:
 
 
 def _validated(diffs: Sequence[float]) -> np.ndarray:
+    if isinstance(diffs, (Mapping, str, bytes)):
+        raise CheckFailed(
+            f"paired differences must be a sequence of numbers, not a {type(diffs).__name__}"
+        )
     values = list(diffs)
     if not values:
         raise CheckFailed("no paired differences: nothing to judge")

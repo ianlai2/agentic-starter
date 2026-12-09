@@ -284,6 +284,13 @@ replace = "        if r[\"gate_result\"] == \"fail\" or r[\"verdict\"] == \"fail
 test = "tests/graph/test_reflect.py::test_an_inconclusive_gate_is_a_finding"
 
 [[mutant]]
+name = "repeated seeds count as extra pairs"
+file = "kits/ml/ml_checks/stats.py"
+find = "    if repeated:\n"
+replace = "    if False:\n"
+test = "tests/kit/test_stats.py::test_differences_fail_closed"
+
+[[mutant]]
 name = "a new directory beside a protected script is allowed"
 file = "experiment_graph/gates.py"
 find = "            new_dir = len(rest) > 1 and _fold(d + rest[0]) not in before"
