@@ -30,16 +30,26 @@ TRAIN = textwrap.dedent(
 )
 
 
+PREREG = "# Pre-registration\nmetric: accuracy\nthreshold: +0.03 over baseline\n"
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True, check=True
     ).stdout.strip()
 
 
-def _toml(seeds: list[int], baseline: bool = True, timeout: int = 30, smoke: str = "smoke") -> str:
+def _toml(
+    seeds: list[int],
+    baseline: bool = True,
+    timeout: int = 30,
+    smoke: str = "smoke",
+    prereg: str = '["experiment.md"]',
+) -> str:
     py = Path(sys.executable).as_posix()
     lines = [
         "[verify]",
+        f"preregistration = {prereg}",
         f'smoke = "{py} train.py mode={smoke}"',
         f'eval = "{py} train.py seed={{seed}} out={{out}}"',
         f"seeds = {seeds}",
@@ -56,6 +66,10 @@ def _toml(seeds: list[int], baseline: bool = True, timeout: int = 30, smoke: str
 
 @pytest.fixture
 def project(scratch_repo: Path) -> Path:
+    # The pre-registration is committed on its own, before the code that runs it.
+    (scratch_repo / "experiment.md").write_text(PREREG)
+    _git(scratch_repo, "add", "experiment.md")
+    _git(scratch_repo, "commit", "-qm", "pre-register")
     (scratch_repo / "train.py").write_text(TRAIN)
     (scratch_repo / "data").mkdir()
     (scratch_repo / "data" / "train.csv").write_text("x,y\n1,0\n2,1\n")
@@ -821,3 +835,93 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
         if alive:
             os.kill(child, signal.SIGKILL)
         assert not alive, "the smoke command kept running after verify got SIGTERM"
+
+
+# --- steering batch-2 review ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "train.py seed=1 out={out}  # {seed}",
+        "train.py seed=1 out={out} #{seed}",
+    ],
+)
+def test_seed_in_a_comment_is_not_a_seed(project: Path, command: str) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    py = Path(sys.executable).as_posix()
+    commented = toml.replace(
+        f'eval = "{py} train.py seed={{seed}} out={{out}}"', f'eval = "{py} {command}"'
+    )
+    assert commented != toml
+    (project / "experiments" / "verify.toml").write_text(commented)
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "no {seed}" in result.stdout + result.stderr
+
+
+def test_evidence_outside_the_repo_is_a_clear_error(project: Path, tmp_path: Path) -> None:
+    code_sha = _commit_evidence(project)
+    outside = tmp_path / "elsewhere" / code_sha / "evidence.json"
+    outside.parent.mkdir(parents=True)
+    outside.write_text((project / "experiments" / "runs" / code_sha / "evidence.json").read_text())
+    result = verify(project, "check-evidence", str(outside))
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "outside the repository" in result.stdout + result.stderr
+
+
+@pytest.mark.scenario("Threshold committed with the results")
+def test_preregistration_in_the_same_commit_as_the_code_is_refused(scratch_repo: Path) -> None:
+    """Batch-2 review: threshold, pre-registration and code landed in one commit."""
+    (scratch_repo / "experiment.md").write_text(PREREG)
+    (scratch_repo / "train.py").write_text(TRAIN)
+    (scratch_repo / "data").mkdir()
+    (scratch_repo / "data" / "train.csv").write_text("x,y\n1,0\n2,1\n")
+    (scratch_repo / "configs").mkdir()
+    (scratch_repo / "configs" / "run.toml").write_text("learning_rate = 0.1\n")
+    (scratch_repo / "experiments").mkdir()
+    (scratch_repo / "experiments" / "verify.toml").write_text(_toml([0, 1, 2]))
+    _git(scratch_repo, "add", "-A")
+    _git(scratch_repo, "commit", "-qm", "code and pre-registration together")
+    code_sha = _commit_evidence(scratch_repo)
+    result = _check(scratch_repo, code_sha)
+    assert result.returncode == 1
+    out = result.stdout + result.stderr
+    assert "experiment.md" in out and "same commit" in out
+
+
+def test_preregistration_changed_after_the_runs_is_refused(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    (project / "experiment.md").write_text(PREREG.replace("+0.03", "+0.01"))
+    _git(project, "commit", "-qam", "lower the bar after seeing the results")
+    result = _check(project, code_sha)
+    assert result.returncode == 1
+    assert "experiment.md" in result.stdout + result.stderr
+
+
+def test_preregistration_must_be_committed_at_code_sha(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace('["experiment.md"]', '["experiment.md", "threshold.toml"]')
+    )
+    _git(project, "commit", "-qam", "name a file that doesn't exist")
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "threshold.toml" in result.stdout + result.stderr
+
+
+def test_preregistration_setting_is_required(project: Path) -> None:
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        "\n".join(line for line in toml.splitlines() if not line.startswith("preregistration"))
+    )
+    result = verify(project, "doctor")
+    assert result.returncode == 1
+    assert "preregistration" in result.stdout + result.stderr
+
+
+def test_preregistered_project_passes(project: Path) -> None:
+    code_sha = _commit_evidence(project)
+    result = _check(project, code_sha)
+    assert result.returncode == 0, result.stdout + result.stderr

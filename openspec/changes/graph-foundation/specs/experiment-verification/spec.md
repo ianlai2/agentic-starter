@@ -70,6 +70,14 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **WHEN** `openspec status --change <id>` runs
 - **THEN** the tasks artifact is shown as blocked by `preregistration`
 
+### Requirement: Pre-registration committed before the runs
+`verify.toml` SHALL name the pre-registration files in `preregistration` (`[]` only for an experiment without one). `check-evidence` SHALL refuse evidence unless every listed file is in the `code_sha` commit, the last commit that changed them is a strict ancestor of `code_sha`, and they are unchanged since. `doctor` SHALL report a listed file that isn't committed.
+
+#### Scenario: Threshold committed with the results
+- **GIVEN** a pre-registration committed in the same commit as the code that produced the results
+- **WHEN** `check-evidence` runs on that evidence
+- **THEN** it refuses, naming the pre-registration file and saying it came in the same commit
+
 #### Scenario: Code moved into the runs folder
 - **GIVEN** runs made at `abc123` and a later commit that renames `src/train.py` into `experiments/runs/`
 - **WHEN** `verify check-evidence` runs at the new `HEAD`

@@ -56,7 +56,7 @@ def train_and_score(seed: int) -> float:
     df = load_data()
     train, test = split(df)
     scaler = fit_guard(Standardizer(), test_ids=test.index)
-    scaler.fit(train[["x1", "x2"]])  # fitting on df here would fail the guard
+    scaler.fit(train[["x1", "x2"]], ids=train.index)  # fitting on df would fail the guard
     Xtr, Xte = scaler.transform(train[["x1", "x2"]]), scaler.transform(test[["x1", "x2"]])
     rng = np.random.default_rng(seed)
     w = rng.normal(size=2) * 0.01

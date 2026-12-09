@@ -53,7 +53,7 @@ def _fit_predict_on_test_rows() -> None:
         def fit_predict(self, X: Any, y: Any = None) -> Any:
             return np.zeros(len(X))
 
-    fit_guard(Clusterer(), [2]).fit_predict(TRAIN)
+    fit_guard(Clusterer(), [2]).fit_predict(TRAIN, ids=TRAIN.index)
 
 
 def _partial_fit_accumulates() -> None:
@@ -62,8 +62,9 @@ def _partial_fit_accumulates() -> None:
             return self
 
     guarded = fit_guard(Online(), [2], raise_on_fit=False)
-    guarded.partial_fit(TRAIN.iloc[2:])
-    guarded.partial_fit(TRAIN.iloc[1:2])  # later batch is clean; the test row is still learned
+    guarded.partial_fit(TRAIN.iloc[2:], ids=TRAIN.index[2:])
+    # The later batch is clean; the test row is still learned.
+    guarded.partial_fit(TRAIN.iloc[1:2], ids=TRAIN.index[1:2])
     assert_fit_excludes(guarded, [2])
 
 
@@ -72,7 +73,7 @@ def _fit_resample_on_test_rows() -> None:
         def fit_resample(self, X: Any, y: Any = None) -> Any:
             return X, y
 
-    fit_guard(Sampler(), [0]).fit_resample(TRAIN)
+    fit_guard(Sampler(), [0]).fit_resample(TRAIN, ids=TRAIN.index)
 
 
 FAIL_CLOSED: dict[str, list[tuple[str, Callable[[], Any]]]] = {

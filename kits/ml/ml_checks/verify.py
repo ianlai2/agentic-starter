@@ -12,10 +12,16 @@ Steps, in order (the verify-experiment skill walks an agent through them):
 
 Configured by ``experiments/verify.toml``. The eval and baseline commands get
 ``{seed}`` and ``{out}`` substituted, and must write a JSON object of metrics
-to ``{out}``. Both must contain ``{seed}``, and every eval metric must vary
+to ``{out}``. Both must pass ``{seed}`` as an argument (a ``{seed}`` in a shell
+comment doesn't count), and every eval metric must vary
 with the seed: identical values across all seeds are refused, because they
 usually mean the seed never reached the randomness. Report constants (such as
 the test-set size) somewhere other than the metrics file.
+
+``preregistration`` lists the files that fix the metric and threshold.
+check-evidence refuses unless they were committed in an earlier commit than
+``code_sha`` and are unchanged since, so a threshold can't be chosen after the
+results and committed with them.
 
 Evidence records ``code_sha``, the commit the runs were made from. Committing
 the evidence moves HEAD, so evidence stays valid at a later HEAD only while
@@ -112,6 +118,7 @@ class Settings:
     config: str | None
     cleanup: list[str]
     required_packages: list[str]
+    preregistration: list[str]
 
 
 # --- helpers -------------------------------------------------------------------
@@ -155,8 +162,16 @@ def load_settings(root: Path) -> Settings:
     for key in ("smoke", "eval", "seeds"):
         if key not in raw:
             raise VerifyError(f"{CONFIG_PATH}: [verify] needs '{key}'")
+    prereg = raw.get("preregistration")
+    if not isinstance(prereg, list) or not all(isinstance(p, str) and p for p in prereg):
+        raise VerifyError(
+            f"{CONFIG_PATH}: [verify] needs 'preregistration', the files that fix the metric "
+            'and threshold before any run (e.g. ["openspec/changes/<id>/experiment.md"]). '
+            "check-evidence refuses results run in the same commit that wrote them. "
+            "Use [] only if the experiment has no pre-registration"
+        )
     for key in ("eval", "baseline"):
-        if raw.get(key) and "{seed}" not in str(raw[key]):
+        if raw.get(key) and not _uses_seed(str(raw[key])):
             raise VerifyError(
                 f"{CONFIG_PATH}: the '{key}' command has no {{seed}}, so every seed would run "
                 "the same thing. Pass the seed to your script with {seed}"
@@ -172,7 +187,17 @@ def load_settings(root: Path) -> Settings:
         config=str(raw["config"]) if raw.get("config") else None,
         cleanup=[str(p) for p in raw.get("cleanup", [])],
         required_packages=[str(p) for p in raw.get("required_packages", [])],
+        preregistration=list(prereg),
     )
+
+
+def _uses_seed(command: str) -> bool:
+    """True if {seed} is in an argument of the command, not in a shell comment."""
+    try:
+        words = shlex.split(command, comments=True)
+    except ValueError as err:
+        raise VerifyError(f"{CONFIG_PATH}: can't parse the command {command!r}: {err}") from None
+    return any("{seed}" in word for word in words)
 
 
 def _kill_tree(proc: subprocess.Popen[str]) -> None:
@@ -351,6 +376,12 @@ def doctor(root: Path) -> list[str]:
         problems.append(f"config file {settings.config} does not exist")
     if not settings.config:
         problems.append(f"{CONFIG_PATH}: set 'config' to the run config file to record")
+    for rel in settings.preregistration:
+        if not _git_ok(root, "ls-files", "--error-unmatch", "--", rel):
+            problems.append(
+                f"pre-registration {rel} is not committed: commit it on its own, before the "
+                "code that runs the experiment"
+            )
     for name, version in _versions(settings.required_packages)["packages"].items():
         if version is None:
             problems.append(f"required package {name} is not installed")
@@ -626,12 +657,46 @@ def _require_unedited_since_commit(root: Path, path: Path) -> None:
         )
 
 
+def _git_ok(root: Path, *args: str) -> bool:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True).returncode == 0
+
+
+def _require_preregistered_first(root: Path, code_sha: str, files: list[str]) -> None:
+    """The pre-registration must be committed in an earlier commit than the code that ran.
+
+    Changes after code_sha are refused by the changed-since check. What this can't see:
+    results looked at before the pre-registration was committed, but never committed.
+    """
+    if not files:
+        return
+    missing = [f for f in files if not _git_ok(root, "cat-file", "-e", f"{code_sha}:{f}")]
+    if missing:
+        raise VerifyError(
+            f"pre-registration {missing} is not in commit {code_sha[:12]}, which produced the "
+            "results: a threshold written after the runs isn't pre-registered. Commit the "
+            "pre-registration first, then run on fresh seeds"
+        )
+    last = _git(root, "log", "-1", "--format=%H", code_sha, "--", *files)
+    if last == code_sha:
+        raise VerifyError(
+            f"pre-registration {files} was written in the same commit as the code that "
+            f"produced the results ({code_sha[:12]}), so nothing shows it came first. "
+            "Commit the pre-registration on its own, then the code, then run on fresh seeds"
+        )
+
+
 def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> dict[str, Any]:
-    """Refuse evidence that no longer matches the code or the data.
+    """Refuse evidence that no longer matches the code or the data, or whose
+    pre-registration wasn't committed before the code that produced it.
 
     ``skip_data_hash`` is for places that don't have the data, such as CI with a
     gitignored dataset. The CLI says so when it is used.
     """
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise VerifyError(
+            f"{path} is outside the repository at {root}: check the evidence where it was "
+            f"committed, under {RUNS_DIR}/<code_sha>/"
+        )
     if not path.is_file():
         raise VerifyError(f"{path} not found")
     try:
@@ -650,6 +715,7 @@ def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> d
         )
     _require_seed_files_match(path.parent, data)
     _require_unedited_since_commit(root, path)
+    _require_preregistered_first(root, data["code_sha"], load_settings(root).preregistration)
     changed = _changed_since(root, data["code_sha"]) + _dirty_outside_runs(root)
     if changed:
         raise VerifyError(

@@ -417,3 +417,33 @@ def test_global_openspec_config_is_restored(scratch_repo: Path, existed: bool) -
     else:
         assert not config.exists()
     assert "global OpenSpec config" in result.stdout
+
+
+def test_global_openspec_config_is_never_changed(scratch_repo: Path, tmp_path: Path) -> None:
+    """Batch-2 review: borrowing the global config and restoring it in an EXIT trap
+    leaves it changed if adopt.sh is killed. It must not be touched at all, so a
+    snapshot taken while `openspec init` runs must still equal the original."""
+    import os
+    import shutil
+
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "openspec" / "config.json"
+    original = '{\n  "featureFlags": {},\n  "profile": "core"\n}\n'
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(original)
+    real = shutil.which("openspec")
+    assert real, "openspec CLI not on PATH"
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    snapshot = tmp_path / "during-init.json"
+    shim = shims / "openspec"
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        f'if [[ "$1" == init ]]; then cp "{config.as_posix()}" "{snapshot.as_posix()}"; fi\n'
+        f'exec "{Path(real).as_posix()}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    env = {"PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
+    result = run_adopt(scratch_repo, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert snapshot.read_text() == original, "the global config was changed while init ran"
+    assert config.read_text() == original

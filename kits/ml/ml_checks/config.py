@@ -48,7 +48,10 @@ def load_config(source: Path | str | dict[str, Any], cls: type[C]) -> C:
         path = Path(source)
         where = str(path)
         text = path.read_text(encoding="utf-8")
-        data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+        try:
+            data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+        except ValueError as err:  # TOMLDecodeError and JSONDecodeError
+            raise CheckFailed(f"{where} can't be parsed: {err}") from None
     try:
         return cls.model_validate(data)
     except ValidationError as err:

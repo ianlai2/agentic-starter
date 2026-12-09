@@ -52,10 +52,16 @@ def parse_table_with_problems(agents_md: str) -> tuple[list[Row] | None, list[st
         if line.startswith("## "):
             break
         if not line.lstrip().startswith("|"):
+            if line.count("|") >= 4:
+                label = line.split("|")[0].strip() or line.strip()
+                problems.append(f"row '{label}' doesn't start with '|'; start table rows with '|'")
             continue
         seen_table = True
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if cells[0] == "Rule" or all(set(c) <= {"-", ":"} for c in cells):
+        if cells[0] == "Rule" or all(c and "-" in c and set(c) <= {"-", ":"} for c in cells):
+            continue
+        if not any(cells):
+            problems.append("a table row is empty (every cell blank); fill it in or delete it")
             continue
         label = cells[0] or line.strip()
         if line != line.lstrip():
@@ -74,16 +80,28 @@ def parse_table_with_problems(agents_md: str) -> tuple[list[Row] | None, list[st
     return (rows if seen_table else None), problems
 
 
-def parse_table(agents_md: str) -> list[Row] | None:
-    """Rows of the table under TABLE_HEADING, or None if there is no table."""
-    return parse_table_with_problems(agents_md)[0]
+def parse_table(agents_md: str) -> list[Row]:
+    """Rows of the table under TABLE_HEADING. ValueError if there is no table or a row
+    doesn't parse; use parse_table_with_problems to collect the problems instead."""
+    rows, problems = parse_table_with_problems(agents_md)
+    if rows is None:
+        raise ValueError(f"no rule → enforcement table under '{TABLE_HEADING}'")
+    if problems:
+        raise ValueError("; ".join(problems))
+    return rows
 
 
 def _rows(root: Path) -> list[Row] | None:
-    return parse_table((root / "AGENTS.md").read_text(encoding="utf-8"))
+    # check_table reports a missing file or broken rows; here a broken row covers nothing.
+    path = root / "AGENTS.md"
+    if not path.is_file():
+        return None
+    return parse_table_with_problems(path.read_text(encoding="utf-8"))[0]
 
 
 def check_table(root: Path) -> list[str]:
+    if not (root / "AGENTS.md").is_file():
+        return ["AGENTS.md is missing; it holds the rule → enforcement table"]
     rows, problems = parse_table_with_problems((root / "AGENTS.md").read_text(encoding="utf-8"))
     if rows is None:
         return [f"AGENTS.md has no rule → enforcement table under '{TABLE_HEADING}'"]

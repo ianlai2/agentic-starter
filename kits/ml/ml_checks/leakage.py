@@ -9,9 +9,9 @@ Can't detect (a pass is not proof of no leakage):
 * fitting methods other than ``fit``, ``fit_transform``, ``fit_predict``,
   ``fit_resample`` and ``partial_fit``
 * group ids that are equal in meaning but not in value, e.g. ``"1"`` and ``1``
-* rows renumbered by ``reset_index`` and then sliced (``RangeIndex(5, 75)``):
-  the labels no longer name the original rows. A fresh 0..n-1 numbering, shuffled
-  or not, is refused; pass ``ids=`` with the original row ids whenever you reset
+* wrong ``ids=``: they are taken as the original row ids. Integer row labels
+  (which every ``reset_index(drop=True)`` produces, sliced or shuffled or not) are
+  never trusted on their own: pass ``ids=``. String or timestamp labels are trusted
 
 Fails closed: an empty test set, a missing group id or time, and an estimator
 that was never fitted are errors, not passes.
@@ -60,6 +60,13 @@ def _require_train_rows(n: int, what: str) -> None:
         )
 
 
+def _listed(values: Any, what: str, check: str) -> list[Any]:
+    """The values as a list; a TypeError naming the check if they aren't a collection."""
+    if values is None or isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
+        raise TypeError(f"{check}: {what} must be a list of values, got {type(values).__name__}")
+    return list(values)
+
+
 def _require_present(values: pd.Series, what: str) -> None:
     missing = int(values.isna().sum())
     if missing:
@@ -94,8 +101,9 @@ def assert_no_row_overlap(
 
 def assert_no_group_overlap(train_groups: Iterable[Any], test_groups: Iterable[Any]) -> None:
     """Fail if any group id (patient, user, session…) is in both train and test."""
-    train = pd.Series(list(train_groups), dtype=object)
-    test = pd.Series(list(test_groups), dtype=object)
+    name = "assert_no_group_overlap"
+    train = pd.Series(_listed(train_groups, "train groups", name), dtype=object)
+    test = pd.Series(_listed(test_groups, "test groups", name), dtype=object)
     _require_test_rows(len(test), "assert_no_group_overlap")
     _require_train_rows(len(train), "assert_no_group_overlap")
     _require_present(train, "train group ids")
@@ -112,14 +120,21 @@ def assert_temporal_order(
     train_times: Iterable[Any], test_times: Iterable[Any], gap: Any = None
 ) -> None:
     """Fail if any train row is at or after the earliest test time (minus ``gap``)."""
-    train = pd.Series(list(train_times))
-    test = pd.Series(list(test_times))
-    _require_test_rows(len(test), "assert_temporal_order")
-    _require_train_rows(len(train), "assert_temporal_order")
+    name = "assert_temporal_order"
+    train = pd.Series(_listed(train_times, "train times", name))
+    test = pd.Series(_listed(test_times, "test times", name))
+    _require_test_rows(len(test), name)
+    _require_train_rows(len(train), name)
     _require_present(train, "train times")
     _require_present(test, "test times")
-    earliest = test.min()
-    late = train[train >= earliest]
+    try:
+        earliest = test.min()
+        late = train[train >= earliest]
+    except TypeError as err:  # numpy's UFuncTypeError is a TypeError too
+        raise CheckFailed(
+            f"{name}: train and test times can't be compared ({err}). "
+            "Use one type for all times, e.g. pd.to_datetime on both."
+        ) from None
     if len(late):
         raise CheckFailed(
             f"{len(late)} train rows are at or after the earliest test time {earliest!r} "
@@ -132,22 +147,25 @@ def assert_temporal_order(
         )
 
 
-def _fresh_range(X: Any) -> bool:
-    """True if X's index holds exactly 0..n-1, in any order, as after ``reset_index(drop=True)``
-    (and then perhaps a shuffle)."""
+def _integer_labels(X: Any) -> bool:
+    """True if X's row labels are integers, as every ``reset_index(drop=True)`` leaves them.
+
+    Integer labels can be renumbered positions, and nothing in them says whether they
+    still name the original rows (``reset_index(drop=True).iloc[5:90]`` looks like rows
+    5..89). Other labels (strings, timestamps, tuples) can't come from a reset.
+    """
     index = getattr(X, "index", None)
     if not isinstance(index, pd.Index) or len(index) == 0:
         return False
-    if isinstance(index, pd.RangeIndex):
-        return index.start == 0 and index.step == 1
-    if index.dtype.kind not in "iu" or not index.is_unique:
+    if isinstance(index, pd.MultiIndex):
         return False
-    return bool(index.min() == 0 and index.max() == len(index) - 1)
+    return isinstance(index, pd.RangeIndex) or index.dtype.kind in "iu"
 
 
 _RESET_HINT = (
-    "X has a fresh 0..n-1 index, so its labels may not be the original row ids "
-    "(e.g. after reset_index(drop=True)). pass ids= with the original row ids"
+    "X has integer row labels, which reset_index(drop=True) also produces, so they may "
+    "not be the original row ids. pass ids= with the original row ids "
+    "(ids=X.index if you never renumbered)"
 )
 
 
@@ -183,17 +201,11 @@ class GuardedEstimator:
         seen = _row_ids(X, ids)
         self.fitted_ids = self.fitted_ids | seen if accumulate else seen
         self.fitted = True
-        fresh = ids is None and _fresh_range(X)
-        if fresh and not seen & self._test_ids:
-            # A reset index can make test rows look like train rows; don't pass on it.
+        if ids is None and _integer_labels(X):
+            # A reset index can make test rows look like train rows; don't guess.
             raise ValueError(f"fit_guard: {_RESET_HINT}.")
         if self._raise_on_fit:
-            _check_excludes(
-                self.fitted_ids,
-                self._test_ids,
-                type(self._estimator).__name__,
-                hint=_RESET_HINT if fresh else "",
-            )
+            _check_excludes(self.fitted_ids, self._test_ids, type(self._estimator).__name__)
 
     def fit(self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any) -> Any:
         self._record(X, ids)
@@ -229,13 +241,12 @@ class GuardedEstimator:
         return getattr(self._estimator, name)
 
 
-def _check_excludes(fitted: set[Any], test_ids: set[Any], what: str, hint: str = "") -> None:
+def _check_excludes(fitted: set[Any], test_ids: set[Any], what: str) -> None:
     overlap = fitted & test_ids
     if overlap:
-        extra = f" Note: {hint}." if hint else ""
         raise CheckFailed(
             f"{what} was fitted on {len(overlap)} test rows: {_preview(overlap)}. "
-            f"Split first, then fit preprocessing on the train rows only.{extra}"
+            "Split first, then fit preprocessing on the train rows only."
         )
 
 

@@ -155,6 +155,7 @@ project.
 | CI runs the whole suite on Windows and Linux, and a skipped test fails the run | platform | CI test | `tests/fail_on_skip.py`, `.github/workflows/ci.yml` | `tests/test_fail_on_skip.py::test_skip_fails_the_run_when_flag_is_set`, `tests/test_fail_on_skip.py::test_ci_sets_the_flag` |
 | Nothing generated gets committed with build output or secrets in it: build folders are gitignored, and evidence redacts secret-looking config values | artifact | test | `.gitignore`, `kits/ml/ml_checks/verify.py` | `tests/test_tooling.py::test_build_outputs_are_gitignored`, `tests/kit/test_verify.py::test_secret_looking_config_values_are_redacted` |
 | `verify` settings can't do damage or lose information: cleanup refuses `.git` and tracked paths, and evidence redacts only credential keys, keeping every real setting | config | test | `kits/ml/ml_checks/verify.py` | `tests/kit/test_verify.py::test_cleanup_refuses_git_and_tracked_paths`, `tests/kit/test_verify.py::test_redaction_keeps_hyperparameters_that_mention_tokens` |
+| A pre-registration is committed before the code that produced the results, and unchanged since | prereg-order | test | `kits/ml/ml_checks/verify.py` | `tests/kit/test_verify.py::test_preregistration_in_the_same_commit_as_the_code_is_refused`, `tests/kit/test_verify.py::test_preregistration_changed_after_the_runs_is_refused` |
 | PRs record the reviewer's vendor, verdict and head SHA | — | template, CI test | `.github/pull_request_template.md` | `tests/test_governance.py::test_pr_template_has_review_fields` |
 
 ## Orchestrated mode

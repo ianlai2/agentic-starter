@@ -73,4 +73,5 @@ before it is checked. Push after each task.
 - [x] 9.4 Meta-test: every public check, parser and validator fails on empty and on unparseable input; table row
 - [x] 9.5 Risks 19, 21, 24: adopt never deletes a user's `openspec-*` folder; the global OpenSpec config change is stated plainly; full suite on Windows, failing on unexpected skips
 - [x] 9.6 Other risks taken (see notes.md), or recorded as declined with a reason
+- [x] 9.7 Batch-2 review (steering) at d69ddaf, items 1–8 and the kit side of item 10: integer row labels need `ids=`; governance reports rows without a leading `|` and empty rows; the meta-test derives its subjects and names each failure; `{seed}` must be an argument; evidence outside the repo is a clear error; adopt never writes the global OpenSpec config; `check-evidence` refuses a pre-registration not committed before `code_sha`. Tests: see notes.md, Proofs (batch-2).
 

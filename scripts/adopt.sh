@@ -17,27 +17,15 @@ TEMPLATE="$(cd "$(dirname "$0")/.." && pwd)"
 # a second `trap ... EXIT` would replace the first.
 PROBE_DIR=""
 SAVED_CONFIG=""
-GLOBAL_CFG=""         # OpenSpec's global config file, set only while it's borrowed
-SAVED_GLOBAL=""       # its original contents, if it existed
-restore_global_config() {
-  [[ -n "$GLOBAL_CFG" ]] || return 0
-  if [[ -n "$SAVED_GLOBAL" ]]; then
-    cp "$SAVED_GLOBAL" "$GLOBAL_CFG"
-    rm -f "$SAVED_GLOBAL"
-  else
-    rm -f "$GLOBAL_CFG"
-  fi
-  GLOBAL_CFG=""
-  SAVED_GLOBAL=""
-}
+OPENSPEC_HOME=""      # a throwaway XDG_CONFIG_HOME, so the user's global config is never touched
 on_exit() {
   local status=$?
   [[ -n "$PROBE_DIR" ]] && rm -rf "$PROBE_DIR"
+  [[ -n "$OPENSPEC_HOME" ]] && rm -rf "$OPENSPEC_HOME"
   if [[ -n "$SAVED_CONFIG" ]]; then
     cp "$SAVED_CONFIG" "$TARGET/openspec/config.yaml"
     rm -f "$SAVED_CONFIG"
   fi
-  restore_global_config
   exit "$status"
 }
 trap on_exit EXIT
@@ -282,15 +270,16 @@ fi
 
 echo
 echo "Setting the OpenSpec workflow profile (adds 'verify' to the core set)"
-# OpenSpec only has a global config, so borrow it for openspec init and put it back
-# afterwards (the EXIT trap does this on failure too).
-GLOBAL_CFG="$(openspec config path)"
-if [[ -f "$GLOBAL_CFG" ]]; then
-  SAVED_GLOBAL="$(mktemp)"
-  cp "$GLOBAL_CFG" "$SAVED_GLOBAL"
-fi
-openspec config set profile custom >/dev/null
-openspec config set workflows '["propose","explore","apply","update","verify","sync","archive"]' >/dev/null
+# OpenSpec reads its profile from a global config only. XDG_CONFIG_HOME takes precedence
+# on every platform, so point it at a throwaway folder for these calls: the user's own
+# config is never written, even if this script is killed.
+OPENSPEC_HOME="$(mktemp -d)"
+openspec_xdg="$OPENSPEC_HOME"
+# Git Bash: hand node a Windows path, not /tmp/...
+command -v cygpath >/dev/null && openspec_xdg="$(cygpath -m "$OPENSPEC_HOME")"
+openspec_here() { XDG_CONFIG_HOME="$openspec_xdg" openspec "$@"; }
+openspec_here config set profile custom >/dev/null
+openspec_here config set workflows '["propose","explore","apply","update","verify","sync","archive"]' >/dev/null
 
 echo "Running openspec init"
 had_config=0; present "$TARGET/openspec/config.yaml" && had_config=1
@@ -301,9 +290,10 @@ if [[ $had_config -eq 1 ]]; then
   cp "$TARGET/openspec/config.yaml" "$SAVED_CONFIG"
 fi
 protect_user_skills
-openspec init "$TARGET" --tools "$TOOLS" --profile custom --no-copilot-cloud --scope project
-restore_global_config
-echo "  ✓ global OpenSpec config left as it was (borrowed for openspec init only)"
+openspec_here init "$TARGET" --tools "$TOOLS" --profile custom --no-copilot-cloud --scope project
+rm -rf "$OPENSPEC_HOME"
+OPENSPEC_HOME=""
+echo "  ✓ global OpenSpec config untouched (init used a temporary one)"
 if [[ -n "$SAVED_CONFIG" ]]; then
   cp "$SAVED_CONFIG" "$TARGET/openspec/config.yaml"
   rm -f "$SAVED_CONFIG"

@@ -45,6 +45,10 @@ git add experiments/runs/<code_sha> && git commit -m "<change-id>: evidence at <
 
 `python -m ml_checks.verify check-evidence experiments/runs/<code_sha>/evidence.json`
 
+Refused if the files in `preregistration` (the change's `experiment.md`, and a
+threshold file if there is one) weren't committed in an earlier commit than
+`code_sha`: commit the pre-registration on its own, then the code, then run.
+
 Valid only while nothing outside `experiments/runs/` has changed since
 `code_sha`, committed or not, and the data still has the hash recorded at
 drive time. If it reports changed files or data, repeat drive and evidence at

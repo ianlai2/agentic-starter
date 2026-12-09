@@ -98,7 +98,7 @@ def test_scaler_fitted_before_split(frame: pd.DataFrame) -> None:
     _, X_test = train_test_split(X, test_size=0.2, random_state=0)
     scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
     with pytest.raises(CheckFailed, match="fitted on 20 test rows"):
-        scaler.fit(X)  # the classic mistake: fit on everything, then split
+        scaler.fit(X, ids=X.index)  # the classic mistake: fit on everything, then split
 
 
 @pytest.mark.proves("fit_guard")
@@ -106,14 +106,14 @@ def test_fit_transform_is_guarded_too(frame: pd.DataFrame) -> None:
     X = frame[["x1", "x2"]]
     scaler = fit_guard(StandardScaler(), test_ids=X.index[-10:])
     with pytest.raises(CheckFailed):
-        scaler.fit_transform(X)
+        scaler.fit_transform(X, ids=X.index)
 
 
 def test_scaler_fitted_on_train_only_passes(frame: pd.DataFrame) -> None:
     X = frame[["x1", "x2"]]
     X_train, X_test = train_test_split(X, test_size=0.2, random_state=0)
     scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
-    scaler.fit(X_train)
+    scaler.fit(X_train, ids=X_train.index)
     out = scaler.transform(X_test)  # transform on test rows is fine
     assert out.shape == (20, 2)
     assert scaler.mean_.shape == (2,)  # attributes pass through to the estimator
@@ -137,7 +137,7 @@ def test_explicit_ids_for_arrays(frame: pd.DataFrame) -> None:
 def test_after_the_fact_check(frame: pd.DataFrame) -> None:
     X = frame[["x1", "x2"]]
     scaler = fit_guard(StandardScaler(), test_ids=X.index[:3], raise_on_fit=False)
-    scaler.fit(X)
+    scaler.fit(X, ids=X.index)
     with pytest.raises(CheckFailed, match="fitted on 3 test rows"):
         assert_fit_excludes(scaler, test_ids=X.index[:3])
 
@@ -155,7 +155,7 @@ def test_guard_needs_a_test_set() -> None:
 def test_after_the_fact_check_needs_a_test_set(frame: pd.DataFrame) -> None:
     X = frame[["x1", "x2"]]
     scaler = fit_guard(StandardScaler(), test_ids=X.index[:3], raise_on_fit=False)
-    scaler.fit(X)
+    scaler.fit(X, ids=X.index)
     with pytest.raises(CheckFailed, match="test set is empty"):
         assert_fit_excludes(scaler, test_ids=[])
 
@@ -192,3 +192,30 @@ def test_shuffled_renumbered_rows_need_ids(frame: pd.DataFrame) -> None:
     scaler = fit_guard(StandardScaler(), test_ids=test_ids)
     with pytest.raises((CheckFailed, ValueError), match="ids="):
         scaler.fit(full.iloc[:80].sample(frac=1, random_state=1))
+
+
+@pytest.mark.proves("fit_guard")
+def test_renumbered_then_sliced_rows_need_ids(frame: pd.DataFrame) -> None:
+    """Batch-2 review: reset_index(drop=True).iloc[5:90] fits test rows under new labels.
+
+    reset_index always yields integer labels, so an integer index needs ids=."""
+    X = frame[["x1", "x2"]]
+    X_train, X_test = X.iloc[:90], X.iloc[90:]  # test labels 90..99
+    shuffled = X.sample(frac=1, random_state=0).reset_index(drop=True)
+    leaky = shuffled.iloc[5:90]  # labels 5..89, never a test label, yet ~9 rows are test rows
+    assert set(leaky.index).isdisjoint(X_test.index)
+    scaler = fit_guard(StandardScaler(), test_ids=X_test.index)
+    with pytest.raises(ValueError, match="ids="):
+        scaler.fit(leaky)
+    with pytest.raises(ValueError, match="ids="):
+        scaler.fit(leaky.sample(frac=1, random_state=2))
+    scaler.fit(X_train, ids=X_train.index)  # explicit: these labels are the original ids
+
+
+def test_non_integer_labels_are_trusted() -> None:
+    """reset_index can't produce string labels, so a string index is taken as row ids."""
+    X = pd.DataFrame({"x": range(10)}, index=[f"visit-{i}" for i in range(10)])
+    scaler = fit_guard(StandardScaler(), test_ids=X.index[8:])
+    scaler.fit(X.iloc[:8])
+    with pytest.raises(CheckFailed):
+        scaler.fit(X)

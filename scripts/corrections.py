@@ -91,13 +91,22 @@ def count(corrections: list[Correction]) -> Counter[str]:
 
 
 def load_classes(path: Path = DEFAULT_CLASSES) -> dict[str, str]:
+    """Known classes. ValueError on a line that isn't `class — what it covers`, or on none."""
     classes: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        name, _, description = line.partition("—")
-        classes[name.strip()] = description.strip()
+        name, dash, description = line.partition("—")
+        name, description = name.strip(), description.strip()
+        if not dash or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not description:
+            raise ValueError(
+                f"{path.name}:{number}: expected 'class — what it covers' with a lowercase,"
+                f" hyphenated class name, got: {line}"
+            )
+        classes[name] = description
+    if not classes:
+        raise ValueError(f"{path.name} lists no correction classes")
     return classes
 
 

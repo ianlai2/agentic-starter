@@ -168,6 +168,21 @@ def test_text_between_rows_does_not_hide_later_rows(tmp_path: Path) -> None:
     assert any("Rule D" in p for p in problems), problems
 
 
+# --- steering batch-2 review (governance.py:54, :58) ---------------------------------
+
+
+def test_row_without_leading_pipe_is_an_error(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "Rule F | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule F" in p and "|" in p for p in problems), problems
+
+
+def test_row_of_empty_cells_is_an_error_not_a_separator(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "|  |  |  |  |  |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("empty" in p for p in problems), problems
+
+
 def test_proven_by_must_name_a_test(tmp_path: Path) -> None:
     rows = "| Rule E | — | test | `scripts/check.sh` | `tests/test_x.py` |\n"
     problems = g.check_table(_repo(tmp_path, rows))

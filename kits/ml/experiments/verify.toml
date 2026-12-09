@@ -4,6 +4,10 @@
 # Write nothing else under experiments/runs/: any other file there counts as code
 # and makes later steps refuse. Logs and checkpoints go elsewhere (e.g. outputs/).
 [verify]
+# The pre-registration (metric, threshold, seeds), committed on its own before the
+# code that runs it; check-evidence refuses results from the commit that wrote it.
+# Replace <change-id>. Use [] only if the experiment has no pre-registration.
+preregistration = ["openspec/changes/<change-id>/experiment.md"]
 smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"
 # Optional: same seeds, paired with eval for the verifier's comparison.

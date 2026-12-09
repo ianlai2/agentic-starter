@@ -143,8 +143,10 @@ The kit detects it by watching the fit instead:
 - `fit_guard(estimator, test_ids)` wraps any object with a `.fit` (sklearn
   transformers, pipelines, or anything with that method). It records the row
   ids of each `X` passed to `fit`, `fit_transform`, `fit_predict`,
-  `fit_resample` and `partial_fit`, read from a pandas index or an explicit
-  `ids=` argument. A full fit replaces what was recorded; `partial_fit` adds to
+  `fit_resample` and `partial_fit`, read from an explicit `ids=` argument or
+  from a pandas index whose labels aren't integers. Integer labels are what
+  every `reset_index(drop=True)` produces, so they could be renumbered
+  positions; with those, `ids=` is required. A full fit replaces what was recorded; `partial_fit` adds to
   it. It fails if those ids intersect the declared test ids, and the failure
   lists the overlapping ids.
 - `assert_fit_excludes(estimator, test_ids)` checks a guard after the fact,

@@ -35,6 +35,11 @@ def assert_golden_metric(
     ``value`` or ``golden`` fails: a diverged run is never within tolerance.
     """
     for label, number in (("value", value), ("golden", golden), ("tolerance", tolerance)):
+        if isinstance(number, bool) or not isinstance(number, (int, float, np.number)):
+            raise TypeError(
+                f"assert_golden_metric: {name} {label} must be a number, "
+                f"got {type(number).__name__} {number!r}"
+            )
         if not math.isfinite(number):
             raise CheckFailed(
                 f"{name} {label} is {number!r}, so it can't be compared. A NaN or infinite "
@@ -110,6 +115,8 @@ def assert_deterministic(
     Exact by default. Pass ``atol``/``rtol`` for GPU work that isn't bit-exact,
     and record the tolerance you used. ``runs`` must be at least 2.
     """
+    if not callable(fn):
+        raise TypeError(f"assert_deterministic: fn must be callable, got {type(fn).__name__}")
     if runs < 2:
         raise CheckFailed(f"runs={runs} compares nothing; pass runs=2 or more.")
     # Deep-copy each output: a function that returns a shared buffer it writes in
