@@ -307,6 +307,22 @@ def test_symlinked_directory_is_refused(scratch_repo: Path, tmp_path: Path, dire
     assert list(outside.iterdir()) == [], "adopt.sh wrote through the directory symlink"
 
 
+@pytest.mark.parametrize("directory", ["experiments", "ml_checks", "graph"])
+def test_plain_adopt_accepts_symlinked_ml_directories(
+    scratch_repo: Path, tmp_path: Path, directory: str
+) -> None:
+    """Plain adopt never writes to these, and a symlinked experiments/ is common in ML repos."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (scratch_repo / directory).symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not available")
+    result = run_adopt(scratch_repo)
+    assert result.returncode == 0, result.stderr
+    assert list(outside.iterdir()) == []
+
+
 def test_symlinked_gitignore_is_refused(scratch_repo: Path, tmp_path: Path) -> None:
     outside = tmp_path / "outside.gitignore"
     outside.write_text("node_modules/\n")

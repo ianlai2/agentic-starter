@@ -72,8 +72,11 @@ for rel in AGENTS.md CLAUDE.md .gitignore .gemini/settings.json \
 done
 # A symlinked directory that adopt (or openspec init) writes into would put the
 # new files wherever the link points, possibly outside the project.
-for rel in .agents .agents/skills .claude .claude/skills .gemini openspec openspec/schemas \
-  scripts experiments ml_checks graph; do
+writes_into=(.agents .agents/skills .claude .claude/skills .gemini openspec scripts)
+if [[ $WITH_GRAPH -eq 1 ]]; then
+  writes_into+=(openspec/schemas experiments ml_checks graph)
+fi
+for rel in "${writes_into[@]}"; do
   if [[ -L "$TARGET/$rel" ]]; then
     unsafe+=("$rel is a symlinked directory, and adopt.sh writes into it")
   fi

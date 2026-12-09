@@ -29,7 +29,8 @@ check-evidence also requires the committed ``seed-*.json`` files to match the
 metrics in evidence, the summary to match the per-seed values, and the run
 folder to be unedited since it was committed. Config values under keys that look
 secret (token, secret, password, api_key, credential, private_key) are written
-as ``<redacted>``. A timeout kills the command and every process it started.
+as ``<redacted>``. A timeout or Ctrl-C kills the command and every process it
+started.
 
 Can't detect or prevent:
 
@@ -37,6 +38,9 @@ Can't detect or prevent:
   so a gitignored config or helper the eval reads can change without
   invalidating evidence. List such inputs under ``data`` so they are hashed
 * secrets written into the commands themselves (only the config is redacted)
+* a committed edit that changes a seed file, the evidence and its summary
+  together, consistently: the files agree with each other, so only review of
+  the commit catches it
 * commands are split with POSIX shell rules (``shlex``), so on Windows write
   paths in ``verify.toml`` with forward slashes
 
@@ -202,8 +206,10 @@ def _run(root: Path, command: str, timeout: float, what: str) -> subprocess.Comp
         raise VerifyError(f"{what} could not start: {err}") from None
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except BaseException as err:  # timeout, Ctrl-C, anything: never leave the run going
         _kill_tree(proc)
+        if not isinstance(err, subprocess.TimeoutExpired):
+            raise
         # A process outside the tree may still hold the pipes; report the timeout anyway.
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.communicate(timeout=5)
@@ -236,14 +242,29 @@ def _hash_paths(root: Path, paths: list[str]) -> str:
     return digest.hexdigest()
 
 
-SECRET_KEY = re.compile(r"token|secret|passw(or)?d|api[_-]?key|credential|private[_-]?key", re.I)
+# A key is secret when its last word names a credential: api_token, hf_token,
+# client_secret, password, api_key, AccessKey, credentials. Settings that merely
+# mention tokens (max_tokens, pad_token_id, tokenizer, bos_token) are kept.
+_SECRET_LAST_WORD = {"token", "secret", "password", "passwd", "pwd", "credential", "credentials"}
+_SECRET_KEY_PREFIX = {"api", "access", "private", "secret", "auth"}
+_TOKENIZER_TOKENS = {"bos", "eos", "pad", "unk", "sep", "cls", "mask"}
 REDACTED = "<redacted>"
+
+
+def _is_secret_key(key: str) -> bool:
+    words = [w.lower() for w in re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", key)]
+    if not words:
+        return False
+    last, before = words[-1], words[-2] if len(words) > 1 else ""
+    if last == "token" and before in _TOKENIZER_TOKENS:
+        return False
+    return last in _SECRET_LAST_WORD or (last == "key" and before in _SECRET_KEY_PREFIX)
 
 
 def _redact(value: Any) -> Any:
     """Replace values under secret-looking keys, so evidence can be committed safely."""
     if isinstance(value, dict):
-        return {k: REDACTED if SECRET_KEY.search(str(k)) else _redact(v) for k, v in value.items()}
+        return {k: REDACTED if _is_secret_key(str(k)) else _redact(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_redact(v) for v in value]
     return value

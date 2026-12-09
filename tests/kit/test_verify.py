@@ -626,3 +626,65 @@ def test_cli_output_survives_a_non_utf8_console(project: Path) -> None:
         )
         assert b"UnicodeEncodeError" not in result.stderr, result.stderr.decode(errors="replace")
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_redaction_keeps_hyperparameters_that_mention_tokens() -> None:
+    """Redact credentials only: `max_tokens` or `pad_token_id` are settings, not secrets."""
+    sys.path.insert(0, str(KIT))
+    from ml_checks.verify import REDACTED, _redact
+
+    config = {
+        "max_tokens": 512,
+        "tokenizer": "bpe",
+        "pad_token_id": 0,
+        "bos_token": "<s>",
+        "num_tokens_per_batch": 4096,
+        "api_token": "a",
+        "hf_token": "b",
+        "auth": {"password": "c", "client_secret": "d", "api_key": "e", "AccessKey": "f"},
+        "credentials": "g",
+    }
+    out = _redact(config)
+    for kept in ["max_tokens", "tokenizer", "pad_token_id", "bos_token", "num_tokens_per_batch"]:
+        assert out[kept] == config[kept], kept
+    assert out["api_token"] == out["hf_token"] == out["credentials"] == REDACTED
+    assert set(out["auth"].values()) == {REDACTED}
+
+
+def test_interrupt_kills_the_running_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C during a run must not leave the eval running and writing seed files."""
+    import time
+
+    sys.path.insert(0, str(KIT))
+    from ml_checks import verify as v
+
+    pid_file = tmp_path / "pid"
+    script = tmp_path / "child.py"
+    script.write_text(
+        "import os, pathlib, sys, time\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+    started: list[subprocess.Popen[str]] = []
+    real_communicate = subprocess.Popen.communicate
+
+    def interrupted(self: subprocess.Popen[str], *a: object, **kw: object) -> object:
+        if not started:
+            started.append(self)
+            deadline = time.monotonic() + 20
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+        return real_communicate(self, *a, **kw)  # type: ignore[arg-type,misc]
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        v._run(tmp_path, f"{Path(sys.executable).as_posix()} {script.as_posix()}", 30, "eval")
+    assert started and pid_file.exists()
+    proc = started[0]
+    deadline = time.monotonic() + 10
+    while proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert proc.poll() is not None, "the command kept running after Ctrl-C"

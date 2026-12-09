@@ -46,6 +46,8 @@
 - [artifact] Config values were copied verbatim into `evidence.json`, which is committed, so a token in a run config would land in git (steering code review, risk 11) → values under secret-looking keys are written as `<redacted>`
 - [nondeterminism] `assert_deterministic` dropped the tolerance for `np.float32` scalars and for an int array compared with a float array, so GPU noise within tolerance failed (steering code review, risk 15) → any float or complex scalar or array is compared with the tolerance
 - [supply-chain] CI actions were pinned by mutable tags (`@v4`, `@v5`) (steering code review, risk 25) → pinned to the commit SHAs those tags point at today, with the version in a comment; `test_workflow_actions_are_pinned_by_commit_sha` names the fix
+- [config] The risk-11 redaction matched `token` anywhere in a key, so `max_tokens`, `pad_token_id` and `tokenizer` would have been dropped from evidence as `<redacted>` (own review before toy-experiment) → a key is secret only when its last word names a credential (`api_token`, `client_secret`, `api_key`, `password`); `test_redaction_keeps_hyperparameters_that_mention_tokens`
+- [missing-test] Replacing `subprocess.run` with `Popen` for risk 10 lost its kill-on-any-exception, so Ctrl-C during `drive` left the eval running in its own session and still writing seed files; and the risk-20 preflight refused a symlinked `experiments/` even in a plain adopt that never writes there (own review) → kill the tree on any exception and re-raise; graph-only directories are checked only with `--with-graph`; `test_interrupt_kills_the_running_command`, `test_plain_adopt_accepts_symlinked_ml_directories`
 
 ## Proofs that checks fail
 
@@ -82,6 +84,8 @@
 - Risks 14, 15: `test_empty_train_set_fails` (3 checks) and the three `test_tolerance_applies_to_float32_and_int_first_arrays` cases failed before (`6 failed, 27 passed`). Pass after.
 - `[artifact]` twice (egg-info, secrets in evidence): governance failed with `correction class [artifact] has happened 2 times with no check`. `test_build_outputs_are_gitignored` failed with `pkg.egg-info/PKG-INFO is not gitignored` once the `*.egg-info/` line was removed from `.gitignore`; with the redaction test, that's the row.
 - Risk 20: `test_symlinked_directory_is_refused` failed for 5 of 6 directories before the preflight (`openspec` already failed inside `openspec init`). Risk 25: `test_workflow_actions_are_pinned_by_commit_sha` failed on the old `ci.yml` (`ci.yml:19: actions/checkout@v4, …`).
+- `[config]` twice (cleanup of `.git`, over-broad redaction): governance failed with `correction class [config] has happened 2 times with no check`. Both tests below were seen failing on the real mistakes (the cleanup one in 8.4); the new row names them.
+- Own review after 9.6: before the fixes, `test_redaction_keeps_hyperparameters_that_mention_tokens`, `test_interrupt_kills_the_running_command` (`the command kept running after Ctrl-C`) and the three `test_plain_adopt_accepts_symlinked_ml_directories` cases failed (`5 failed`). Pass after.
 
 ## Decisions made while user away
 
@@ -104,7 +108,7 @@
 - adopt no longer leaves `verify` in the user's global OpenSpec profile (risk 21). The consequence: a later `openspec update` regenerates skills from the user's own profile, which may drop `verify` until they set it once with `openspec config profile`. The README says so. Not touching machine-wide config seemed the more conservative side of that trade-off.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 - **Steering code review risks (9.6), what I took and didn't:** took 8, 10, 11, 12, 13, 14, 15, 20 and 25 with tests; documented 9, 16 and 18. Details:
-  - 8: evidence is checked against the committed seed files and its own summary, and the run folder must match the commit. I didn't add hashes of the seed files: the files themselves are committed and compared directly. "Read evidence from HEAD" became "refuse if the run folder differs from HEAD", which is the same guarantee without a second code path.
+  - 8: evidence is checked against the committed seed files and its own summary, and the run folder must match the commit. I didn't add hashes of the seed files: the files themselves are committed and compared directly. "Read evidence from HEAD" became "refuse if the run folder differs from HEAD". Not caught: a commit that edits a seed file, the evidence and its summary consistently; the docstring lists it, and only review of that commit would see it.
   - 9 (gitignored inputs): documented. Git can't see them; the docstring says to list such inputs under `data`, which is hashed.
   - 11: redaction by key name only. A secret inside a command string isn't redacted; the docstring says so.
   - 16 (nested `@shapecheck`): already documented in `shapes.py`; making it raise would need import-time inspection of every decorated function, not worth it now.
