@@ -17,6 +17,19 @@ TEMPLATE="$(cd "$(dirname "$0")/.." && pwd)"
 # a second `trap ... EXIT` would replace the first.
 PROBE_DIR=""
 SAVED_CONFIG=""
+GLOBAL_CFG=""         # OpenSpec's global config file, set only while it's borrowed
+SAVED_GLOBAL=""       # its original contents, if it existed
+restore_global_config() {
+  [[ -n "$GLOBAL_CFG" ]] || return 0
+  if [[ -n "$SAVED_GLOBAL" ]]; then
+    cp "$SAVED_GLOBAL" "$GLOBAL_CFG"
+    rm -f "$SAVED_GLOBAL"
+  else
+    rm -f "$GLOBAL_CFG"
+  fi
+  GLOBAL_CFG=""
+  SAVED_GLOBAL=""
+}
 on_exit() {
   local status=$?
   [[ -n "$PROBE_DIR" ]] && rm -rf "$PROBE_DIR"
@@ -24,6 +37,7 @@ on_exit() {
     cp "$SAVED_CONFIG" "$TARGET/openspec/config.yaml"
     rm -f "$SAVED_CONFIG"
   fi
+  restore_global_config
   exit "$status"
 }
 trap on_exit EXIT
@@ -100,6 +114,33 @@ symlinks_supported() {
 
 # Replace OpenSpec-managed .claude/skills links with real copies when symlinks
 # don't work here, or when a link is a broken stub.
+# Move a path aside to <path>.bak (or .bak.N) instead of deleting it.
+move_aside() {
+  local path="$1" bak="$1.bak" n=1
+  while present "$bak"; do bak="$1.bak.$n"; n=$((n + 1)); done
+  mv "$path" "$bak"
+  echo "  ! ${path#"$TARGET"/} moved aside to ${bak#"$TARGET"/} (not made by OpenSpec; check and merge)"
+}
+
+# openspec init deletes and rewrites skill folders with OpenSpec's names. Before it
+# runs, move aside anything under those names that OpenSpec didn't make, so a
+# user's own folder or file is kept. OpenSpec's skills say "author: openspec".
+protect_user_skills() {
+  local dir entry
+  for dir in "$TARGET/.claude/skills" "$TARGET/.agents/skills"; do
+    [[ -d "$dir" ]] || continue
+    for entry in "$dir"/openspec*; do
+      present "$entry" || continue
+      [[ -L "$entry" ]] && continue
+      [[ "$entry" == *.bak || "$entry" == *.bak.* ]] && continue
+      if [[ -d "$entry" ]] && grep -qs '^  author: openspec' "$entry/SKILL.md"; then
+        continue
+      fi
+      move_aside "$entry"
+    done
+  done
+}
+
 materialize_claude_skills() {
   local dir="$TARGET/.claude/skills" entry name src
   [[ -d "$dir" ]] || return 0
@@ -114,7 +155,8 @@ materialize_claude_skills() {
     if [[ -d "$entry" && ! -L "$entry" && -f "$entry/SKILL.md" ]]; then
       continue
     fi
-    rm -rf "$entry"
+    # A symlink holds no data, so it can go; anything real is moved aside.
+    if [[ -L "$entry" ]]; then rm -f "$entry"; else move_aside "$entry"; fi
     cp -R "$src" "$entry"
     echo "  ✓ .claude/skills/$name (copied: symlinks unavailable)"
   done
@@ -229,6 +271,13 @@ fi
 
 echo
 echo "Setting the OpenSpec workflow profile (adds 'verify' to the core set)"
+# OpenSpec only has a global config, so borrow it for openspec init and put it back
+# afterwards (the EXIT trap does this on failure too).
+GLOBAL_CFG="$(openspec config path)"
+if [[ -f "$GLOBAL_CFG" ]]; then
+  SAVED_GLOBAL="$(mktemp)"
+  cp "$GLOBAL_CFG" "$SAVED_GLOBAL"
+fi
 openspec config set profile custom >/dev/null
 openspec config set workflows '["propose","explore","apply","update","verify","sync","archive"]' >/dev/null
 
@@ -240,7 +289,10 @@ if [[ $had_config -eq 1 ]]; then
   SAVED_CONFIG="$(mktemp)"
   cp "$TARGET/openspec/config.yaml" "$SAVED_CONFIG"
 fi
+protect_user_skills
 openspec init "$TARGET" --tools "$TOOLS" --profile custom --no-copilot-cloud --scope project
+restore_global_config
+echo "  ✓ global OpenSpec config left as it was (borrowed for openspec init only)"
 if [[ -n "$SAVED_CONFIG" ]]; then
   cp "$SAVED_CONFIG" "$TARGET/openspec/config.yaml"
   rm -f "$SAVED_CONFIG"

@@ -324,3 +324,51 @@ def test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree(scratch_repo: Pa
 def test_plain_adopt_does_not_add_python_ignores(scratch_repo: Path) -> None:
     assert run_adopt(scratch_repo).returncode == 0
     assert "__pycache__" not in (scratch_repo / ".gitignore").read_text()
+
+
+@pytest.mark.parametrize("kind", ["dir", "file"])
+def test_user_content_under_openspec_skill_names_is_moved_aside_not_deleted(
+    scratch_repo: Path, kind: str
+) -> None:
+    entry = scratch_repo / ".claude" / "skills" / "openspec-propose"
+    entry.parent.mkdir(parents=True)
+    if kind == "dir":
+        entry.mkdir()
+        (entry / "my-notes.txt").write_text("mine\n")
+    else:
+        entry.write_text("my own file\n")
+    result = run_adopt(scratch_repo, env={"AGENTIC_STARTER_NO_SYMLINKS": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    kept = [
+        p
+        for p in (scratch_repo / ".claude" / "skills").rglob("*")
+        if p.is_file() and p.read_text(errors="replace") in ("mine\n", "my own file\n")
+    ]
+    assert kept, "adopt.sh deleted the user's content under .claude/skills/openspec-propose"
+    assert (entry / "SKILL.md").is_file(), "the skill itself must still be installed"
+
+
+def test_rerunning_adopt_leaves_openspec_skills_in_place(scratch_repo: Path) -> None:
+    env = {"AGENTIC_STARTER_NO_SYMLINKS": "1"}
+    assert run_adopt(scratch_repo, env=env).returncode == 0
+    second = run_adopt(scratch_repo, env=env)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert not list(scratch_repo.glob(".*/skills/*.bak*")), "generated skills were moved aside"
+
+
+@pytest.mark.parametrize("existed", [True, False])
+def test_global_openspec_config_is_restored(scratch_repo: Path, existed: bool) -> None:
+    import os
+
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "openspec" / "config.json"
+    original = '{\n  "featureFlags": {},\n  "profile": "core"\n}\n'
+    if existed:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(original)
+    result = run_adopt(scratch_repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    if existed:
+        assert config.read_text() == original
+    else:
+        assert not config.exists()
+    assert "global OpenSpec config" in result.stdout
