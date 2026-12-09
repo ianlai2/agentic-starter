@@ -401,3 +401,71 @@ def test_template_lint_covers_tests_graph_but_not_vendored_graph() -> None:
     vendored = (REPO_ROOT / "graph").resolve()
     assert any(f.is_relative_to(tests_graph) for f in files), "tests/graph/ is not linted"
     assert not any(f.is_relative_to(vendored) for f in files), "vendored graph/ is linted"
+
+
+# Calls that sleep or read the wall clock. A test that uses one waits for time instead of
+# for a state, and passes or fails with the machine's speed (a flaky test).
+CLOCK_CALLS = {
+    ("time", "sleep"), ("asyncio", "sleep"), ("time", "time"), ("time", "time_ns"),
+    ("time", "monotonic"), ("time", "monotonic_ns"), ("time", "perf_counter"),
+    ("datetime", "now"), ("datetime", "utcnow"), ("datetime", "today"), ("date", "today"),
+}  # fmt: skip
+WAITS = "tests/waits.py"  # the one module allowed to sleep: it waits for a named state
+
+
+def clock_calls(source: str) -> list[str]:
+    """`line: module.name` for each sleep or clock read in `source`, however imported."""
+    import ast
+
+    tree = ast.parse(source)
+    aliases: dict[str, tuple[str, str]] = {}  # `from time import sleep as nap`
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for a in node.names:
+                aliases[a.asname or a.name] = (node.module.split(".")[-1], a.name)
+    found: list[tuple[int, int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Attribute):
+            owner = f.value
+            name = owner.attr if isinstance(owner, ast.Attribute) else getattr(owner, "id", "")
+            pair = (aliases.get(name, ("", name))[1], f.attr)
+        elif isinstance(f, ast.Name) and f.id in aliases:
+            pair = aliases[f.id]
+        else:
+            continue
+        if pair in CLOCK_CALLS:
+            found.append((node.lineno, node.col_offset, ".".join(pair)))
+    return [f"{line}: {name}" for line, _, name in sorted(found)]
+
+
+def test_tests_never_sleep_or_read_the_clock() -> None:
+    """[nondeterminism] Three graph tests waited `asyncio.sleep(2.0)` and then cancelled,
+    so on a slow machine they could pass without the gate ever running. A test waits on a
+    state through tests/waits.py, or bounds a subprocess with its own timeout."""
+    from paths import REPO_ROOT
+
+    found = []
+    for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel != WAITS:
+            found += [f"{rel}:{hit}" for hit in clock_calls(path.read_text(encoding="utf-8"))]
+    assert not found, (
+        f"tests sleep or read the clock: {found}; wait for a state with waits.until or "
+        "waits.until_sync, or give the subprocess a timeout"
+    )
+
+
+def test_the_clock_rule_catches_the_old_sleeps() -> None:
+    """The rule fails on the three waits it replaced, and on the other spellings."""
+    old = (
+        "import asyncio, time\nfrom time import monotonic as now\nimport datetime\n"
+        "async def cancel_later(orc, run_id):\n    await asyncio.sleep(2.0)\n"
+        "x = time.monotonic(); y = now(); z = datetime.datetime.now()\n"
+    )
+    assert clock_calls(old) == [
+        "5: asyncio.sleep", "6: time.monotonic", "6: time.monotonic", "6: datetime.now"
+    ]  # fmt: skip
+    assert clock_calls("print('time.sleep(60)')\n") == []  # text a child runs is not a wait

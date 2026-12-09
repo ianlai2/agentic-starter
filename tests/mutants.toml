@@ -241,3 +241,10 @@ file = "experiment_graph/bind.py"
 find = "            if len(blocks) > 1:"
 replace = "            if False:"
 test = "tests/graph/test_bind.py::test_a_markdown_preregistration_needs_exactly_one_toml_block"
+
+[[mutant]]
+name = "a test waits for time instead of for a state"
+file = "tests/graph/test_experiment_graph.py"
+find = '        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))'
+replace = "        await asyncio.sleep(2.0)"
+test = "tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock"

@@ -53,3 +53,4 @@
 - [x] 8.4 Finding 4: trailing dots and spaces fold to the protected name (`test_a_trailing_dot_or_space_is_the_protected_name`).
 - [x] 8.5 Finding 5: `preregistration` files are protected; entries must exist at the base; protected scripts import only protected local modules (`test_every_preregistration_file_is_protected`, `test_a_protected_entry_missing_at_the_base_is_refused`, `test_a_protected_script_importing_an_unprotected_local_module_is_refused`). The README states the layout the gate needs.
 - [x] 8.7 Finding 7: exactly one fenced toml block in a Markdown pre-registration (`test_a_markdown_preregistration_needs_exactly_one_toml_block`).
+- [x] 8.8 Steering's order A2 (row F4): no sleeps or real clocks in tests; the three `asyncio.sleep(2.0)` waits are waits on the gate's message to the human (`test_tests_never_sleep_or_read_the_clock`, `test_the_clock_rule_catches_the_old_sleeps`).

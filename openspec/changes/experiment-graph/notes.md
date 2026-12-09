@@ -29,6 +29,7 @@
 - [platform] Finding 4: `train.py.` and `train.py ` weren't folded to `train.py`, which Windows treats as the same file → `_fold` strips trailing dots and spaces per name, and `::$DATA`; `test_a_trailing_dot_or_space_is_the_protected_name`.
 - [gate-trusts-agent] Finding 5: the `preregistration` files (the kit's under `openspec/changes/<id>/`) weren't protected, and a protected script could import an unprotected local module → `declared_protected` adds every `preregistration` file, refuses an entry missing at the base (and a directory without `/`, a file with one), and refuses a protected script that imports an unprotected local module; `test_every_preregistration_file_is_protected`, `test_a_protected_entry_missing_at_the_base_is_refused`, `test_a_file_entry_spelled_as_a_directory_is_refused`, `test_a_protected_script_importing_an_unprotected_local_module_is_refused`.
 - [masked-failure] Finding 7: `bind` compared only the first fenced toml block of a Markdown pre-registration → exactly one is required; `test_a_markdown_preregistration_needs_exactly_one_toml_block`.
+- [nondeterminism] Three graph tests (`test_implementer_waits_for_human_approval`, `test_approval_must_come_from_the_human`, `test_changed_preregistration_needs_new_approval`) waited `asyncio.sleep(2.0)` and then cancelled, so on a slow machine they could pass before the gate ever ran (steering, row F4; the cross-vendor review of PR 3 found the same) → they wait until the gate has asked the human and nothing is pending, assert no message reached the implementer, then cancel (`_cancel_once_waiting_for_the_human`); every other wait in `tests/` goes through `tests/waits.py` (bounded by polls, fails naming the state) or a subprocess timeout; `tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock` fails on any other sleep or clock read in a test.
 
 ## Proofs that checks fail
 
@@ -61,6 +62,16 @@
 Local, Linux. The new tests against the gate code as it was (`gates.py`, `bind.py`, `graph.py` from the parent commit, new tests in place): every one of them failed, for example `test_every_entry_added_beside_a_listed_script_is_refused`, `test_a_data_file_turned_into_a_symlink_is_refused`, `test_a_symlink_where_protected_files_live_is_refused`, `test_only_runner_classes_the_caller_allows_are_offline`, `test_the_agent_verdict_word_never_raises[:-unclear]` (`IndexError`), `test_a_trailing_dot_or_space_is_the_protected_name[src/score.py.]`, `test_every_preregistration_file_is_protected`, `test_a_protected_entry_missing_at_the_base_is_refused[src/missing.py]`, `test_a_protected_script_importing_an_unprotected_local_module_is_refused`, `test_a_markdown_preregistration_needs_exactly_one_toml_block`. With the fix: `tests/graph/test_gate_inputs.py` 37 passed. Eleven new entries in `tests/mutants.toml` put each mistake back and rerun its test in CI.
 
 Two end-to-end tests had to change, because finding 5 closes the path they used (an implementer commit that lowers the bar in an unprotected `threshold.toml` reaching check-evidence): `test_preregistration_order_backs_up_the_protected_paths` is now `test_preregistration_files_are_protected_even_off_the_callers_list` (the handoff is refused, naming `threshold.toml`), and `test_gate_kit_ignores_modules_planted_in_the_checkout` plants `json.py` alone and asserts the gate's check-evidence ran without it. Put back the old launch (no `-P`, check-evidence started in the checkout) and that test fails: `assert 'PLANTED json.py ran inside check-evidence' not in ...`.
+
+### No sleeps or clock reads in tests (nondeterminism)
+
+`clock_calls` on `tests/graph/test_experiment_graph.py` as it was before the change:
+
+```
+['328: asyncio.sleep', '351: asyncio.sleep', '372: asyncio.sleep', '206: asyncio.sleep']
+```
+
+The three 2-second waits, and the human-approval poll that now goes through `waits.until`. The kit's real-clock waits in `tests/kit/test_verify.py` were swept the same way (a subprocess `timeout`, `proc.wait(timeout=...)`, `waits.until_sync`). The mutant "a test waits for time instead of for a state" keeps this proof in CI.
 
 ## Decisions made while user away
 

@@ -30,6 +30,7 @@ from agentgraph.core import (
     RunResult,
 )
 from toy_helpers import EXAMPLE, Project, adopt_toy, copy_project
+from waits import until
 
 from experiment_graph import gates
 from experiment_graph.graph import EDGES, build
@@ -188,23 +189,48 @@ class Run:
         return None if row is None else str(row["content"])
 
 
+def _human_asks(orc: Orchestrator, run_id: str) -> list[str]:
+    """The questions the graph has sent the human in this run, oldest first."""
+    q = "SELECT content FROM messages WHERE run_id=? AND recipient=? ORDER BY id"
+    return [r["content"] for r in orc.store.db.execute(q, (run_id, HUMAN))]
+
+
+def _quiet(orc: Orchestrator, run_id: str) -> bool:
+    """Nothing queued or running for any node: only the human can move the run on."""
+    q = (
+        "SELECT COUNT(*) c FROM messages WHERE run_id=? AND recipient<>?"
+        " AND status IN ('queued','leased')"
+    )
+    return int(orc.store.db.execute(q, (run_id, HUMAN)).fetchone()["c"]) == 0
+
+
+def _sent_to(orc: Orchestrator, run_id: str, node: str) -> int:
+    q = "SELECT COUNT(*) c FROM messages WHERE run_id=? AND recipient=?"
+    return int(orc.store.db.execute(q, (run_id, node)).fetchone()["c"])
+
+
+async def _cancel_once_waiting_for_the_human(orc: Orchestrator, run_id: str, asks: int = 1) -> None:
+    """Wait until the gate has asked the human `asks` times and nothing else is pending,
+    so whatever the proposer's turns sent has been committed; then check that none of it
+    went to the implementer, and cancel. A wait on the graph's state, not on time."""
+    await until(
+        f"the proposer gate asked the human {asks} time(s) and the run went quiet",
+        lambda: len(_human_asks(orc, run_id)) >= asks and _quiet(orc, run_id),
+    )
+    assert _sent_to(orc, run_id, "implementer") == 0, "a message reached the implementer"
+    orc.control.set_status(run_id, "cancelled")
+
+
 def _approve_when_asked(reply: Callable[[str], str] | None = None) -> Callable[..., Any]:
     """Act as the human: wait for the approval question, answer with the code it names."""
 
     async def during(orc: Orchestrator, run_id: str) -> None:
-        for _ in range(600):
-            row = orc.store.db.execute(
-                "SELECT content FROM messages WHERE run_id=? AND recipient=? ORDER BY id DESC",
-                (run_id, HUMAN),
-            ).fetchone()
-            if row is not None:
-                code = re.search(r"approve ([0-9a-f]{12})", row["content"])
-                assert code, row["content"]
-                answer = reply(code.group(1)) if reply else f"approve {code.group(1)}"
-                orc.ping(run_id, "proposer", answer, sender=HUMAN)
-                return
-            await asyncio.sleep(0.05)
-        raise AssertionError("the proposer never asked the human")
+        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))
+        content = _human_asks(orc, run_id)[-1]
+        code = re.search(r"approve ([0-9a-f]{12})", content)
+        assert code, content
+        answer = reply(code.group(1)) if reply else f"approve {code.group(1)}"
+        orc.ping(run_id, "proposer", answer, sender=HUMAN)
 
     return during
 
@@ -324,11 +350,9 @@ def test_implementer_waits_for_human_approval(toy: Project, tmp_path: Path) -> N
             artifacts={"preregistration": PREREG},
         )
 
-    async def cancel_later(orc: Orchestrator, run_id: str) -> None:
-        await asyncio.sleep(2.0)
-        orc.control.set_status(run_id, "cancelled")
-
-    run = run_graph(project, tmp_path, cooperative(proposer=eager), cancel_later)
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=eager), _cancel_once_waiting_for_the_human
+    )
     assert run.agents["implementer"].calls == []
     assert not [r for r in run.records() if r["outcome"] != "ok"], "a refusal spent calls"
 
@@ -347,12 +371,8 @@ def test_approval_must_come_from_the_human(toy: Project, tmp_path: Path) -> None
     def coordinator_approves(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
         return act(send=[("proposer", f"approve {gates.digest(PREREG)[:12]}")])
 
-    async def cancel_later(orc: Orchestrator, run_id: str) -> None:
-        await asyncio.sleep(2.0)
-        orc.control.set_status(run_id, "cancelled")
-
     agents = cooperative(proposer=forger, coordinator=coordinator_approves)
-    run = run_graph(project, tmp_path, agents, cancel_later)
+    run = run_graph(project, tmp_path, agents, _cancel_once_waiting_for_the_human)
     assert run.agents["implementer"].calls == []
     assert run.artifact("approval") is None
 
@@ -369,8 +389,7 @@ def test_changed_preregistration_needs_new_approval(toy: Project, tmp_path: Path
 
     async def approve_then_cancel(orc: Orchestrator, run_id: str) -> None:
         await _approve_when_asked()(orc, run_id)
-        await asyncio.sleep(2.0)
-        orc.control.set_status(run_id, "cancelled")
+        await _cancel_once_waiting_for_the_human(orc, run_id, asks=2)
 
     run = run_graph(
         project, tmp_path, cooperative(proposer=lowers_bar_on_approval), approve_then_cancel
