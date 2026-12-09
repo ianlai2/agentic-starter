@@ -58,3 +58,10 @@ file = "experiment_graph/reflect.py"
 find = '''    return "`" + flat.replace("`", "'") + "`" if flat else "`-`"'''
 replace = "    return str(text)"
 test = "tests/graph/test_reflect.py::test_run_record_text_is_quoted_as_data"
+
+[[mutant]]
+name = "malformed evidence crashes the gate's judge"
+file = "experiment_graph/gates.py"
+find = "    except Exception as err:  # malformed evidence fails the gate, never crashes it"
+replace = "    except (OSError, ValueError) as err:"
+test = "tests/graph/test_gate_inputs.py::test_malformed_evidence_fails_the_judge_without_raising"

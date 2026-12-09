@@ -397,6 +397,27 @@ def test_baseline_and_data_are_the_approved_ones(
     assert run.registry.rows() == []
 
 
+@pytest.mark.scenario("Approved text disagrees with the committed threshold")
+def test_approved_text_must_match_the_committed_threshold(toy: Project, tmp_path: Path) -> None:
+    """The human approves a lower bar than the threshold.toml the project's judge reads:
+    the gate's own judge would pass, but the base binding refuses the disagreement."""
+    project = copy_project(toy, tmp_path / "p")
+    lower = PREREG.replace("min_improvement = 0.15", "min_improvement = 0.1")
+    assert lower != PREREG
+
+    def proposes_lower(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": lower})
+
+    run = run_graph(project, tmp_path, cooperative(proposer=proposes_lower), _approve_when_asked())
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate.get("judge") == "pass", gate
+    assert gate.get("bound_to_base") == "fail", gate
+    assert "min_improvement 0.15" in gate["bound_to_base_output"], gate
+    assert run.result.startswith("FAIL") and run.registry.rows() == []
+
+
 SHADOW_JSON = """\
 # Planted by the implementer: pretends check-evidence passed, and otherwise
 # hands every importer the real json module so the job still runs.

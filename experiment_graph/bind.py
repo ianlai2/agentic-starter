@@ -48,12 +48,19 @@ def _committed_preregistration(base: Path, prereg: list[str], metric: str, bar: 
         except (OSError, tomllib.TOMLDecodeError) as err:
             found.append(f"pre-registration {rel} at the approved base can't be read: {err}")
             continue
-        if "metric" in committed and committed["metric"] != metric:
+        missing = [k for k in ("metric", "min_improvement") if k not in committed]
+        if missing:
+            found.append(
+                f"pre-registration {rel} at the approved base doesn't state {missing}:"
+                " a TOML pre-registration names the metric and min_improvement it fixes"
+            )
+            continue
+        if committed["metric"] != metric:
             found.append(
                 f"{rel} at the approved base says metric {committed['metric']!r},"
                 f" the approved text {metric!r}"
             )
-        if "min_improvement" in committed and committed["min_improvement"] != bar:
+        if committed["min_improvement"] != bar:
             found.append(
                 f"{rel} at the approved base says min_improvement {committed['min_improvement']!r},"
                 f" the approved text {bar!r}"

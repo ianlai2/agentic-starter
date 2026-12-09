@@ -24,6 +24,13 @@
 - [x] 5.1 `experiments` table in `runs.db`, one row per successful finish. Test: the end-to-end test reads the row; the failing-gate test finds none.
 - [x] 5.2 `reflect` writes a new `openspec/changes/reflect-<date>/` (`proposal.md`, and `.openspec.yaml` with `skip_specs: true` so it validates) from run records and the registry, and nothing else. Tests (`tests/graph/test_reflect.py`): `test_reflect_names_refusals_and_failed_gates` (also runs `openspec validate --all`), `test_reflect_writes_nothing_else`, `test_reflect_never_overwrites_an_earlier_reflection`, `test_nothing_to_reflect_on_writes_nothing`, `test_reflect_refuses_missing_records`.
 
+## 7. Review fixes (`5bf57d8`)
+
+- [x] 7.1 Defect 2: the kit runs only from the trusted tree. Test first: `test_gate_kit_ignores_modules_planted_in_the_checkout`; lint `test_gates_launch_python_only_from_the_trusted_tree`.
+- [x] 7.2 Defect 1: the baseline, the data and the committed threshold are bound to the approved base (`bind.py`). Tests first: `test_baseline_and_data_are_the_approved_ones[baseline|data]`, `test_approved_text_must_match_the_committed_threshold`, `tests/graph/test_bind.py`.
+- [x] 7.3 Risks: folded protected paths; malformed evidence fails the judge; no implementer → finisher edge; handoff from the worktree, nothing on cancel; evidence bound to the job's `code_sha`; live runners need `live_agents=True`; `reflect` quotes run text. Tests: `tests/graph/test_gate_inputs.py`, `test_run_record_text_is_quoted_as_data`.
+- [x] 7.4 Broken variants in CI: `tests/mutants.toml`, `tests/test_mutants.py`.
+
 ## 6. Verification
 
 - [x] 6.0 Re-vendor at `aa0732e` (green, recorded in `vendor/graph.json`); drop gate checks that duplicate upstream's `requires`.

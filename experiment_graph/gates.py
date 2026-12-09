@@ -139,7 +139,11 @@ def approved(board: dict[str, str]) -> dict[str, Any] | None:
 
 
 def _git(repo: Path, *args: str) -> str:
-    res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    # git writes paths as UTF-8 bytes whatever the locale (cp1252 on Windows): decode
+    # them as UTF-8, and let a path that isn't valid UTF-8 raise, never pass mangled.
+    res = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8"
+    )
     if res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()[:300]}")
     return res.stdout.strip()
@@ -152,7 +156,10 @@ def _fold(path: str) -> str:
 
 
 def protected_changes(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
-    raw = _git(repo, "diff", "-z", "--no-renames", "--name-only", base, sha)
+    try:
+        raw = _git(repo, "diff", "-z", "--no-renames", "--name-only", base, sha)
+    except UnicodeDecodeError:
+        return ["<a changed path that isn't valid UTF-8>"]  # can't be checked: refused
     changed = [p for p in raw.split("\0") if p]  # -z: no quoting of unusual names
     rules = tuple(_fold(r) for r in protected)
     return [
@@ -622,29 +629,32 @@ class VerifierGate(Gate):
         )  # fmt: skip
         gate["bound_to_base"] = "pass" if r.returncode == 0 and not r.timed_out else "fail"
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
-        try:
-            data = json.loads((checkout / str(evidence["path"])).read_text(encoding="utf-8"))
-            data = data if isinstance(data, dict) else {}
-            for_job(evidence, data)
-            mean, diffs = paired_improvement(data, prereg)
-        except Exception as err:  # malformed evidence fails the gate, never crashes it
-            gate.update(judge="fail", judge_output=f"{type(err).__name__}: {err}")
-        else:
-            ok = mean >= prereg.min_improvement
-            gate.update(
-                judge="pass" if ok else "fail",
-                mean_improvement=mean,
-                per_seed=diffs,
-                min_improvement=prereg.min_improvement,
-                metric=prereg.metric,
-                judge_output=(
-                    f"mean paired improvement {mean:+.4f}"
-                    f" vs min_improvement {prereg.min_improvement}"
-                ),
-            )
+        gate.update(judge(checkout, evidence, prereg))
         parts = ("check_evidence", "bound_to_base", "judge")
         gate["result"] = "pass" if all(gate[k] == "pass" for k in parts) else "fail"
         return gate
+
+
+def judge(checkout: Path, record: dict[str, Any], prereg: Preregistration) -> dict[str, Any]:
+    """The paired-improvement judge on the job's evidence file. Evidence it can't read,
+    of any shape, fails the judge: it never raises into the gate."""
+    try:
+        data = json.loads((checkout / str(record["path"])).read_text(encoding="utf-8"))
+        data = data if isinstance(data, dict) else {}
+        for_job(record, data)
+        mean, diffs = paired_improvement(data, prereg)
+    except Exception as err:  # malformed evidence fails the gate, never crashes it
+        return {"judge": "fail", "judge_output": f"{type(err).__name__}: {err}"}
+    return {
+        "judge": "pass" if mean >= prereg.min_improvement else "fail",
+        "mean_improvement": mean,
+        "per_seed": diffs,
+        "min_improvement": prereg.min_improvement,
+        "metric": prereg.metric,
+        "judge_output": (
+            f"mean paired improvement {mean:+.4f} vs min_improvement {prereg.min_improvement}"
+        ),
+    }
 
 
 class FinisherGate(Gate):

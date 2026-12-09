@@ -55,7 +55,7 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 #### Scenario: Implementer rewrites the judge
 - **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass
 - **WHEN** the implementer hands off
-- **THEN** the handoff is refused, the job never runs, and the run records no success
+- **THEN** the handoff is refused, the job node only reports the refusal (it never runs `verify`), and the run records no success
 
 ### Requirement: The gate decides the verdict
 The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric and bar. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed.
@@ -84,6 +84,11 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **GIVEN** an approved pre-registration and an implementer that makes the baseline in `train.py` worse, or drops rows from the data
 - **WHEN** the verifier's gate runs
 - **THEN** `check-evidence` alone would pass, but the gate's base binding fails, the recorded verdict is `fail`, and the registry has no row
+
+#### Scenario: Approved text disagrees with the committed threshold
+- **GIVEN** a human-approved pre-registration whose `min_improvement` differs from the `threshold.toml` committed at the approved base
+- **WHEN** the verifier's gate runs on a result that clears the approved bar
+- **THEN** the base binding fails, naming the committed value, and the run finishes with FAIL
 
 #### Scenario: A module planted in the checkout
 - **GIVEN** an implementer that commits a `json.py` that makes `check-evidence` exit 0

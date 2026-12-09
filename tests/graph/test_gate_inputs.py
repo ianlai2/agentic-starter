@@ -135,3 +135,34 @@ def test_live_agent_runners_need_the_explicit_opt_in(tmp_path: Path) -> None:
         lambda a, p: LiveCli(), repo=tmp_path, change="c", registry=registry, live_agents=True
     )
     assert len(nodes) == 6
+
+
+SHA = "c" * 40
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "[1, 2]",
+        "{not json",
+        "",
+        json.dumps({"code_sha": SHA, "seeds": [3, 4, 5], "metrics": [1], "baseline": {}}),
+        json.dumps(
+            {
+                "code_sha": SHA,
+                "seeds": [3, 4, 5],
+                "metrics": {"per_seed": {"3": "x", "4": None, "5": []}},
+                "baseline": {"per_seed": "nope"},
+            }
+        ),
+        json.dumps({"code_sha": SHA, "seeds": "345"}),
+    ],
+    ids=["list", "not-json", "empty", "metrics-a-list", "rows-not-objects", "seeds-a-string"],
+)
+def test_malformed_evidence_fails_the_judge_without_raising(tmp_path: Path, payload: str) -> None:
+    rel = f"experiments/runs/{SHA}/evidence.json"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(payload)
+    prereg = gates.parse_preregistration(PREREG)
+    out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
+    assert out["judge"] == "fail" and out["judge_output"], out

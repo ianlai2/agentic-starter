@@ -47,3 +47,9 @@ def test_cli_fails_on_empty_or_unparseable_evidence(
     argv = ["--base", str(tmp_path), "--evidence", str(evidence), "--metric", "accuracy"]
     assert bind.main([*argv, "--seeds", "3"]) == 1
     assert "✗" in capsys.readouterr().out
+
+
+def test_a_toml_preregistration_must_state_what_it_fixes(tmp_path: Path) -> None:
+    (tmp_path / "threshold.toml").write_text('metric = "accuracy"\n')
+    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01)
+    assert len(found) == 1 and "doesn't state ['min_improvement']" in found[0], found
