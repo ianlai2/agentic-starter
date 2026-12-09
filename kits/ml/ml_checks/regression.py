@@ -7,6 +7,7 @@ that was itself wrong.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -29,8 +30,15 @@ def assert_golden_metric(
     """Fail if ``value`` is worse than ``golden`` by more than ``tolerance``.
 
     With ``two_sided=True``, also fail on a jump in the good direction: a sudden
-    large improvement is often leakage or a broken eval.
+    large improvement is often leakage or a broken eval. A NaN or infinite
+    ``value`` or ``golden`` fails: a diverged run is never within tolerance.
     """
+    for label, number in (("value", value), ("golden", golden)):
+        if not math.isfinite(number):
+            raise CheckFailed(
+                f"{name} {label} is {number!r}, so it can't be compared. A NaN or infinite "
+                "metric usually means the run diverged or the eval saw no data."
+            )
     delta = value - golden if higher_is_better else golden - value
     if delta < -tolerance:
         raise CheckFailed(
@@ -94,8 +102,10 @@ def assert_deterministic(
     """Call ``fn(seed)`` ``runs`` times; fail at the first output that differs.
 
     Exact by default. Pass ``atol``/``rtol`` for GPU work that isn't bit-exact,
-    and record the tolerance you used.
+    and record the tolerance you used. ``runs`` must be at least 2.
     """
+    if runs < 2:
+        raise CheckFailed(f"runs={runs} compares nothing; pass runs=2 or more.")
     first = fn(seed)
     for run in range(1, runs):
         found = _first_difference(first, fn(seed), "$", atol, rtol)

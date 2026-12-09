@@ -14,6 +14,19 @@ Each check in `ml_checks` SHALL have a self-test in the template that seeds the 
 - **THEN** it includes at least one test that expects that check to fail on a seeded mistake
 - **AND** a meta-test fails if any public check has no such test
 
+### Requirement: Checks fail closed
+A check SHALL raise `CheckFailed` on input it cannot judge: a NaN or infinite metric, an empty test set, a missing group id or time, a guard that was never fitted, or a determinism check with fewer than two runs. A meta-test SHALL fail if a public check has neither a fail-closed case nor a stated reason why it has none.
+
+#### Scenario: Diverged run
+- **GIVEN** a run whose accuracy is NaN
+- **WHEN** `assert_golden_metric` compares it with the golden value
+- **THEN** it fails and says the metric can't be compared
+
+#### Scenario: Guard never used
+- **GIVEN** a `fit_guard` wrapper whose estimator was fitted directly, bypassing the wrapper
+- **WHEN** `assert_fit_excludes` runs
+- **THEN** it fails and says nothing was checked
+
 ### Requirement: Leakage checks
 The kit SHALL detect train/test leakage by row overlap (exact or by key columns), by group overlap for grouped splits, by time ordering for temporal splits, and by preprocessing fitted on data that includes the test split. Preprocessing leakage SHALL be detected with a fit guard that records the row ids passed to `.fit`/`.fit_transform`, and the kit SHALL document what the guard cannot detect.
 

@@ -55,7 +55,7 @@ before it is checked. Push after each task.
 ## 8. Fixes from the review at d3ee6dd (FAIL)
 
 - [x] 8.1 Windows CI: `test_with_graph_project_validates` resolves `openspec` with `shutil.which` (npm installs `openspec.cmd`); untrack `*.egg-info/`
-- [ ] 8.2 Checks fail closed on input they can't judge: NaN metric, never-fitted guard, `runs < 2`, empty test set, missing group ids; `fit_guard` covers `fit_predict`, `partial_fit` (accumulating), `fit_resample`; table-driven test plus a meta-test that every check has a fail-closed case
+- [x] 8.2 Checks fail closed on input they can't judge: NaN metric, never-fitted guard, `runs < 2`, empty test set, missing group ids; `fit_guard` covers `fit_predict`, `partial_fit` (accumulating), `fit_resample`; table-driven test plus a meta-test that every check has a fail-closed case
 - [ ] 8.3 Evidence validity: `--no-renames`; check-evidence refuses a dirty tree outside `experiments/runs/`; `code_sha` must be 40 hex and match its directory; non-finite metrics refused; empty `data` flagged by doctor; missing data path is a `VerifyError`
 - [ ] 8.4 Cleanup refuses `.git` and git-tracked paths; symlink-escape test
 - [ ] 8.5 `adopt.sh`: one EXIT trap restores `openspec/config.yaml` and removes the symlink probe on failure; test with a failing fake `openspec`; spec names the regenerated `openspec-*` skill folders as the second exemption

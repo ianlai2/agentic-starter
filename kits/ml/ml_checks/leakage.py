@@ -6,6 +6,12 @@ Can't detect (a pass is not proof of no leakage):
 * feature engineering that uses labels or future data; the temporal and group
   checks cover part of this, not all
 * leakage upstream of the estimator you wrapped (e.g. an unwrapped pipeline step)
+* fitting methods other than ``fit``, ``fit_transform``, ``fit_predict``,
+  ``fit_resample`` and ``partial_fit``
+* group ids that are equal in meaning but not in value, e.g. ``"1"`` and ``1``
+
+Fails closed: an empty test set, a missing group id or time, and an estimator
+that was never fitted are errors, not passes.
 """
 
 from __future__ import annotations
@@ -35,10 +41,28 @@ def _preview(values: Iterable[Any]) -> str:
     return f"[{shown}{more}]"
 
 
+def _require_test_rows(n: int, what: str) -> None:
+    if n == 0:
+        raise CheckFailed(
+            f"{what}: the test set is empty, so there is nothing to check. "
+            "Pass the real test split."
+        )
+
+
+def _require_present(values: pd.Series, what: str) -> None:
+    missing = int(values.isna().sum())
+    if missing:
+        raise CheckFailed(
+            f"{what}: {missing} values are missing (None/NaN/NaT), and missing values never "
+            "match each other, so overlap can't be ruled out. Fill or drop them first."
+        )
+
+
 def assert_no_row_overlap(
     train: pd.DataFrame, test: pd.DataFrame, key: list[str] | None = None
 ) -> None:
     """Fail if a test row also appears in train: identical rows, or equal ``key`` columns."""
+    _require_test_rows(len(test), "assert_no_row_overlap")
     cols = key or list(test.columns)
     merged = test[cols].merge(train[cols].drop_duplicates(), on=cols, how="inner")
     if len(merged):
@@ -52,9 +76,12 @@ def assert_no_row_overlap(
 
 def assert_no_group_overlap(train_groups: Iterable[Any], test_groups: Iterable[Any]) -> None:
     """Fail if any group id (patient, user, session…) is in both train and test."""
-    overlap = set(pd.Series(list(train_groups)).unique().tolist()) & set(
-        pd.Series(list(test_groups)).unique().tolist()
-    )
+    train = pd.Series(list(train_groups), dtype=object)
+    test = pd.Series(list(test_groups), dtype=object)
+    _require_test_rows(len(test), "assert_no_group_overlap")
+    _require_present(train, "train group ids")
+    _require_present(test, "test group ids")
+    overlap = set(train.unique().tolist()) & set(test.unique().tolist())
     if overlap:
         raise CheckFailed(
             f"{len(overlap)} groups are in both train and test: {_preview(overlap)}. "
@@ -68,6 +95,9 @@ def assert_temporal_order(
     """Fail if any train row is at or after the earliest test time (minus ``gap``)."""
     train = pd.Series(list(train_times))
     test = pd.Series(list(test_times))
+    _require_test_rows(len(test), "assert_temporal_order")
+    _require_present(train, "train times")
+    _require_present(test, "test times")
     earliest = test.min()
     late = train[train >= earliest]
     if len(late):
@@ -95,17 +125,24 @@ def _row_ids(X: Any, ids: Iterable[Any] | None) -> set[Any]:
 
 
 class GuardedEstimator:
-    """Wraps an estimator; records the row ids of its latest fit. Other attributes pass through."""
+    """Wraps an estimator and records the row ids it learns from. Other attributes pass through.
+
+    ``fit``, ``fit_transform``, ``fit_predict`` and ``fit_resample`` replace the
+    estimator's state, so only the latest of them counts. ``partial_fit`` adds
+    to it, so its ids accumulate until the next full fit.
+    """
 
     def __init__(self, estimator: Any, test_ids: Iterable[Any], raise_on_fit: bool = True):
         self._estimator = estimator
         self._test_ids = set(np.asarray(list(test_ids)).tolist())
         self._raise_on_fit = raise_on_fit
         self.fitted_ids: set[Any] = set()
+        self.fitted = False
 
-    def _record(self, X: Any, ids: Iterable[Any] | None) -> None:
-        # A refit replaces the estimator's state, so only the latest fit counts.
-        self.fitted_ids = _row_ids(X, ids)
+    def _record(self, X: Any, ids: Iterable[Any] | None, *, accumulate: bool = False) -> None:
+        seen = _row_ids(X, ids)
+        self.fitted_ids = self.fitted_ids | seen if accumulate else seen
+        self.fitted = True
         if self._raise_on_fit:
             _check_excludes(self.fitted_ids, self._test_ids, type(self._estimator).__name__)
 
@@ -119,6 +156,25 @@ class GuardedEstimator:
     ) -> Any:
         self._record(X, ids)
         return self._estimator.fit_transform(X, y, **kw)
+
+    def fit_predict(
+        self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
+    ) -> Any:
+        self._record(X, ids)
+        return self._estimator.fit_predict(X, y, **kw)
+
+    def fit_resample(
+        self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
+    ) -> Any:
+        self._record(X, ids)
+        return self._estimator.fit_resample(X, y, **kw)
+
+    def partial_fit(
+        self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
+    ) -> Any:
+        self._record(X, ids, accumulate=True)
+        self._estimator.partial_fit(X, y, **kw)
+        return self
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._estimator, name)
@@ -136,12 +192,20 @@ def _check_excludes(fitted: set[Any], test_ids: set[Any], what: str) -> None:
 def fit_guard(
     estimator: Any, test_ids: Iterable[Any], *, raise_on_fit: bool = True
 ) -> GuardedEstimator:
-    """Wrap anything with ``.fit``/``.fit_transform`` and fail if it is fitted on test rows."""
+    """Wrap an estimator and fail if any of its fitting methods sees a test row."""
     return GuardedEstimator(estimator, test_ids, raise_on_fit)
 
 
 def assert_fit_excludes(guarded: GuardedEstimator, test_ids: Iterable[Any]) -> None:
-    """After the fact: fail if the guarded estimator's latest fit used any of ``test_ids``."""
+    """After the fact: fail if the guarded estimator learned from any of ``test_ids``.
+
+    Fails if it was never fitted through the guard: then nothing was checked.
+    """
+    if not guarded.fitted:
+        raise CheckFailed(
+            f"{type(guarded._estimator).__name__} was never fitted through fit_guard, so "
+            "nothing was checked. Call fit on the guarded wrapper, not the raw estimator."
+        )
     _check_excludes(
         guarded.fitted_ids,
         set(np.asarray(list(test_ids)).tolist()),

@@ -17,6 +17,9 @@
 - [masked-failure] Committed 5037474 with mypy failing: `mypy | tail -1` in a `&&` chain hid the exit code (own mistake) → added `tests` to `mypy_path`; run checks without pipes
 - [platform] `test_with_graph_project_validates` called bare `openspec`, which Windows can't resolve to `openspec.cmd` (CI windows-latest, ebc8978) → `shutil.which`; the windows-latest leg is the check
 - [artifact] `agentic_starter_dev.egg-info/` was committed (review at d3ee6dd) → untracked, `*.egg-info/` gitignored
+- [masked-failure] `assert_golden_metric` passed on a NaN metric, because every comparison with NaN is False (review at d3ee6dd, blocker) → non-finite value or golden fails; fail-closed case in `tests/kit/test_fail_closed.py`
+- [masked-failure] `assert_fit_excludes` passed on a guard that was never fitted, and `fit_guard` let `fit_predict`/`partial_fit`/`fit_resample` through unrecorded (review at d3ee6dd) → `fitted` flag; all five fitting methods recorded, `partial_fit` accumulating
+- [masked-failure] `assert_deterministic(runs=1)` compared nothing; leakage checks passed on an empty test set and on missing group ids or times (review at d3ee6dd) → each is a `CheckFailed`; the meta-test requires a fail-closed case (or a stated reason) for every check
 
 ## Proofs that checks fail
 
@@ -33,6 +36,8 @@
 - **4.3 schema:** OpenSpec reports `tasks` blocked by `preregistration` until `experiment.md` exists. The drift test failed when an extra `requires` line was hand-added to the generated schema: `kits/ml/openspec/schemas/ml-experiment drifted from upstream spec-driven. Run: python scripts/build_ml_schema.py`.
 
 - **Twice rule, live:** after logging the second `[missing-test]` correction, `python scripts/governance.py` exited 1 with `correction class [missing-test] has happened 2 times with no check: add a check for [missing-test] ...`. The generic never-overwrite test failed on the real mistake (`adopt.sh overwrote files that already existed: ['openspec/config.yaml']`) before the fix. Row added; governance passes.
+
+- Fail-closed check (8.2): before the fix, `pytest tests/kit/test_fail_closed.py` gave `15 failed, 3 passed`, one failure per seeded input (NaN metric, NaN golden, one run, empty test set ×3, missing group id ×2, missing time ×2, `fit_predict`, `partial_fit`, `fit_resample`, never fitted). After: all pass. The meta-test `test_meta_reports_a_check_with_no_fail_closed_case` shows an uncovered check is reported.
 
 ## Decisions made while user away
 
