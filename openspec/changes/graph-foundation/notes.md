@@ -35,6 +35,7 @@
 - [missing-test] In a freshly adopted `--with-graph` project, the first `python -m ml_checks.verify doctor` created `ml_checks/__pycache__/`, and doctor then reported a dirty tree; no test ran `verify` inside an adopted project (found while planning toy-experiment) → `--with-graph` gitignores `__pycache__/`; `test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree` runs doctor in the adopted copy
 - [masked-failure] `fit_guard`/`assert_fit_excludes` accepted an empty test set; a `reset_index(drop=True)` before the fit hid test rows behind fresh labels; `assert_deterministic` compared a shared output buffer with itself (steering code review at 3f759b1, defects 1–3) → non-empty test set required; a fresh 0..n-1 index without `ids=` is refused unless it already overlaps; outputs deep-copied
 - [masked-failure] Everything under `experiments/runs/` was exempt from the dirty check and the diff, so a helper script kept there could change after evidence; an eval command without `{seed}` gave identical runs that counted as 3 seeds (steering code review, defects 4–5) → only verify's own output files are exempt; `{seed}` required in eval and baseline; eval metrics identical across all seeds are refused
+- [masked-failure] The rule → enforcement table parser silently dropped indented rows and rows without exactly 5 cells (and stopped at the first non-table line); only the exact `## Corrections` heading in `notes.md` was read, so `### Corrections` or corrections in `tasks.md`/`design.md` escaped the twice rule; a bare file in "Proven by" and scenarios at other heading levels passed (steering code review, defects 6–7, risks 22–23) → every table-looking line must parse; any "Correction…" heading in `notes.md` is read and one in another change file is an error; "Proven by" needs `path::test`; `##`–`######` scenarios count
 
 ## Proofs that checks fail
 
@@ -62,6 +63,7 @@
 - Pycache (8.10): before the fix, `test_with_graph_ignores_pycache_so_doctor_sees_a_clean_tree` failed with doctor reporting `uncommitted changes outside experiments/runs/: ['ml_checks/__pycache__/__init__.cpython-312.pyc', …]`. Passes after.
 - Steering defects 1–3 (9.1): before the fixes, `test_guard_needs_a_test_set`, `test_after_the_fact_check_needs_a_test_set`, `test_reset_index_cannot_hide_test_rows` and `test_shared_output_buffer_is_not_compared_with_itself` failed (`4 failed, 23 passed`). Pass after.
 - Steering defects 4–5 (9.2): before the fixes, `test_code_under_runs_changed_after_evidence_is_refused`, `test_eval_command_must_use_the_seed` and `test_identical_metrics_across_seeds_are_refused` failed (`3 failed, 33 passed`). Pass after.
+- Steering defects 6–7 and risks 22–23 (9.3): before the fixes, the 10 new parser tests failed (`10 failed, 20 passed` across `test_corrections.py` and `test_governance.py`), then `test_proven_by_must_name_a_test` and `test_scenarios_at_any_heading_level_count` (`2 failed`). Pass after.
 
 ## Decisions made while user away
 

@@ -1,6 +1,7 @@
 """Parse the Corrections log in every OpenSpec change's notes.md.
 
-Each entry is one line inside a ``## Corrections`` section:
+Each entry is one line inside a Corrections section of ``notes.md`` (any heading
+level; the heading text starts with "Correction"):
 
     - [class] what happened → what fixed it
 
@@ -16,6 +17,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+CORRECTIONS_HEADING = re.compile(r"^corrections?\b", re.I)
+OTHER_CHANGE_FILES = ("proposal.md", "design.md", "tasks.md", "plan.md")
 ENTRY = re.compile(r"^- \[([a-z0-9][a-z0-9-]*)\] (.+?) (?:→|->) (.+)$")
 DEFAULT_CLASSES = Path(__file__).with_name("correction-classes.txt")
 
@@ -35,12 +39,19 @@ class Found:
 
 
 def _parse(text: str, source: str, found: Found) -> None:
-    in_section = False
+    # A section starts at any heading whose text begins with "Correction(s)", at any
+    # level, and runs until the next heading at the same level or higher.
+    level = 0  # level of the open Corrections heading; 0 means not in the section
     for lineno, line in enumerate(text.splitlines(), start=1):
-        if line.startswith("## "):
-            in_section = line.strip() == "## Corrections"
+        heading = HEADING.match(line)
+        if heading:
+            depth, title = len(heading.group(1)), heading.group(2)
+            if CORRECTIONS_HEADING.match(title):
+                level = depth
+            elif level and depth <= level:
+                level = 0
             continue
-        if not in_section:
+        if not level:
             continue
         stripped = line.strip()
         if not stripped or stripped.startswith("<!--"):
@@ -58,9 +69,20 @@ def _parse(text: str, source: str, found: Found) -> None:
 def collect(root: Path) -> Found:
     """All corrections in openspec/changes/**/notes.md, archived changes included."""
     found = Found()
-    for notes in sorted((root / "openspec" / "changes").rglob("notes.md")):
+    changes = root / "openspec" / "changes"
+    for notes in sorted(changes.rglob("notes.md")):
         source = notes.relative_to(root).as_posix()
         _parse(notes.read_text(encoding="utf-8"), source, found)
+    for name in OTHER_CHANGE_FILES:
+        for path in sorted(changes.rglob(name)):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                heading = HEADING.match(line)
+                if heading and CORRECTIONS_HEADING.match(heading.group(2)):
+                    found.malformed.append(
+                        f"{path.relative_to(root).as_posix()}:{lineno}: corrections belong in "
+                        "the change's notes.md under '## Corrections', where the twice rule "
+                        "counts them. Move them there"
+                    )
     return found
 
 

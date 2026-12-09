@@ -22,7 +22,7 @@ import corrections
 
 TABLE_HEADING = "## Rule → enforcement"
 CODE = re.compile(r"`([^`]+)`")
-SCENARIO = re.compile(r"^#### Scenario:\s*(.+?)\s*$", re.M)
+SCENARIO = re.compile(r"^#{2,6}\s*Scenario:\s*(.+?)\s*$", re.M)
 PY_MARKER = re.compile(r"""^\s*@pytest\.mark\.scenario\(\s*["']([^"']+)["']\s*\)""", re.M)
 CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
@@ -37,32 +37,46 @@ class Row:
     proven_by: tuple[str, ...]
 
 
-def parse_table(agents_md: str) -> list[Row] | None:
-    """Rows of the table under TABLE_HEADING, or None if there is no table."""
+def parse_table_with_problems(agents_md: str) -> tuple[list[Row] | None, list[str]]:
+    """Rows of the table under TABLE_HEADING (None if there is no table), and every
+    table-looking line in that section that doesn't parse. Nothing is dropped silently."""
     lines = agents_md.splitlines()
     try:
         start = next(i for i, line in enumerate(lines) if line.strip() == TABLE_HEADING)
     except StopIteration:
-        return None
+        return None, []
     rows: list[Row] = []
+    problems: list[str] = []
     seen_table = False
     for line in lines[start + 1 :]:
         if line.startswith("## "):
             break
-        if not line.startswith("|"):
-            if seen_table and line.strip():
-                break
+        if not line.lstrip().startswith("|"):
             continue
         seen_table = True
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) != 5 or cells[0] == "Rule" or set(cells[0]) <= {"-", ":"}:
+        if cells[0] == "Rule" or all(set(c) <= {"-", ":"} for c in cells):
+            continue
+        label = cells[0] or line.strip()
+        if line != line.lstrip():
+            problems.append(f"row '{label}' is indented; start table rows at column 1")
+        if len(cells) != 5:
+            problems.append(
+                f"row '{label}' has {len(cells)} cells, expected 5 cells "
+                "(Rule | Class | Layer | Enforced by | Proven by)"
+            )
             continue
         rule, cls, layer, enforced, proven = cells
         classes = tuple(c.strip() for c in cls.split(",") if c.strip() not in {"", "—", "-"})
         rows.append(
             Row(rule, classes, layer, tuple(CODE.findall(enforced)), tuple(CODE.findall(proven)))
         )
-    return rows if seen_table else None
+    return (rows if seen_table else None), problems
+
+
+def parse_table(agents_md: str) -> list[Row] | None:
+    """Rows of the table under TABLE_HEADING, or None if there is no table."""
+    return parse_table_with_problems(agents_md)[0]
 
 
 def _rows(root: Path) -> list[Row] | None:
@@ -70,10 +84,9 @@ def _rows(root: Path) -> list[Row] | None:
 
 
 def check_table(root: Path) -> list[str]:
-    rows = _rows(root)
+    rows, problems = parse_table_with_problems((root / "AGENTS.md").read_text(encoding="utf-8"))
     if rows is None:
         return [f"AGENTS.md has no rule → enforcement table under '{TABLE_HEADING}'"]
-    problems = []
     for row in rows:
         if not row.enforced_by:
             problems.append(f"row '{row.rule}': 'Enforced by' names no path in backticks")
@@ -85,7 +98,12 @@ def check_table(root: Path) -> list[str]:
         for test_id in row.proven_by:
             file, _, name = test_id.partition("::")
             test_file = root / file
-            if not test_file.is_file():
+            if not name:
+                problems.append(
+                    f"row '{row.rule}': Proven by `{test_id}` names a file but no test; "
+                    "write it as `path::test_name`"
+                )
+            elif not test_file.is_file():
                 problems.append(f"row '{row.rule}': Proven by `{test_id}`: {file} does not exist")
             elif name and not re.search(
                 rf"^\s*(?:async\s+)?def {re.escape(name)}\(",

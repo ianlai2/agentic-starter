@@ -69,7 +69,7 @@ before it is checked. Push after each task.
 
 - [x] 9.1 Defects 1–3: `fit_guard`/`assert_fit_excludes` require a non-empty test set; a fresh 0..n-1 index (after `reset_index`) needs `ids=`; `assert_deterministic` deep-copies each output
 - [x] 9.2 Defects 4–5: only the tool's own outputs under `experiments/runs/` are exempt from the dirty check and diff; eval and baseline commands must contain `{seed}`; evidence whose per-seed metrics are all identical is refused
-- [ ] 9.3 Defects 6–7: the table parser errors on rows it can't parse; corrections under any heading spelling, or in the wrong file, are reported
+- [x] 9.3 Defects 6–7: the table parser errors on rows it can't parse; corrections under any heading spelling, or in the wrong file, are reported
 - [ ] 9.4 Meta-test: every public check, parser and validator fails on empty and on unparseable input; table row
 - [ ] 9.5 Risks 19, 21, 24: adopt never deletes a user's `openspec-*` folder; the global OpenSpec config change is stated plainly; full suite on Windows, failing on unexpected skips
 - [ ] 9.6 Other risks taken (see notes.md), or recorded as declined with a reason

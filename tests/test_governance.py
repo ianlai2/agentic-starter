@@ -141,3 +141,41 @@ def test_ci_workflow_comment_counts(tmp_path: Path) -> None:
 
 def test_repo_scenarios_all_name_a_test() -> None:
     assert g.check_scenarios(REPO_ROOT) == []
+
+
+# --- steering code review at 3f759b1 (defect 6) -------------------------------------
+
+
+def test_indented_row_is_an_error_not_the_end_of_the_table(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "  | Rule B | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule B" in p for p in problems), problems
+
+
+def test_row_with_wrong_cell_count_is_an_error(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "| Rule C | — | test | `scripts/gone.sh` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule C" in p and "5 cells" in p for p in problems), problems
+
+
+def test_text_between_rows_does_not_hide_later_rows(tmp_path: Path) -> None:
+    rows = (
+        GOOD_ROW
+        + "\nsome note\n\n"
+        + "| Rule D | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    )
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule D" in p for p in problems), problems
+
+
+def test_proven_by_must_name_a_test(tmp_path: Path) -> None:
+    rows = "| Rule E | — | test | `scripts/check.sh` | `tests/test_x.py` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule E" in p and "::" in p for p in problems), problems
+
+
+def test_scenarios_at_any_heading_level_count(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n")
+    spec = root / "openspec" / "changes" / "c" / "specs" / "cap" / "spec.md"
+    spec.write_text(spec.read_text().replace("#### Scenario:", "### Scenario:"))
+    assert len(g.check_scenarios(root)) == 1

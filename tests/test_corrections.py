@@ -74,3 +74,31 @@ def test_repo_class_list_covers_repo_corrections() -> None:
     from paths import REPO_ROOT
 
     assert c.check(REPO_ROOT, REPO_ROOT / "scripts" / "correction-classes.txt") == []
+
+
+# --- steering code review at 3f759b1 (defect 7) -------------------------------------
+
+
+@pytest.mark.parametrize("heading", ["### Corrections", "## corrections", "## Correction log"])
+def test_any_corrections_heading_is_read(tmp_path: Path, heading: str) -> None:
+    _change(tmp_path, "a", f"# Notes\n\n{heading}\n- [leakage] one → fixed\n")
+    assert c.count(c.collect(tmp_path).corrections)["leakage"] == 1
+
+
+def test_subheadings_inside_corrections_keep_the_section_open(tmp_path: Path) -> None:
+    _change(
+        tmp_path,
+        "a",
+        "## Corrections\n### From review\n- [leakage] one → fixed\n"
+        "## Handoffs\n- [leakage] x → y\n",
+    )
+    assert c.count(c.collect(tmp_path).corrections)["leakage"] == 1
+
+
+@pytest.mark.parametrize("name", ["tasks.md", "design.md", "proposal.md", "plan.md"])
+def test_corrections_in_the_wrong_file_are_reported(tmp_path: Path, name: str) -> None:
+    path = tmp_path / "openspec" / "changes" / "a" / name
+    path.parent.mkdir(parents=True)
+    path.write_text("## Corrections\n- [leakage] hidden here → fixed\n", encoding="utf-8")
+    found = c.collect(tmp_path)
+    assert any(name in m and "notes.md" in m for m in found.malformed), found.malformed
