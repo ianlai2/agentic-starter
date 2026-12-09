@@ -34,7 +34,14 @@ from pathlib import Path
 from .metrics import MetricsError, Planned, connect, planned_runs
 from .reflect import new_change
 from .registry import Signed
-from .routing import COLUMNS, RoutingError, outcome, signed_arm, signed_runs
+from .routing import (
+    COLUMNS,
+    RoutingError,
+    outcome,
+    outside_work_trees,
+    signed_arm,
+    signed_runs,
+)
 
 MIN_PAIRS = 5
 
@@ -109,6 +116,10 @@ def _gain(events: list[Signed]) -> float | None:
 
 
 def compare(runs_db: Path, key_file: Path) -> Comparison:
+    try:
+        outside_work_trees(runs_db)  # the routing table's arms and seeds aren't signed
+    except RoutingError as err:
+        raise AblationError(str(err)) from err
     try:
         db = connect(runs_db, require_records=False)
     except MetricsError as err:

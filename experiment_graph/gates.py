@@ -82,6 +82,7 @@ PROTECTED = (
 # and adds it to PROTECTED. A missing or empty list is refused: without it nothing stops
 # an implementer from changing what its own score means.
 SETTINGS = "experiments/verify.toml"
+ROUTING = "experiments/routing.toml"  # the routing shares, protected where they exist
 # Files Python imports from a script's own directory before anything installed.
 # Files an implementer may add beside a protected script: data Python can't import.
 DATA_SUFFIXES = (
@@ -501,9 +502,10 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
     """What the project's experiments/verify.toml protects, as committed at the approved
     base (never the implementer's copy): its `protected` list, which must be non-empty,
-    plus every `preregistration` file. Each entry must exist at the base (a directory
-    written with a trailing slash), and a protected script may import only protected
-    local modules. Anything else is a ValueError naming the fix."""
+    plus every `preregistration` file and, where it exists, experiments/routing.toml.
+    Each entry must exist at the base (a directory written with a trailing slash), and a
+    protected script may import only protected local modules. Anything else is a
+    ValueError naming the fix."""
     try:
         text = _git(repo, "show", f"{base}:{SETTINGS}")
         table = tomllib.loads(text).get("verify", {})
@@ -524,6 +526,8 @@ def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
             " can refuse a handoff that changes them"
         )
     extra = [p for p in prereg if isinstance(p, str) and p.strip() and p not in paths]
+    if ROUTING not in paths and _exists(repo, base, ROUTING) == "blob":
+        extra.append(ROUTING)  # who gets the next run: a handoff can't change it
     out = (*paths, *extra)
     for entry in out:
         kind = _exists(repo, base, entry)

@@ -429,6 +429,18 @@ def test_every_preregistration_file_is_protected(repo: Path) -> None:
     )
 
 
+def test_the_routing_config_is_protected_where_it_exists(repo: Path) -> None:
+    """The routing shares decide which implementer gets the next run: a handoff can't
+    change them (sweep of the routing-rewards occurrence). A project without routing
+    has no routing.toml, and that is not an error."""
+    assert "experiments/routing.toml" not in gates.declared_protected(repo, "HEAD")
+    base = commit(repo, {"experiments/routing.toml": "[shares]\n"})
+    assert gates.declared_protected(repo, base)[-1] == "experiments/routing.toml"
+    sha = commit(repo, {"experiments/routing.toml": "[shares]\nme = 1.0\n"})
+    protected = gates.declared_protected(repo, base)
+    assert gates.protected_changes(repo, base, sha, protected) == ["experiments/routing.toml"]
+
+
 @pytest.mark.parametrize("entry", ["src/missing.py", "nodata/"])
 def test_a_protected_entry_missing_at_the_base_is_refused(repo: Path, entry: str) -> None:
     """Steering: a `protected` entry that doesn't exist at the approved base protects

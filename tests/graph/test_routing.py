@@ -31,7 +31,7 @@ from test_experiment_graph import (
 from test_reflect import DATE, _repo, _status
 from toy_helpers import Project, copy_project
 
-from experiment_graph import routing
+from experiment_graph import ablate, routing
 from paths import REPO_ROOT
 
 CONFIG = """
@@ -423,8 +423,9 @@ def test_a_registry_inside_a_git_work_tree_is_refused(tmp_path: Path, git: str) 
     for call in (
         lambda: routing.rewards(db, key_file(seed.parent)),
         lambda: routing.record(db, "r2", plan, code_sha="a" * 40, mailbox=mailbox(db)),
+        lambda: ablate.compare(db, key_file(seed.parent)),  # its arms and seeds aren't signed
     ):
-        with pytest.raises(routing.RoutingError, match="outside any git work tree"):
+        with pytest.raises((routing.RoutingError, ablate.AblationError), match="outside any git"):
             call()
     assert routing.rewards(seed, key_file(seed.parent))
 

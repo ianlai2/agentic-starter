@@ -20,6 +20,7 @@
 - [unstated-mechanism] Steering's batch-5 item 6 (`:234`): plans had no seed or code SHA, and `record` accepted any run id → `seed`, `code_sha` and `config_digest` columns; `record` refuses a run the orchestrator's store doesn't have, a non-hex SHA, and an older table; `test_a_plan_is_recorded`, `test_a_plan_for_a_run_that_doesnt_exist_is_refused`, `test_an_old_routing_table_is_refused`.
 - [masked-failure] Steering's batch-5 item 6 (`ablate.py`): arms were compared as unpaired groups, means covered passing runs only, and nothing checked an ablation run really ran as its arm → pairs by seed and implementer, reported per implementer, differences over every gated pair, and a run whose signed arm isn't its planned arm is left out; `test_pairs_share_a_seed_and_an_implementer`, `test_the_paired_difference_is_over_every_gated_pair`, `test_a_run_whose_signed_arm_isnt_its_plan_is_left_out`.
 - [masked-failure] `reflect` read only `gate_result == "fail"`, so an inconclusive gate with an agent "pass" was no finding → anything but `pass` is a finding; `test_an_inconclusive_gate_is_a_finding`.
+- [gate-trusts-agent] Steering's order A1, the routing-rewards occurrence swept with the gate-input inventory: the inventory found seven unlisted read sites here. `ablate` read the routing table's arms and seeds, which aren't signed, from a registry it never checked was outside every work tree, and a handoff could change `experiments/routing.toml` (the shares that decide who gets the next run) → `ablate.compare` refuses a registry inside a work tree (`outside_work_trees`, as `routing.rewards` and `routing.record` do); `declared_protected` adds `experiments/routing.toml` where it exists at the base; each read site's entry in `SOURCES` says why its input is safe; three mutants.
 
 ## Proofs that checks fail
 
@@ -40,6 +41,8 @@
 - `test_too_few_runs`, with `MIN_RUNS = 1`: the 3-run arm gets a proposal (`assert PosixPath('…/ablate-2026-12-09/proposal.md') is None`).
 
 - Batch-5 item 6, seen failing first: the new `test_routing.py`, `test_ablate.py`, `test_ledger.py` and `test_reflect.py` run against the old `348c957` code (with only the new ledger module copied in, so they import): `62 failed, 21 passed`. Each fix also has a mutant in `tests/mutants.toml` (15 for item 6: unsigned rewards, forged rows, unchained rows, the stage rule twice, the floor, `min_runs`, record's run check, cross-implementer pairing, the arm check, passing-only means, a refused handoff signed as accepted, reflect's inconclusive gate, ablation rewards, the work-tree check); `tests/test_mutants.py` runs them all.
+
+- Gate-input inventory on this change (steering's order A1, the fourth past occurrence): with `outside_work_trees` taken out of `routing.rewards` (the original routing-rewards mistake, a reward computed from a registry an implementer's worktree could reach), `test_a_registry_inside_a_git_work_tree_is_refused` fails with `Failed: DID NOT RAISE any of (RoutingError, AblationError)`. Before `ablate.compare` had the check, the same test failed on the `ablate` case (it read the copied registry, then refused only for a missing routing table). The inventory test, run after the restack onto experiment-graph, failed with `read sites with no entry in SOURCES: ['metrics.connect: sqlite3.connect', 'registry.Registry.sign: sqlite3.connect', 'registry._key: read_bytes', 'registry.read_ledger: sqlite3.connect', 'routing._run_exists: sqlite3.connect', 'routing.load_config: read_text', 'routing.record: sqlite3.connect']`. `test_the_routing_config_is_protected_where_it_exists` failed before the fix (`assert 'src/score.py' == 'experiments/routing.toml'`).
 
 ## Decisions made while user away
 
@@ -90,3 +93,8 @@
 - Done: tasks 6.1b–6.6 (signed ledger; routing proposed, not applied, with bounds; stage rule; seed/SHA/digest and run check in `record`; paired, stratified ablation from signed rows; `plan` left unwired, with a test that the graph never imports routing). `reflect` treats an inconclusive gate as a finding.
 - Next: steering's seven follow-ups from the items 1–5 review (on #3 and #2/#5), then the proposer-gate seed check, then items 7–9.
 - Watch out: routing is built and tested but changes no real run; ablation arms switch nothing off yet.
+
+## 2026-12-09 — Claude Code (agentic-starter cloud session), steering's orders A and B
+- Done: the reward half of the gate-input inventory (task 6.7); the stack restacked onto the CI change (order B: Windows on every PR push).
+- Next: one push of the whole stack; confirm a full green run on stats-verdict's head, Windows included, and quote its id in PR 5's report; then order C (PR template and governance require a retro, per-phase metrics and the 27-item checklist; archive finished OpenSpec changes).
+- Watch out: `tests/mutants.toml` and the AGENTS.md table conflict on every restack; resolve with line-anchored markers only (a keep-both helper that matched markers mid-line left one in `tests/test_tooling.py`; the restack was aborted and redone, and every commit was checked for markers).

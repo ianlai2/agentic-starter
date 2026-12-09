@@ -396,6 +396,32 @@ replace = "        data = json.loads((checkout / str(record[\"path\"])).read_tex
 test = "tests/graph/test_gate_reads.py::test_every_read_site_says_where_its_input_comes_from"
 
 [[mutant]]
+name = "routing reads rewards from a registry inside a work tree (gate-trusts-agent, 4th)"
+file = "experiment_graph/routing.py"
+find = """
+    outside_work_trees(runs_db)
+    if not runs_db.exists():
+        return {}"""
+replace = """
+    if not runs_db.exists():
+        return {}"""
+test = "tests/graph/test_routing.py::test_a_registry_inside_a_git_work_tree_is_refused"
+
+[[mutant]]
+name = "ablation reads arms and seeds from a registry inside a work tree"
+file = "experiment_graph/ablate.py"
+find = "        outside_work_trees(runs_db)  # the routing table's arms and seeds aren't signed"
+replace = "        pass"
+test = "tests/graph/test_routing.py::test_a_registry_inside_a_git_work_tree_is_refused"
+
+[[mutant]]
+name = "a handoff can change the routing shares"
+file = "experiment_graph/gates.py"
+find = "        extra.append(ROUTING)  # who gets the next run: a handoff can't change it"
+replace = "        pass"
+test = "tests/graph/test_gate_inputs.py::test_the_routing_config_is_protected_where_it_exists"
+
+[[mutant]]
 name = "the approved [budget] is never applied (codex round 2)"
 file = "experiment_graph/gates.py"
 find = "        refused = self.spend(inp, ctx)\n        if refused is not None:  # over budget: the agent is not invoked"
