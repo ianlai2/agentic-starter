@@ -118,15 +118,25 @@ def _proposal(found: list[Finding], passes: int, date: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _new_folder(repo: Path, date: str) -> Path:
+def new_change(repo: Path, prefix: str, date: str, proposal: str) -> Path:
+    """Write a proposal-only change, `openspec/changes/<prefix>-<date>[-n]/`, and return its
+    proposal. It never reuses a folder, and `.openspec.yaml` has `skip_specs: true` so
+    `openspec validate` passes until a human adds spec deltas."""
     changes = repo / "openspec" / "changes"
     if not changes.is_dir():
-        raise FileNotFoundError(f"{changes} not found: run reflect in an OpenSpec project")
-    name, n = f"reflect-{date}", 1
+        raise FileNotFoundError(f"{changes} not found: run this in an OpenSpec project")
+    name, n = f"{prefix}-{date}", 1
     while (changes / name).exists():
         n += 1
-        name = f"reflect-{date}-{n}"
-    return changes / name
+        name = f"{prefix}-{date}-{n}"
+    folder = changes / name
+    folder.mkdir(parents=True)
+    (folder / ".openspec.yaml").write_text(
+        f"schema: spec-driven\ncreated: {date}\nskip_specs: true\n", encoding="utf-8"
+    )
+    path = folder / "proposal.md"
+    path.write_text(proposal, encoding="utf-8")
+    return path
 
 
 def _recorded_passes(runs_db: Path) -> int:
@@ -156,6 +166,8 @@ def reflect(
     proposal = folder / "proposal.md"
     proposal.write_text(_proposal(found, passes, date), encoding="utf-8")
     return proposal
+    passes = len(registry.rows()) if registry is not None else 0
+    return new_change(repo, "reflect", date, _proposal(found, passes, date))
 
 
 def main(argv: list[str] | None = None) -> int:

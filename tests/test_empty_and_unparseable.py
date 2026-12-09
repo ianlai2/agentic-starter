@@ -35,6 +35,7 @@ import corrections
 import governance
 import public_text
 from experiment_graph import metrics, routing
+from experiment_graph import ablate, metrics, routing
 from ml_checks import verify
 from ml_checks.config import RunConfig, load_config
 from ml_checks.errors import CheckFailed
@@ -66,6 +67,7 @@ PARSER_MODULES = {
     "vendor_graph": vendor_graph,
     "metrics": metrics,
     "routing": routing,
+    "ablate": ablate,
 }
 
 
@@ -117,6 +119,8 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
         "an empty notes file makes no claim; check_repo fails a repo whose notes compare"
         " nothing (its own cases below)"
     ),
+    ("ablate.main", "empty"): CLI,
+    ("ablate.main", "unparseable"): CLI,
     ("metrics.main", "empty"): CLI,
     ("metrics.main", "unparseable"): CLI,
     ("metrics.finished_runs", "empty"): "reads a connection metrics.connect already checked",
@@ -535,6 +539,30 @@ CASES: dict[str, dict[str, Case]] = {
             metrics.MetricsError,
             "can't be read",
             lambda t: metrics.summary(_file(t, "runs.db", "not a database")),
+        ),
+    },
+    "ablate.compare": {
+        "empty": raises(
+            ablate.AblationError,
+            "no run_records table",
+            lambda t: ablate.compare(_file(t, "runs.db", "")),
+        ),
+        "unparseable": raises(
+            ablate.AblationError,
+            "can't be read",
+            lambda t: ablate.compare(_file(t, "runs.db", "not a database")),
+        ),
+    },
+    "ablate.ablate": {
+        "empty": raises(
+            ablate.AblationError,
+            "no run_records table",
+            lambda t: ablate.ablate(t, _file(t, "runs.db", "")),
+        ),
+        "unparseable": raises(
+            ablate.AblationError,
+            "can't be read",
+            lambda t: ablate.ablate(t, _file(t, "runs.db", "not a database")),
         ),
     },
     "routing.load_config": {

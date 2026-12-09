@@ -17,10 +17,10 @@
 
 ## 4. Ablation
 
-- [ ] 4.1 `experiment_graph/ablate.py`: `compare(runs_db)` per arm, from the routing rows, finished runs and the registry. Tests first: `test_too_few_runs` (scenario "Too few runs"; nothing written) and `test_runs_without_routing_rows_are_counted_as_left_out`.
-- [ ] 4.2 The proposal writer and `python -m experiment_graph.ablate --runs <db> --repo <repo>`, reusing `reflect`'s folder rule. Test first: `test_enough_runs` (scenario "Enough runs": one new folder, `openspec validate --all` passes, nothing else changed).
+- [x] 4.1 `experiment_graph/ablate.py`: `compare(runs_db)` per arm, from the routing rows, finished runs and the registry. Tests first: `test_too_few_runs` (scenario "Too few runs"; nothing written) and `test_runs_without_routing_rows_are_counted_as_left_out`.
+- [x] 4.2 The proposal writer and `python -m experiment_graph.ablate --runs <db> --repo <repo>`, reusing `reflect`'s folder rule. Test first: `test_enough_runs` (scenario "Enough runs": one new folder, `openspec validate --all` passes, nothing else changed).
 
 ## 5. Docs and verification
 
-- [ ] 5.1 `AGENTS.md` "Orchestrated mode" and the README: metrics, routing and ablation commands. The scripted-only warning stays. Test: `tests/test_tooling.py` still passes, and governance's table check passes.
+- [x] 5.1 `AGENTS.md` "Orchestrated mode" and the README: metrics, routing and ablation commands. The scripted-only warning stays. Test: `tests/test_tooling.py` still passes, and governance's table check passes.
 - [ ] 5.2 Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas, recorded in the PR.

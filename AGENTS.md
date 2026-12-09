@@ -218,6 +218,18 @@ preflight (`live_child --doctor`, which also imports the kit and runs `verify do
 the clone as the job does) and refuses to start, with the reason, if anything is in the
 way. Only on a human's yes.
 
+The graph tunes itself from `data/runs.db`, and never by loosening a gate:
+
+- `python -m experiment_graph.metrics --runs data/runs.db [--json]`: calls,
+  refusals, tokens, wall time and gate pass rate per role and runner.
+- `experiment_graph.routing` picks the next run's implementer from
+  `experiments/routing.toml`, learning only from the gate's code-made result. The
+  verifier is always another vendor, chosen by rule, never learned. Each plan is
+  recorded in `runs.db`.
+- `python -m experiment_graph.ablate --runs data/runs.db` compares runs with a
+  component switched off (an ablation arm in the routing plan) against normal runs,
+  and only proposes an OpenSpec change. Schedule it yourself if you want it weekly.
+
 Climb the trust ladder in order and don't skip a rung:
 
 1. **One agent, by hand.** Use the normal lifecycle above until the project's
