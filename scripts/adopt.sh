@@ -27,6 +27,46 @@ copy_if_absent() {
   fi
 }
 
+# Windows checkouts (Git Bash without symlink support) turn symlinks into plain
+# copies or short text files, and Claude Code can't load skills from those.
+# Set AGENTIC_STARTER_NO_SYMLINKS=1 to force copy mode.
+symlinks_supported() {
+  [[ "${AGENTIC_STARTER_NO_SYMLINKS:-0}" == "1" ]] && return 1
+  local probe ok=1
+  probe="$(mktemp -d "$TARGET/.adopt-symlink-probe.XXXXXX")"
+  mkdir "$probe/dir" && echo ok > "$probe/dir/file"
+  if ln -s dir "$probe/link" 2>/dev/null && [[ -L "$probe/link" && -f "$probe/link/file" ]]; then
+    ok=0
+  fi
+  rm -rf "$probe"
+  return $ok
+}
+
+# Replace OpenSpec-managed .claude/skills links with real copies when symlinks
+# don't work here, or when a link is a broken stub.
+materialize_claude_skills() {
+  local dir="$TARGET/.claude/skills" entry name src
+  [[ -d "$dir" ]] || return 0
+  for entry in "$dir"/openspec*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    name="$(basename "$entry")"
+    src="$TARGET/.agents/skills/$name"
+    [[ -d "$src" ]] || continue
+    if [[ $USE_SYMLINKS -eq 1 && -L "$entry" && -f "$entry/SKILL.md" ]]; then
+      continue
+    fi
+    if [[ -d "$entry" && ! -L "$entry" && -f "$entry/SKILL.md" ]]; then
+      continue
+    fi
+    rm -rf "$entry"
+    cp -R "$src" "$entry"
+    echo "  ✓ .claude/skills/$name (copied: symlinks unavailable)"
+  done
+}
+
+USE_SYMLINKS=0
+symlinks_supported && USE_SYMLINKS=1
+
 echo "Copying instruction files into $TARGET"
 copy_if_absent AGENTS.md
 copy_if_absent .gemini/settings.json
@@ -52,6 +92,7 @@ openspec config set workflows '["propose","explore","apply","update","verify","s
 echo "Running openspec init"
 had_config=0; [[ -e "$TARGET/openspec/config.yaml" ]] && had_config=1
 openspec init "$TARGET" --tools "$TOOLS" --profile custom --no-copilot-cloud --scope project
+materialize_claude_skills
 
 if [[ $had_config -eq 0 ]]; then
   cp "$TEMPLATE/openspec/config.yaml" "$TARGET/openspec/config.yaml"

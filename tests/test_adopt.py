@@ -46,3 +46,40 @@ def test_adopt_preserves_existing_files(scratch_repo: Path) -> None:
     assert ".worktrees/" in gitignore
     for name in ["AGENTS.md", "CLAUDE.md", ".gemini/settings.json"]:
         assert f"{name} exists" in result.stdout, result.stdout
+
+
+def _frontmatter(skill_md: Path) -> dict[str, str]:
+    text = skill_md.read_text(encoding="utf-8")
+    assert text.startswith("---\n"), f"{skill_md} has no frontmatter (a broken symlink stub?)"
+    block = text.split("---\n", 2)[1]
+    fields = {}
+    for line in block.splitlines():
+        key, sep, value = line.partition(":")
+        if sep and not line.startswith(" "):
+            fields[key.strip()] = value.strip()
+    return fields
+
+
+def _assert_claude_skills_readable(repo: Path) -> list[Path]:
+    skills = sorted((repo / ".claude" / "skills").iterdir())
+    assert skills, "adopt.sh installed no Claude Code skills"
+    for skill in skills:
+        skill_md = skill / "SKILL.md"
+        assert skill_md.is_file(), f"{skill_md} is not a readable file"
+        fields = _frontmatter(skill_md)
+        assert fields.get("name") and fields.get("description"), f"{skill_md}: {fields}"
+    return skills
+
+
+def test_skills_are_readable_files(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    _assert_claude_skills_readable(scratch_repo)
+
+
+def test_copies_when_symlinks_unsupported(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo, env={"AGENTIC_STARTER_NO_SYMLINKS": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    skills = _assert_claude_skills_readable(scratch_repo)
+    linked = [s.name for s in skills if s.is_symlink()]
+    assert linked == [], f"symlinks were left in place without symlink support: {linked}"

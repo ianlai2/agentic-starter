@@ -17,6 +17,8 @@
 
 - **1.3 plain-adopt guarantee:** a copy of the template had `copy_if_absent tools/leak.py` planted in `adopt.sh`, and the test failed with `AssertionError: A plain adopt.sh must stay language-agnostic, but it added Python files: [PosixPath('tools/leak.py')]. Move them behind --with-graph.` (2026-12-09)
 
+- **1.5 copy fallback:** with `AGENTIC_STARTER_NO_SYMLINKS=1` and the old `adopt.sh`, `test_copies_when_symlinks_unsupported` failed with `symlinks were left in place without symlink support: ['openspec', 'openspec-apply-change', ...]`. Passes after the fix.
+
 ## Decisions made while user away
 
 - ML rules: `ml-experiment` schema with a required pre-registration artifact, installed only by `--with-graph` (D1); the template's own config stays language-agnostic. Steering confirmed.
