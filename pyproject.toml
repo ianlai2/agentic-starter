@@ -55,4 +55,6 @@ ignore_missing_imports = true
 packages = []
 
 [tool.ruff.lint.isort]
-known-first-party = ["ml_checks", "paths", "conftest", "adopt_helpers", "corrections", "governance"]
+known-first-party = [
+  "ml_checks", "paths", "conftest", "adopt_helpers", "corrections", "governance", "build_ml_schema",
+]

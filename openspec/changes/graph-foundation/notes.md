@@ -3,6 +3,7 @@
 ## Approvals
 
 - 2026-12-09: the user typed "go" in this session (agentic-starter cloud session) and attached `ianlai2/agentgraph` read-only.
+- 2026-12-09: steering relays the user's words "Batch everything to maximize each 5hr session window; i approve everything until then" (said to steering, not in this session): proposals on the backlog are pre-approved until 13:00 UTC; merge, deploy, paid services and handoff stay excluded.
 - 2026-12-09: steering review APPROVED at `38a35b6`, with 3 required changes and 6 suggestions (comment on PR #1). Steering says the user made it project manager while they're away (about 8 hours). **The user's own approval of PR #1 is still outstanding; the user decides the merge.**
 
 ## Corrections
@@ -24,6 +25,9 @@
 - **2.5 project AGENTS.md:** before the fix, `test_adopted_agents_md_has_empty_enforcement_table` failed with `a new project should start with no rows, got ['A plain adopt.sh adds no Python files and no graph/', ...]` (all 7 template rows copied).
 
 - **3.x kit:** every public check has a `@pytest.mark.proves` test that seeds the mistake (scaler fitted on all rows, a patient in both splits, a shuffled time split, a typo'd config key, a 1-D array into a 2-D annotation, an unseeded RNG, a 0.880 vs 0.910±0.005 regression). The meta-test has its own proof (`test_meta_test_reports_an_unproven_check`). The lazy-import test checks its blocker really blocks (`test_blocker_actually_blocks`).
+
+- **4.1 verify CLI:** the tests seed a dirty tree, 2 seeds, a hanging smoke run, drive results made before a code change, a code change after committed evidence, and a deleted `data_hash`; each step refuses with a message naming the problem.
+- **4.3 schema:** OpenSpec reports `tasks` blocked by `preregistration` until `experiment.md` exists. The drift test failed when an extra `requires` line was hand-added to the generated schema: `kits/ml/openspec/schemas/ml-experiment drifted from upstream spec-driven. Run: python scripts/build_ml_schema.py`.
 
 ## Decisions made while user away
 
