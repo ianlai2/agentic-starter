@@ -3,6 +3,7 @@
 [project]
 name = "agentic-starter-dev"
 version = "0.0.0"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = []
 

@@ -254,6 +254,9 @@ echo "Copying instruction files into $TARGET"
 write_project_agents_md
 copy_if_absent scripts/correction-classes.txt
 copy_if_absent .gemini/settings.json
+# The copied files are MIT-licensed: keep the template's notice beside them, never in
+# place of the project's own LICENSE.
+copy_file_if_absent "$TEMPLATE/LICENSE" .agents/AGENTIC-STARTER-LICENSE
 if present "$TARGET/CLAUDE.md"; then
   if grep -q '@AGENTS.md' "$TARGET/CLAUDE.md"; then
     echo "  – CLAUDE.md already imports AGENTS.md"

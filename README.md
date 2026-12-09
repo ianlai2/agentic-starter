@@ -149,3 +149,7 @@ openspec update
 - **Windows:** `.claude/skills/` holds symlinks, which a default Windows checkout turns into small text files that Claude Code can't load. `adopt.sh` detects this and copies the skills instead, and CI runs the adoption tests on Windows. In a checkout of this template itself, clone with `git -c core.symlinks=true clone …` (needs Developer Mode), or run `adopt.sh` on your checkout to repair the links.
 - **Telemetry:** OpenSpec sends anonymous usage stats; set `OPENSPEC_TELEMETRY=0` to turn them off. Superpowers' optional visual companion loads a logo; set `SUPERPOWERS_DISABLE_TELEMETRY=1` to stop that.
 - **Workflows:** this setup uses OpenSpec's core workflows plus `verify`. OpenSpec keeps its workflow profile only in a global, per-machine config, so `adopt.sh` borrows that config for `openspec init` and puts it back unchanged afterwards. `openspec update` regenerates skills from your global profile. To keep `verify` (or add `new`, `continue`, `ff`, `bulk-archive`, `onboard`), set your global profile once with `openspec config profile`; that affects every project on the machine. Then run `openspec update`.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). The files `adopt.sh` copies into a project (instruction files, skills, scripts, and with `--with-graph` the ML kit and `graph/`) are MIT-licensed too. `adopt.sh` puts a copy of this license at `.agents/AGENTIC-STARTER-LICENSE` in the project, and never writes or changes the project's own `LICENSE`.

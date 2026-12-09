@@ -447,3 +447,24 @@ def test_global_openspec_config_is_never_changed(scratch_repo: Path, tmp_path: P
     assert result.returncode == 0, result.stdout + result.stderr
     assert snapshot.read_text() == original, "the global config was changed while init ran"
     assert config.read_text() == original
+
+
+def test_adopt_keeps_the_project_license_and_adds_the_template_notice(scratch_repo: Path) -> None:
+    """The copied files are MIT-licensed: adopt.sh puts the template's license beside them
+    and never writes the project's own LICENSE, whatever it says."""
+    from paths import REPO_ROOT
+
+    own = "Proprietary. All rights reserved.\n"
+    (scratch_repo / "LICENSE").write_text(own)
+    result = run_adopt(scratch_repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (scratch_repo / "LICENSE").read_text() == own
+    notice = scratch_repo / ".agents" / "AGENTIC-STARTER-LICENSE"
+    assert notice.read_bytes() == (REPO_ROOT / "LICENSE").read_bytes()
+
+
+def test_adopt_adds_no_license_of_its_own_at_the_root(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (scratch_repo / "LICENSE").exists()
+    assert "MIT License" in (scratch_repo / ".agents" / "AGENTIC-STARTER-LICENSE").read_text()
