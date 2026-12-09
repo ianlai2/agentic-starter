@@ -37,9 +37,11 @@ def _finite(v: object) -> TypeGuard[float]:
     return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def _committed_preregistration(base: Path, prereg: list[str], metric: str, bar: float) -> list[str]:
-    """The approved text's metric and bar must match the TOML pre-registration files
-    committed at the base (e.g. threshold.toml, which the project's judge reads)."""
+def _committed_preregistration(
+    base: Path, prereg: list[str], metric: str, bar: float, higher: bool
+) -> list[str]:
+    """The approved text's metric, bar and direction must match the TOML pre-registration
+    files committed at the base (e.g. threshold.toml, which the project's judge reads)."""
     found = []
     for rel in prereg:
         if not rel.endswith(".toml"):
@@ -49,11 +51,14 @@ def _committed_preregistration(base: Path, prereg: list[str], metric: str, bar: 
         except (OSError, tomllib.TOMLDecodeError) as err:
             found.append(f"pre-registration {rel} at the approved base can't be read: {err}")
             continue
-        missing = [k for k in ("metric", "min_improvement") if k not in committed]
+        missing = [
+            k for k in ("metric", "min_improvement", "higher_is_better") if k not in committed
+        ]
         if missing:
             found.append(
                 f"pre-registration {rel} at the approved base doesn't state {missing}:"
-                " a TOML pre-registration names the metric and min_improvement it fixes"
+                " a TOML pre-registration names the metric, min_improvement and"
+                " higher_is_better it fixes"
             )
             continue
         if committed["metric"] != metric:
@@ -66,6 +71,11 @@ def _committed_preregistration(base: Path, prereg: list[str], metric: str, bar: 
                 f"{rel} at the approved base says min_improvement {committed['min_improvement']!r},"
                 f" the approved text {bar!r}"
             )
+        if committed["higher_is_better"] is not higher:
+            found.append(
+                f"{rel} at the approved base says higher_is_better"
+                f" {committed['higher_is_better']!r}, the approved text {higher!r}"
+            )
     return found
 
 
@@ -76,6 +86,7 @@ def problems(
     seeds: list[int],
     scratch: Path,
     bar: float | None = None,
+    higher: bool | None = None,
 ) -> list[str]:
     if not isinstance(evidence, dict):
         return ["the evidence is not a JSON object"]
@@ -86,8 +97,8 @@ def problems(
         return [f"can't read the approved base's settings or data: {err}"]
     found = (
         []
-        if bar is None
-        else _committed_preregistration(base, settings.preregistration, metric, bar)
+        if bar is None or higher is None
+        else _committed_preregistration(base, settings.preregistration, metric, bar, higher)
     )
     if evidence.get("data_hash") != data_hash:
         found.append(
@@ -129,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metric", required=True)
     parser.add_argument("--seeds", required=True, type=int, nargs="+")
     parser.add_argument("--min-improvement", type=float, help="the approved threshold")
+    parser.add_argument(
+        "--higher-is-better",
+        choices=["true", "false"],
+        help="the approved direction (with --min-improvement)",
+    )
     args = parser.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):  # a console that can't show ✓ still gets the text
         sys.stdout.reconfigure(errors="replace")
@@ -138,8 +154,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"✗ can't read the evidence: {err}")
         return 1
     with tempfile.TemporaryDirectory() as scratch:
+        higher = None if args.higher_is_better is None else args.higher_is_better == "true"
         found = problems(
-            args.base, evidence, args.metric, args.seeds, Path(scratch), args.min_improvement
+            args.base,
+            evidence,
+            args.metric,
+            args.seeds,
+            Path(scratch),
+            args.min_improvement,
+            higher,
         )
     for problem in found:
         print(f"✗ {problem}")

@@ -38,7 +38,10 @@ from experiment_graph.registry import Registry
 SEEDS = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))[
     "verify"
 ]["seeds"]
-PREREG = f'metric = "accuracy"\nmin_improvement = 0.15\nseeds = {SEEDS}\n[budget]\nmax_calls = 30\n'
+PREREG = (
+    f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
+    "[budget]\nmax_calls = 30\n"
+)
 
 
 def act(
@@ -90,7 +93,7 @@ def implement(edit: Callable[[Path], None] | None = None) -> Callable[..., dict[
 
 
 def _tune(workdir: Path) -> None:
-    config = workdir / "configs" / "run.toml"
+    config = workdir / "configs" / "model.toml"
     config.write_text(config.read_text().replace("C = 1.0", "C = 0.5"))
 
 
@@ -268,6 +271,9 @@ def test_coordinator_cannot_reach_the_verifier(toy: Project, tmp_path: Path) -> 
 # --- pre-registration and approval ------------------------------------------------------
 
 
+DIRECTED = 'metric = "accuracy"\nmin_improvement = 0.1\nhigher_is_better = true\n'
+
+
 @pytest.mark.parametrize(
     ("text", "expect"),
     [
@@ -275,8 +281,14 @@ def test_coordinator_cannot_reach_the_verifier(toy: Project, tmp_path: Path) -> 
         ("not = [valid", "TOML"),
         ('metric = "accuracy"\nseeds = [0, 1, 2]\n', "min_improvement"),
         ('metric = "accuracy"\nmin_improvement = nan\nseeds = [0, 1, 2]\n', "finite"),
-        ('metric = "accuracy"\nmin_improvement = 0.1\nseeds = [0, 1]\n', "seeds"),
-        ('metric = "accuracy"\nmin_improvement = 0.1\nseeds = [0, 1, 2]\n', "budget"),
+        (
+            DIRECTED + "seeds = [0, 1]\n",
+            "seeds",
+        ),
+        (
+            DIRECTED + "seeds = [0, 1, 2]\n",
+            "budget",
+        ),
     ],
     ids=["empty", "unparseable", "no-bar", "nan-bar", "two-seeds", "no-budget"],
 )

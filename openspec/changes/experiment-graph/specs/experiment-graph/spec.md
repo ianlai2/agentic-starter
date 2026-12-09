@@ -63,12 +63,17 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 - **THEN** the handoff is refused before the verifier is reached, naming `train.py`, while a change to the toy's hyperparameters in `configs/run.toml` still passes
 
 ### Requirement: The gate decides the verdict
-The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric and bar. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed. Only a passing run sets `final` (agentgraph accepts `final` only after a passing verdict); a failed run ends without it, stalled for a human, and the finisher writes its FAIL and the reasons as the `outcome` artifact, which only the finisher may write.
+The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric, bar and direction. The pre-registration SHALL declare `higher_is_better`, a pre-registration without it SHALL be refused, and the judge SHALL measure the improvement in that direction (baseline − candidate for a lower-is-better metric). Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed. Only a passing run sets `final` (agentgraph accepts `final` only after a passing verdict); a failed run ends without it, stalled for a human, and the finisher writes its FAIL and the reasons as the `outcome` artifact, which only the finisher may write.
 
 #### Scenario: Clean experiment end to end
 - **GIVEN** the toy experiment and scripted agents that follow their instructions
 - **WHEN** a run starts at the coordinator and a human approves the pre-registration
 - **THEN** the run is done, the gate passed, and the registry has one row with the mean improvement and threshold
+
+#### Scenario: A loss that got worse reaches the gate
+- **GIVEN** an approved pre-registration for a `loss` with `higher_is_better = false`, and evidence where the candidate's loss is 0.4 higher than the baseline's
+- **WHEN** the gate's judge runs
+- **THEN** it fails with a negative mean improvement, and evidence where the loss went down by more than the bar passes
 
 #### Scenario: Agent claims pass on a failing gate
 - **GIVEN** the toy experiment with the weak model, and a verifier agent that reports "pass"

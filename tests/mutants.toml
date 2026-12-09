@@ -86,3 +86,39 @@ file = "experiment_graph/gates.py"
 find = "TOY_PROTECTED = (*PROTECTED, \"train.py\", \"data/\")"
 replace = "TOY_PROTECTED = PROTECTED"
 test = "tests/graph/test_experiment_graph.py::test_a_candidate_only_edit_to_the_scoring_path_is_refused"
+
+[[mutant]]
+name = "the gate judges a loss as if higher were better"
+file = "experiment_graph/gates.py"
+find = "        diffs.append(raw if prereg.higher_is_better else -raw)\n"
+replace = "        diffs.append(raw)\n"
+test = "tests/graph/test_gate_inputs.py::test_the_gate_refuses_a_loss_that_got_worse"
+
+[[mutant]]
+name = "bind ignores the committed direction"
+file = "experiment_graph/bind.py"
+find = "        if committed[\"higher_is_better\"] is not higher:\n"
+replace = "        if False:\n"
+test = "tests/graph/test_bind.py::test_committed_threshold_must_agree_with_the_approved_text"
+
+[[mutant]]
+name = "the toy judge judges a loss as if higher were better"
+file = "examples/toy-experiment/judge.py"
+find = "    diffs = raw if higher_is_better else [-d for d in raw]  # the direction, applied once\n"
+replace = "    diffs = raw\n"
+test = "tests/test_toy_experiment.py::test_a_loss_that_got_worse_fails_the_judge"
+
+[[mutant]]
+name = "an empty pre-registration list is accepted"
+file = "kits/ml/ml_checks/verify.py"
+find = "        or not prereg\n"
+replace = ""
+test = "tests/kit/test_verify.py::test_an_empty_preregistration_is_refused"
+
+[[mutant]]
+name = "the order check skips an empty list"
+file = "kits/ml/ml_checks/verify.py"
+find = "    if not files:\n        raise VerifyError("
+replace = "    if not files:\n        return\n        raise VerifyError("
+test = "tests/kit/test_verify.py::test_the_order_check_refuses_an_empty_list"
+

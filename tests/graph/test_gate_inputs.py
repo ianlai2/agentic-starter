@@ -17,7 +17,10 @@ from agentgraph.runners.worktree import Worktrees
 from experiment_graph import gates
 from experiment_graph.graph import EDGES
 
-PREREG = 'metric = "accuracy"\nmin_improvement = 0.01\nseeds = [3, 4, 5]\n[budget]\nmax_calls = 9\n'
+PREREG = (
+    'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\nseeds = [3, 4, 5]\n'
+    "[budget]\nmax_calls = 9\n"
+)
 
 
 def git(repo: Path, *args: str) -> str:
@@ -166,3 +169,46 @@ def test_malformed_evidence_fails_the_judge_without_raising(tmp_path: Path, payl
     prereg = gates.parse_preregistration(PREREG)
     out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
     assert out["judge"] == "fail" and out["judge_output"], out
+
+
+def _evidence_file(root: Path, candidate: float, baseline: float) -> str:
+    rel = f"experiments/runs/{SHA}/evidence.json"
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    seeds = [3, 4, 5]
+    (root / rel).write_text(
+        json.dumps(
+            {
+                "code_sha": SHA,
+                "seeds": seeds,
+                "metrics": {"per_seed": {str(s): {"loss": candidate + s / 100} for s in seeds}},
+                "baseline": {"per_seed": {str(s): {"loss": baseline} for s in seeds}},
+            }
+        )
+    )
+    return rel
+
+
+LOSS = 'metric = "loss"\nmin_improvement = 0.15\nhigher_is_better = false\nseeds = [3, 4, 5]\n'
+
+
+@pytest.mark.scenario("A loss that got worse reaches the gate")
+def test_the_gate_refuses_a_loss_that_got_worse(tmp_path: Path) -> None:
+    """Batch 4/5: the gate judged mean >= min_improvement with no direction, so a loss 0.4
+    higher than the baseline passed as a 0.4 gain."""
+    prereg = gates.parse_preregistration(LOSS + "[budget]\nmax_calls = 9\n")
+    worse = gates.judge(
+        tmp_path, {"code_sha": SHA, "path": _evidence_file(tmp_path, 0.9, 0.5)}, prereg
+    )
+    assert worse["judge"] == "fail" and worse["mean_improvement"] < 0, worse
+    better = gates.judge(
+        tmp_path, {"code_sha": SHA, "path": _evidence_file(tmp_path, 0.3, 0.6)}, prereg
+    )
+    assert better["judge"] == "pass" and better["mean_improvement"] > 0.15, better
+
+
+@pytest.mark.parametrize("direction", ["", 'higher_is_better = "yes"\n', "higher_is_better = 1\n"])
+def test_a_preregistration_without_a_direction_is_refused(direction: str) -> None:
+    text = f'metric = "loss"\nmin_improvement = 0.1\n{direction}seeds = [3, 4, 5]\n'
+    text += "[budget]\nmax_calls = 9\n"
+    with pytest.raises(ValueError, match="higher_is_better"):
+        gates.parse_preregistration(text)

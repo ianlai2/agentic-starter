@@ -89,6 +89,7 @@ IDENTITY = ["-c", "user.name=agentgraph", "-c", "user.email=agentgraph@localhost
 class Preregistration:
     metric: str
     min_improvement: float
+    higher_is_better: bool
     seeds: tuple[int, ...]
     budget: dict[str, Any]
     digest: str
@@ -112,6 +113,12 @@ def parse_preregistration(text: str) -> Preregistration:
         raise ValueError("preregistration needs min_improvement = <number>")
     if not math.isfinite(bar):
         raise ValueError(f"preregistration min_improvement must be finite, got {bar!r}")
+    higher = data.get("higher_is_better")
+    if not isinstance(higher, bool):
+        raise ValueError(
+            "preregistration needs higher_is_better = true (accuracy, AUC) or false (a loss, an"
+            f" error rate), got {higher!r}: without it a worse loss reads as a gain"
+        )
     seeds = data.get("seeds")
     if (
         not isinstance(seeds, list)
@@ -122,7 +129,7 @@ def parse_preregistration(text: str) -> Preregistration:
     budget = data.get("budget")
     if not isinstance(budget, dict) or not budget:
         raise ValueError("preregistration needs a [budget] table (e.g. max_calls, gpu_hours)")
-    return Preregistration(metric, float(bar), tuple(seeds), budget, digest(text))
+    return Preregistration(metric, float(bar), higher, tuple(seeds), budget, digest(text))
 
 
 def _json(board: dict[str, str], key: str) -> dict[str, Any] | None:
@@ -193,7 +200,11 @@ def for_job(record: dict[str, Any], evidence: dict[str, Any]) -> None:
 def paired_improvement(
     evidence: dict[str, Any], prereg: Preregistration
 ) -> tuple[float, list[float]]:
-    """Mean over seeds of (candidate - baseline) for the pre-registered metric; fails closed."""
+    """Mean over seeds of the improvement for the pre-registered metric; fails closed.
+
+    The improvement is candidate - baseline when higher is better, baseline - candidate
+    when lower is better: the direction is applied here, once.
+    """
     seeds = [str(s) for s in prereg.seeds]
     if sorted(map(str, evidence.get("seeds") or [])) != sorted(seeds):
         raise ValueError(
@@ -215,7 +226,8 @@ def paired_improvement(
             raise ValueError(
                 f"{prereg.metric} is missing or not finite for seed {seed}: {a!r} vs {b!r}"
             )
-        diffs.append(float(a) - float(b))  # type: ignore[arg-type]
+        raw = float(a) - float(b)  # type: ignore[arg-type]
+        diffs.append(raw if prereg.higher_is_better else -raw)
     return math.fsum(diffs) / len(diffs), diffs
 
 
@@ -657,6 +669,7 @@ class VerifierGate(Gate):
             self.python, self.repo, "experiment_graph.bind",
             "--base", str(trusted), "--evidence", str(checkout / str(evidence["path"])),
             "--metric", prereg.metric, "--min-improvement", repr(prereg.min_improvement),
+            "--higher-is-better", "true" if prereg.higher_is_better else "false",
             "--seeds", *map(str, prereg.seeds),
         )  # fmt: skip
         r = run_tree(

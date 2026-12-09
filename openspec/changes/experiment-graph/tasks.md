@@ -43,4 +43,4 @@
 - [ ] 7.2 `gate-trusts-agent`, third occurrence: a test that lists every file and database a gate or a reward reads, and fails if any is writable from an implementer worktree.
 - [ ] 7.3 Risk 4: `bind` fails when it compares zero files (today it skips `experiment.md` and compares nothing for a template adopter).
 - [ ] 7.4 Risk 5: `graph.build` refuses every runner not explicitly marked scripted or replay, not only the ones it recognises as agent CLIs.
-- [ ] 7.5 The gate's judge reads `higher_is_better` from the pre-registration (today `mean >= min_improvement` assumes higher is better; `ml_checks.stats` now requires the direction).
+- [x] 7.5 The gate's judge reads `higher_is_better` from the pre-registration (today `mean >= min_improvement` assumes higher is better; `ml_checks.stats` now requires the direction).

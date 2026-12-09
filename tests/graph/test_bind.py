@@ -12,21 +12,27 @@ import pytest
 from experiment_graph import bind, gates
 from paths import REPO_ROOT
 
+THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\n'
+
 
 def test_committed_threshold_must_agree_with_the_approved_text(tmp_path: Path) -> None:
-    (tmp_path / "threshold.toml").write_text('metric = "accuracy"\nmin_improvement = 0.01\n')
-    assert bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01) == []
-    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.05)
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    assert (
+        bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01, True) == []
+    )
+    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.05, True)
     assert len(found) == 1 and "min_improvement 0.01" in found[0], found
-    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "auc", 0.01)
+    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "auc", 0.01, True)
     assert len(found) == 1 and "metric 'accuracy'" in found[0], found
+    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01, False)
+    assert len(found) == 1 and "higher_is_better True" in found[0], found
 
 
 def test_unreadable_committed_threshold_is_a_problem(tmp_path: Path) -> None:
     (tmp_path / "threshold.toml").write_text("min_improvement = = 1\n")
-    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01)
+    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01, True)
     assert found and "can't be read" in found[0]
-    found = bind._committed_preregistration(tmp_path, ["missing.toml"], "accuracy", 0.01)
+    found = bind._committed_preregistration(tmp_path, ["missing.toml"], "accuracy", 0.01, True)
     assert found and "can't be read" in found[0]
 
 
@@ -55,8 +61,8 @@ def test_cli_fails_on_empty_or_unparseable_evidence(
 
 def test_a_toml_preregistration_must_state_what_it_fixes(tmp_path: Path) -> None:
     (tmp_path / "threshold.toml").write_text('metric = "accuracy"\n')
-    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01)
-    assert len(found) == 1 and "doesn't state ['min_improvement']" in found[0], found
+    found = bind._committed_preregistration(tmp_path, ["threshold.toml"], "accuracy", 0.01, True)
+    assert len(found) == 1 and "doesn't state ['min_improvement', 'higher_is_better']" in found[0]
 
 
 def _run_bind(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
