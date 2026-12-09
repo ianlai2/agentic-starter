@@ -21,6 +21,8 @@
 
 ## Decisions made while user away
 
+- Archived on stats-verdict, the last branch that edits it, by steering's order C (`openspec archive`, spec deltas merged into `openspec/specs/`). toy-experiment stays open: its task 4.1 (CI on both OSes and a cross-vendor review) isn't done.
+
 - Proposal pre-approved: steering relayed the user's "i approve everything until then" (13:00 UTC). Taken from steering's list of items that don't touch `graph/`. `skill-evals`, the next item in the backlog, needs real `claude` CLI runs as judge, which spend the user's usage, so it is left for the user's call.
 - Not wired into the toy judge or the graph's gate: that needs an `alpha` in the pre-registration, which changes what a project commits to before it runs. That is the user's call.
 - Batch 5, items 1 and 5: **the gate's and the toy judge's rule is now a significance test** (mean ≥ bar, 95% interval excludes 0, one-sided sign-flip p ≤ alpha), not only mean ≥ bar. **Needs the user's call.** It is what steering's item 1 asked for ("pass it to `stats.verdict`"), and it means 5 seeds with non-zero differences are the minimum at alpha 0.05; with fewer, the gate is `inconclusive`.

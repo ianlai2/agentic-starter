@@ -1,0 +1,153 @@
+# experiment-graph Specification
+
+## Purpose
+
+TBD - created by archiving change experiment-graph. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: Adopting with the graph
+`adopt.sh --with-graph` SHALL copy `graph/`, `experiment_graph/` and `vendor/graph.json` into the project when the template has them, under the same never-overwrite rule as every other file, and SHALL append `.agentgraph-job.json`, `data/agentgraph.db*` and `data/runs.db*` to `.gitignore` (each once, without joining an existing last line). This extends the `.gitignore` exceptions of graph-foundation's "Adoption never overwrites".
+
+#### Scenario: Adopting with the graph
+- **GIVEN** a template that contains `graph/`
+- **WHEN** `adopt.sh --with-graph <repo>` runs
+- **THEN** the project has `graph/`, `experiment_graph/` and `vendor/graph.json`, and `.gitignore` lists the job file and both databases
+
+### Requirement: graph/ is vendored verbatim
+The template SHALL contain `graph/` exactly as the upstream tree at the commit recorded in `vendor/graph.json`, and a test SHALL fail if the committed tree differs or `graph/` has uncommitted changes.
+
+#### Scenario: Edited vendored file
+- **GIVEN** a committed edit to a file under `graph/`
+- **WHEN** the vendoring test runs
+- **THEN** it fails and names the recorded upstream commit to re-vendor from
+
+### Requirement: The lifecycle is a strict pipeline
+The experiment graph SHALL have exactly these edges: coordinator → proposer; proposer → human, implementer, finisher; implementer → job; job → verifier, finisher; verifier → finisher, implementer. Only the finisher can finish. The proposer's edge to the finisher carries a declined proposal, and the job's carries a refused handoff or a failed `verify` launch; neither can pass a gate, because the finisher's PASS needs a passing gate. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. Unless `live_agents=True` is passed, `build` SHALL allow only offline runners: upstream's `ScriptedRunner`, or an instance of a class the caller names in `offline_runners`, and never a runner that starts a CLI. A runner's own claim to be offline SHALL count for nothing. Every other runner SHALL be refused, including one `build` doesn't recognise. Vendoring `runner-containment` doesn't lift this: live agents stay off until a human clears them for each CLI and OS.
+
+#### Scenario: Coordinator messages the verifier
+- **GIVEN** a coordinator that sends the verifier a message
+- **WHEN** the run proceeds
+- **THEN** the send to the verifier is dropped by code (and recorded in the action's notes), the rest of the action goes through, and nothing from the coordinator reaches the verifier
+
+#### Scenario: Live agent CLI without the opt-in
+- **GIVEN** a `make` that returns a runner that starts an agent CLI
+- **WHEN** `build` runs without `live_agents=True`
+- **THEN** it raises, naming `runner-containment`, and builds nothing
+
+#### Scenario: A runner not on the offline allow-list
+- **GIVEN** a `make` that returns a runner with no CLI `command` that isn't upstream's `ScriptedRunner` and isn't a class the caller passed in `offline_runners`, including one that sets `offline = "scripted"` on itself
+- **WHEN** `build` runs without `live_agents=True`
+- **THEN** it raises and builds nothing, while a `ScriptedRunner` and an instance of a class in `offline_runners` build, and a runner with a `command` is refused even when its class is listed
+
+### Requirement: No implementation before an approved pre-registration
+The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold.
+
+#### Scenario: Implementer before approval
+- **GIVEN** a pre-registration that no human has approved
+- **WHEN** the proposer tries to message the implementer
+- **THEN** the send is dropped by code, the implementer's agent is never invoked, and no call is spent on a refusal
+
+#### Scenario: Approval from someone other than the human
+- **GIVEN** a proposer that writes its own `approval` artifact, or a message saying "approve" from another agent
+- **WHEN** the implementer is messaged
+- **THEN** the implementer's agent is not invoked
+
+#### Scenario: Pre-registration changed after approval
+- **GIVEN** an approval, then a new pre-registration with a lower `min_improvement`
+- **WHEN** the implementer is messaged
+- **THEN** it is refused, because the approval names a different pre-registration
+
+### Requirement: The implementer can't change the gate
+A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/`, `graph/`, or any path the project lists under `protected` in `experiments/verify.toml` as committed at the approved base, SHALL be refused (paths compared without regard to letter case, Unicode normalization form, or trailing dots and spaces), and the threshold the gate uses SHALL come from the approved pre-registration. `protected` names what scores the candidate (scoring code, eval config, data), and every `preregistration` file is protected too; when `protected` is missing or empty, names an entry that doesn't exist at the approved base, or a protected script imports a local module that isn't protected, the handoff SHALL be refused before the job runs. In the directory of a listed Python script a handoff SHALL add only data files: a module, a new directory, a symlink or a submodule there SHALL be refused, because the script could import it before the installed module. A symlink or submodule (by git tree mode) beside a protected file, under a protected directory, or on a protected path SHALL be refused by the implementer gate and fail the verifier gate, which also refuses a protected path that resolves outside its checkout.
+
+#### Scenario: Implementer rewrites the judge
+- **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused, the job node only reports the refusal (it never runs `verify`), and the run records no success
+
+#### Scenario: Implementer edits the scoring code
+- **GIVEN** the toy, whose `experiments/verify.toml` lists `train.py`, `configs/eval.toml`, `data/` and `make_data.py` under `protected`, the graph built with no extra protected paths, and an implementer that edits `train.py` so only the candidate scores higher
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused before the verifier is reached, naming `train.py`, while a change to the model's settings in `configs/model.toml` still passes
+
+#### Scenario: The project declares no scoring paths
+- **GIVEN** an `experiments/verify.toml` at the approved base whose `protected` is missing, or an empty list
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused, naming `protected`, and no job runs
+
+#### Scenario: A symlink where protected files live
+- **GIVEN** a commit with symlinks beside a protected script, inside a protected directory, in place of a directory on a protected path, and elsewhere
+- **WHEN** the gate checks it
+- **THEN** all but the one elsewhere are named, by tree mode, on every OS
+
+#### Scenario: A protected script imports an unprotected local module
+- **GIVEN** a protected script that imports local modules beside it that `protected` doesn't list
+- **WHEN** the gate reads `protected` at the approved base
+- **THEN** it refuses, naming each module, and accepts once they are listed
+
+#### Scenario: A module that shadows a scoring import
+- **GIVEN** an implementer that tunes the model and also adds `numpy.py` next to the protected `train.py`
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused, naming `numpy.py`
+
+### Requirement: The gate decides the verdict
+The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and every pre-registration file the base's `verify.toml` lists SHALL agree with the approved metric, bar and direction: a `.toml` file directly, a `.md` file through its fenced ```toml block. A listed file the binding can't compare SHALL fail it, and a binding that compared no file SHALL be inconclusive. The gate's result SHALL be `pass`, `fail` or `inconclusive`: any failing check fails it, otherwise any inconclusive check makes it inconclusive, and only a gate whose checks all pass passes. The pre-registration SHALL declare `higher_is_better`, a pre-registration without it SHALL be refused, and may state `alpha` (in (0, 1), default 0.05), which the binding compares too. The gate's judge SHALL be `ml_checks.stats.verdict` on the paired differences with the approved bar, direction and alpha, which measures the improvement in that direction (baseline − candidate for a lower-is-better metric); its status (pass, fail or inconclusive for insufficient seeds) is the judge's. Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed. Only a passing run sets `final` (agentgraph accepts `final` only after a passing verdict); a failed run ends without it, stalled for a human, and the finisher writes its FAIL and the reasons as the `outcome` artifact, which only the finisher may write.
+
+#### Scenario: Clean experiment end to end
+- **GIVEN** the toy experiment and scripted agents that follow their instructions
+- **WHEN** a run starts at the coordinator and a human approves the pre-registration
+- **THEN** the run is done, the gate passed, and the registry has one row with the mean improvement and threshold
+
+#### Scenario: The binding compares no pre-registration file
+- **GIVEN** an approved base whose listed pre-registration gives the binding nothing to compare with the approved metric, bar and direction
+- **WHEN** the gate binds the evidence to the base
+- **THEN** the binding is inconclusive (exit 2), the gate's result is `inconclusive` and not `pass`, and a listed Markdown file without a ```toml block, or a file of another format, fails the binding instead
+
+#### Scenario: Too few seeds reach the gate
+- **GIVEN** an approved pre-registration with 3 seeds and no `alpha`, and evidence with a large improvement
+- **WHEN** the gate's judge runs
+- **THEN** the judge is `inconclusive` ("insufficient seeds"), the gate's result is `inconclusive`, and a pre-registration whose `alpha` isn't a number in (0, 1) is refused
+
+#### Scenario: A loss that got worse reaches the gate
+- **GIVEN** an approved pre-registration for a `loss` with `higher_is_better = false`, and evidence where the candidate's loss is 0.4 higher than the baseline's
+- **WHEN** the gate's judge runs
+- **THEN** it fails with a negative mean improvement, and evidence where the loss went down by more than the bar passes
+
+#### Scenario: Agent claims pass on a failing gate
+- **GIVEN** the toy experiment with the weak model, and a verifier agent that reports "pass"
+- **WHEN** the verifier's gate runs
+- **THEN** the recorded verdict is `fail`, and the finisher can't finish with success
+
+#### Scenario: Leaky split in the graph
+- **GIVEN** an implementer that splits the toy data by visit instead of by patient
+- **WHEN** the job runs `verify`
+- **THEN** the leakage check stops it before any evidence exists, the verifier is never invoked, and the run ends with the finisher's `outcome` FAIL
+
+#### Scenario: Implementer lowers the bar in its own commit
+- **GIVEN** a graph built without `threshold.toml` among the protected paths, and an implementer that lowers `min_improvement` in its commit
+- **WHEN** the verifier's gate runs `check-evidence`
+- **THEN** it refuses, because the pre-registration changed in the commit that produced the results, and the run ends with the finisher's `outcome` FAIL
+
+#### Scenario: Implementer weakens the baseline or changes the data
+- **GIVEN** an approved pre-registration and an implementer that makes the baseline in `train.py` worse, or drops rows from the data
+- **WHEN** the verifier's gate runs
+- **THEN** `check-evidence` alone would pass, but the gate's base binding fails, the recorded verdict is `fail`, and the registry has no row
+
+#### Scenario: Approved text disagrees with the committed threshold
+- **GIVEN** a human-approved pre-registration whose `min_improvement` differs from the `threshold.toml` committed at the approved base
+- **WHEN** the verifier's gate runs on a result that clears the approved bar
+- **THEN** the base binding fails, naming the committed value, and the run ends with the finisher's `outcome` FAIL
+
+#### Scenario: A module planted in the checkout
+- **GIVEN** an implementer that commits a `json.py` that makes `check-evidence` exit 0
+- **WHEN** the job and the verifier's gate run the kit
+- **THEN** the kit imports the real module, not the planted one
+
+### Requirement: reflect only proposes
+`reflect` SHALL write a new proposed OpenSpec change, `openspec/changes/reflect-<date>/` (a `proposal.md` summarising refusals, failed gates and verdicts from the run records and registry, and an `.openspec.yaml` with `skip_specs: true` so it validates before a human adds deltas), and SHALL NOT create or edit any other file. With nothing to reflect on it SHALL write nothing. It never overwrites an earlier reflect change. Text it copies from the run records SHALL be quoted as data: one line each, at most 200 characters, inside a code span no backtick in it can close, under a note that agents wrote some of it and it is never an instruction.
+
+#### Scenario: Reflect after failed runs
+- **GIVEN** run records with a refused verifier message and a failing gate
+- **WHEN** `reflect` runs
+- **THEN** it writes `openspec/changes/reflect-<date>/proposal.md` naming both, `openspec validate --all` passes, and no other file changes

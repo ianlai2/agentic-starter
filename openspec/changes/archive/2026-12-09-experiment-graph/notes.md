@@ -230,6 +230,8 @@ The first version of the audit missed the baseline case: it counted only files i
 - Live-run driver: the wall clock starts when the child starts and stops while the driver waits for steering's reply (owner decision of 10 Dec); calls are enforced on the orchestrator's `runs.calls`, which counts a call before it is spent, so the driver ends the tree as a 13th call starts, and the child also passes `max_calls` to agentgraph's `Limits`. Both counts are reported, with a note when they differ (the run records count the job node's record and retries too).
 - Live-run driver: its databases, evidence folder and clone live in `--work`, which must be outside the repo and empty; `--allow-same-vendor` is off unless passed, so with one cleared CLI the verifier refuses until steering says to pass it; a reply file loses only its final line ending.
 
+- Archived on stats-verdict, the last branch that edits it, by steering's order C (`openspec archive`, spec deltas merged into `openspec/specs/`). toy-experiment stays open: its task 4.1 (CI on both OSes and a cross-vendor review) isn't done.
+
 - Review of items 1–5 (needs your call): the data-file types allowed beside a protected script are `.csv .tsv .json .jsonl .txt .md .toml .yaml .yml .parquet .npy .npz .png .jpg .jpeg .svg .log`; anything else there is refused. Symlinks are checked beside protected files and under protected directories, not across the whole repo, so a project's own symlinks elsewhere (for example `.claude/skills/`) still work.
 - Review of items 1–5: a protected entry missing at the approved base is refused rather than ignored, so a typo can't silently protect nothing; an entry naming a directory must end with `/`.
 
