@@ -325,16 +325,21 @@ DIRECTED = 'metric = "accuracy"\nmin_improvement = 0.1\nhigher_is_better = true\
         ('metric = "accuracy"\nseeds = [0, 1, 2]\n', "min_improvement"),
         ('metric = "accuracy"\nmin_improvement = nan\nseeds = [0, 1, 2]\n', "finite"),
         (
-            DIRECTED + "seeds = [0, 1]\n",
-            "seeds",
+            DIRECTED + "seeds = [0, 1, 2, 3]\n",
+            "at least 5 distinct",
         ),
         (
-            DIRECTED + "seeds = [0, 1, 2]\n",
+            DIRECTED + "seeds = [0, 1, 2, 3, 4, 4]\n",
+            "seed 4 is listed more than once",
+        ),
+        (
+            DIRECTED + "seeds = [0, 1, 2, 3, 4]\n",
             "budget",
         ),
     ],
-    ids=["empty", "unparseable", "no-bar", "nan-bar", "two-seeds", "no-budget"],
+    ids=["empty", "unparseable", "no-bar", "nan-bar", "four-seeds", "repeated-seed", "no-budget"],
 )
+@pytest.mark.scenario("A pre-registration that repeats a seed")
 def test_incomplete_preregistration_is_refused(text: str, expect: str) -> None:
     with pytest.raises(ValueError, match=expect):
         gates.parse_preregistration(text)

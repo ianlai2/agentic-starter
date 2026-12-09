@@ -18,7 +18,8 @@ from experiment_graph import gates
 from experiment_graph.graph import EDGES
 
 PREREG = (
-    'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\nseeds = [3, 4, 5]\n'
+    'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\n'
+    "seeds = [3, 4, 5, 6, 7]\n"
     "[budget]\nmax_calls = 9\n"
 )
 
@@ -338,7 +339,7 @@ def test_malformed_evidence_fails_the_judge_without_raising(tmp_path: Path, payl
 def _evidence_file(root: Path, candidate: float, baseline: float) -> str:
     rel = f"experiments/runs/{SHA}/evidence.json"
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
-    seeds = [3, 4, 5]
+    seeds = [3, 4, 5, 6, 7]
     (root / rel).write_text(
         json.dumps(
             {
@@ -352,7 +353,9 @@ def _evidence_file(root: Path, candidate: float, baseline: float) -> str:
     return rel
 
 
-LOSS = 'metric = "loss"\nmin_improvement = 0.15\nhigher_is_better = false\nseeds = [3, 4, 5]\n'
+LOSS = (
+    'metric = "loss"\nmin_improvement = 0.15\nhigher_is_better = false\nseeds = [3, 4, 5, 6, 7]\n'
+)
 
 
 @pytest.mark.scenario("A loss that got worse reaches the gate")
@@ -372,7 +375,7 @@ def test_the_gate_refuses_a_loss_that_got_worse(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("direction", ["", 'higher_is_better = "yes"\n', "higher_is_better = 1\n"])
 def test_a_preregistration_without_a_direction_is_refused(direction: str) -> None:
-    text = f'metric = "loss"\nmin_improvement = 0.1\n{direction}seeds = [3, 4, 5]\n'
+    text = f'metric = "loss"\nmin_improvement = 0.1\n{direction}seeds = [3, 4, 5, 6, 7]\n'
     text += "[budget]\nmax_calls = 9\n"
     with pytest.raises(ValueError, match="higher_is_better"):
         gates.parse_preregistration(text)

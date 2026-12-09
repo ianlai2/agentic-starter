@@ -69,7 +69,7 @@ You can only message the proposer; everything after that is a fixed pipeline."""
 PROPOSER = """You pre-register the experiment before any code is written. Publish an artifact
 `preregistration` in TOML with: metric = "<name>", min_improvement = <number> (the mean paired
 improvement over the baseline that counts as success), higher_is_better = true or false (false
-for a loss or an error rate), seeds = [at least 3 integers], and a
+for a loss or an error rate), seeds = [at least 5 distinct integers, none repeated], and a
 [budget] table (for example max_calls, gpu_hours). Code asks the human to approve it and starts
 the implementer only after the human approves that exact text. If the human declines, tell the
 finisher why."""

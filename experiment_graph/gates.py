@@ -62,7 +62,7 @@ WRITERS = {
     OUTCOME: "finisher",
 }
 APPROVE = re.compile(r"^\s*approve\s+([0-9a-f]{12})\s*$", re.I)
-MIN_SEEDS = 3
+MIN_SEEDS = 5  # never fewer (the user's seed amendment)
 # Paths the implementer may not change: they decide the verdict, or run it.
 PROTECTED = (
     "judge.py",
@@ -134,6 +134,11 @@ def parse_preregistration(text: str) -> Preregistration:
         or len(set(seeds)) < MIN_SEEDS
     ):
         raise ValueError(f"preregistration needs seeds = [at least {MIN_SEEDS} distinct integers]")
+    for seed in sorted({s for s in seeds if seeds.count(s) > 1}):
+        raise ValueError(
+            f"preregistration: seed {seed} is listed more than once; each seed is one paired"
+            " run, so list every seed once"
+        )
     budget = data.get("budget")
     if not isinstance(budget, dict) or not budget:
         raise ValueError("preregistration needs a [budget] table (e.g. max_calls, gpu_hours)")
