@@ -35,3 +35,11 @@
 
 - [x] 6.0 Re-vendor at `aa0732e` (green, recorded in `vendor/graph.json`); drop gate checks that duplicate upstream's `requires`.
 - [x] 6.1 Re-vendor at upstream's `runner-containment` fix once it is green; record the SHA (done: `c2d1bbc`, green 5/5, in `vendor/graph.json`). Full suite, lint, mypy, governance, `openspec validate --all`; CI green on both OSes; review against the spec deltas recorded in the PR. (CI green on both OSes at `7d28808`. Review: a fresh same-vendor reviewer gave FAIL at `7d28808` on a spec/test mismatch, fixed in the next commit; a cross-vendor review is still pending before merge.)
+
+## 7. Open from steering's batch-4 review (not started; each needs a test seen failing first)
+
+- [ ] 7.1 Defect 2: the gate scores saved predictions with scoring code and eval config taken from the approved base, never from the implementer's worktree.
+- [ ] 7.2 `gate-trusts-agent`, third occurrence: a test that lists every file and database a gate or a reward reads, and fails if any is writable from an implementer worktree.
+- [ ] 7.3 Risk 4: `bind` fails when it compares zero files (today it skips `experiment.md` and compares nothing for a template adopter).
+- [ ] 7.4 Risk 5: `graph.build` refuses every runner not explicitly marked scripted or replay, not only the ones it recognises as agent CLIs.
+- [ ] 7.5 The gate's judge reads `higher_is_better` from the pre-registration (today `mean >= min_improvement` assumes higher is better; `ml_checks.stats` now requires the direction).

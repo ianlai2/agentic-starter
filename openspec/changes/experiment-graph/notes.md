@@ -18,6 +18,7 @@
 - [config] Review of 5bf57d8: nothing stopped `build` from wiring a real agent CLI before containment is vendored → `live_agents=True` is required for a runner with a `command`; `test_live_agent_runners_need_the_explicit_opt_in`.
 - [missing-test] Review of 5bf57d8: the "Proofs that checks fail" were run by hand once → `tests/mutants.toml` lists broken variants and `tests/test_mutants.py` runs each in a copy of the repo in CI, requiring its named test to fail (exit 1, not a collection error), and fails when a mutant no longer matches the code.
 - [spec-contradiction] Review at `7d28808` (fresh reviewer, same vendor), FAIL with one blocker: the scenario "Coordinator messages the verifier" said the action is refused as an edge violation, but the gate drops the send on the sending side and lets the rest through (as G3 and "Implementer before approval" say). The marked test only compared the `EDGES` dict, and the behavioural test, which asserts the drop, had no marker. The requirement's edge list also omitted proposer → finisher and job → finisher → the scenario and the requirement now say what the code does, and the marker is on `test_coordinator_cannot_reach_the_verifier`. Neither earlier defect reproduced. The same review found that "Edited vendored file" named no test, which governance would have reported as soon as 6.1 was ticked (seen: `scenario 'Edited vendored file' … names no test`) → marked on `test_graph_tree_matches_the_recorded_upstream_tree`.
+- [gate-trusts-agent] Steering's batch-4 review (11:28), defect 2, **open**: the gate runs the candidate's evaluation, and the evaluation path (scoring code and eval config) is writable by the implementer, so the implementer can change what its own score means → not fixed yet: task 7.1. This is the class's third occurrence, so it also needs the higher-layer check in task 7.2.
 
 ## Proofs that checks fail
 
@@ -129,3 +130,7 @@ result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experim
   - the user's call on a protected scorer, on `bind` versus pinning values at the human gate, and on clearing live agents per CLI and OS.
 - Watch out: the open risks above, and the candidate-metrics hole under "Decisions made while user away".
 
+## 2026-12-09 — Claude Code (Anthropic), after steering's batch-4 review
+- Done: nothing new in code. Defect 2 and the risks for this change are recorded as tasks 7.1–7.5; tasks 1–6 stay ticked.
+- Next: task 7.1 (protected scorer), then 7.2 (the inventory check), test-first. This change is not ready to merge until 7.1 and 7.2 are done.
+- Watch out: the gate still trusts an implementer-writable evaluation path; don't run it with real agents.
