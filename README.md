@@ -25,7 +25,22 @@ Codex and OpenCode install plugins from inside the app, so for those two the scr
 ./scripts/adopt.sh /path/to/project
 ```
 
-It copies the instruction files in, runs `openspec init` for every agent, and never overwrites a file that already exists.
+It copies the instruction files in, runs `openspec init` for every agent, and never overwrites a file that already exists. It adds no Python or other language-specific files.
+
+**ML projects** add the opt-in kit:
+
+```bash
+./scripts/adopt.sh --with-graph /path/to/project
+```
+
+This also installs:
+- `ml_checks/`: deterministic checks for leakage, data schemas, tensor shapes, run configs, metric regressions and determinism
+- the `verify-experiment` skill and its CLI (`python -m ml_checks.verify`)
+- `experiments/` (the map and `verify.toml`)
+- the `ml-experiment` OpenSpec schema, which requires a pre-registration (`experiment.md`) before tasks
+- the governance check (`scripts/governance.py`)
+
+The orchestrator (`graph/`) will come with it once the `experiment-graph` change lands.
 
 ## What's in here
 
@@ -38,8 +53,11 @@ It copies the instruction files in, runs `openspec init` for every agent, and ne
 | `openspec/specs/` | How the system behaves now |
 | `openspec/changes/<id>/` | Work in progress: proposal, design, spec deltas, `tasks.md`, plus `plan.md` and `notes.md` for handoffs |
 | `.agents/skills/openspec-*` | OpenSpec skills. Codex, OpenCode, Gemini CLI, Antigravity and Copilot all read `.agents/skills` |
-| `.claude/skills/openspec-*` | Symlinks to the same skills, for Claude Code |
-| `scripts/` | The per-computer installer and the script that adopts this setup into a project |
+| `.claude/skills/openspec-*` | Symlinks to the same skills, for Claude Code (copies on Windows, see Notes) |
+| `scripts/` | The per-computer installer, `adopt.sh`, and the governance checks (`governance.py`, `corrections.py`, `correction-classes.txt`) |
+| `kits/ml/` | The opt-in ML kit that `adopt.sh --with-graph` installs |
+| `skills/verify-experiment/` | The experiment verification skill (installed by `--with-graph`) |
+| `tests/`, `pyproject.toml`, `.github/` | This template's own tests and CI. Not copied into projects |
 
 The OpenSpec skills are project-scoped, so they're committed with the repo. Cloud agents (Jules, Claude Code on the web, Copilot's coding agent) get them without any setup.
 
@@ -92,6 +110,28 @@ npm install -g @fission-ai/openspec@latest
 
 Then run **Run and Snapshot** once.
 
+## Mistakes become checks
+
+When an agent's work has to be corrected, log it in the change's `notes.md`
+under `## Corrections` as `- [class] what happened → fix`, using a class from
+`scripts/correction-classes.txt`. The second time a class happens, turn it into
+a check: lint or a test, proven to fail on the real mistake. Then add a row to
+the rule → enforcement table in `AGENTS.md`. In this template (and in
+`--with-graph` projects), `scripts/governance.py` enforces this in CI.
+
+## Orchestrated mode and the trust ladder
+
+`graph/` (coming with the `experiment-graph` change) runs terminal coding
+agents through a fixed experiment lifecycle, with gates in code and a human
+gate before implementation. Use it only after the rungs below it are reliable:
+
+1. **One agent, by hand,** following the workflow above, until the
+   verification skill (`verify-experiment` for ML) passes end to end.
+2. **One agent with parallel helpers,** for independent tasks.
+3. **The graph,** once both of those run without surprises.
+
+It never merges, deploys or deletes; it stops at merge-ready.
+
 ## Keeping it current
 
 ```bash
@@ -106,6 +146,6 @@ openspec update
 
 ## Notes
 
-- **Windows:** `.claude/skills/` holds symlinks. Turn on `git config core.symlinks true` (it needs Developer Mode), or run `openspec init --tools claude --scope project` after cloning to regenerate them.
+- **Windows:** `.claude/skills/` holds symlinks, which a default Windows checkout turns into small text files that Claude Code can't load. `adopt.sh` detects this and copies the skills instead, and CI runs the adoption tests on Windows. In a checkout of this template itself, clone with `git -c core.symlinks=true clone …` (needs Developer Mode), or run `adopt.sh` on your checkout to repair the links.
 - **Telemetry:** OpenSpec sends anonymous usage stats; set `OPENSPEC_TELEMETRY=0` to turn them off. Superpowers' optional visual companion loads a logo; set `SUPERPOWERS_DISABLE_TELEMETRY=1` to stop that.
 - **Workflows:** this setup uses OpenSpec's core workflows plus `verify`. To add more (`new`, `continue`, `ff`, `bulk-archive`, `onboard`), run `openspec config profile`, then `openspec update`.

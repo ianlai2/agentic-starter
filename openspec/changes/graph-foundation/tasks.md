@@ -43,7 +43,7 @@ before it is checked. Push after each task.
 
 ## 6. Docs
 
-- [ ] 6.1 README: "Orchestrated mode and the trust ladder" (one agent until its verification skill passes end to end, then parallel helpers, then the graph), how to use `--with-graph`, and Windows notes. Test: `tests/test_docs.py` (every script flag and skill named in the README exists)
+- [x] 6.1 README: "Orchestrated mode and the trust ladder" (one agent until its verification skill passes end to end, then parallel helpers, then the graph), how to use `--with-graph`, and Windows notes. Test: `tests/test_docs.py` (every script flag and skill named in the README exists)
 
 ## 7. Verification and retro
 
