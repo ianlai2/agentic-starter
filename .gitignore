@@ -1,0 +1,11 @@
+# Superpowers git worktrees
+.worktrees/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+*.swp
