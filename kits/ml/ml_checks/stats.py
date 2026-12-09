@@ -192,7 +192,13 @@ def verdict(
         )
     if low <= 0:
         reasons.append(f"the {confidence:.0%} interval [{low:+.4f}, {high:+.4f}] includes 0")
-    if p > alpha:
+    if len(d) <= EXACT_UP_TO and 2.0 ** -len(d) > alpha:
+        reasons.append(
+            f"{len(d)} seeds are too small to test: the smallest p a sign-flip test can give"
+            f" is {2.0 ** -len(d):.4f} > alpha {alpha:g}, so p says nothing here. Run at least"
+            f" {math.ceil(math.log2(1 / alpha))} seeds; until then report the mean and interval"
+        )
+    elif p > alpha:
         reasons.append(f"not significant: one-sided p = {p:.4f} > alpha {alpha:g}")
     return Verdict(
         len(d), mean, low, high, p, float(min_improvement), alpha, confidence, tuple(reasons)

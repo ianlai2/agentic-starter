@@ -291,6 +291,13 @@ replace = "    if False:\n"
 test = "tests/kit/test_stats.py::test_differences_fail_closed"
 
 [[mutant]]
+name = "a 3-seed verdict reads as not significant"
+file = "kits/ml/ml_checks/stats.py"
+find = "    if len(d) <= EXACT_UP_TO and 2.0 ** -len(d) > alpha:"
+replace = "    if False:"
+test = "tests/kit/test_stats.py::test_verdict_at_three_seeds_says_n_is_too_small_to_test"
+
+[[mutant]]
 name = "a new directory beside a protected script is allowed"
 file = "experiment_graph/gates.py"
 find = "            new_dir = len(rest) > 1 and _fold(d + rest[0]) not in before"

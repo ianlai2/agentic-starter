@@ -169,6 +169,16 @@ def test_real_effect() -> None:
     assert v.n == 10
 
 
+def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
+    """With 3 seeds the smallest one-sided p is 1/8, so "not significant" would read as a
+    finding. The verdict reports the effect size and interval, and says n is too small."""
+    v = verdict([0.3, 0.2, 0.25], min_improvement=0.15)
+    assert not v.passed
+    assert v.n == 3 and v.mean == pytest.approx(0.25) and v.ci_low > 0
+    assert any("too small to test" in r and "at least 5" in r for r in v.reasons), v.reasons
+    assert not any(r.startswith("not significant") for r in v.reasons), v.reasons
+
+
 @pytest.mark.proves("assert_significant_improvement")
 @pytest.mark.scenario("Too few seeds")
 def test_too_few_seeds() -> None:
