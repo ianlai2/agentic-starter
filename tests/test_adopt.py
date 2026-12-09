@@ -263,8 +263,14 @@ def test_failed_init_restores_config_and_leaves_no_probe(
     assert not list(scratch_repo.glob(".adopt-symlink-probe*"))
 
 
-@pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md", ".gemini/settings.json"])
-def test_dangling_symlink_is_left_alone(scratch_repo: Path, tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    ["AGENTS.md", "CLAUDE.md", ".gemini/settings.json", ".gitignore", "openspec/config.yaml"],
+)
+@pytest.mark.scenario("Dangling symlink in the target")
+def test_dangling_symlink_stops_adopt_before_any_write(
+    scratch_repo: Path, tmp_path: Path, name: str
+) -> None:
     target = tmp_path / "outside" / "target.md"
     link = scratch_repo / name
     link.parent.mkdir(parents=True, exist_ok=True)
@@ -272,7 +278,23 @@ def test_dangling_symlink_is_left_alone(scratch_repo: Path, tmp_path: Path, name
         link.symlink_to(target)
     except OSError:
         pytest.skip("symlinks not available")
+    before = tracked_files(scratch_repo)
     result = run_adopt(scratch_repo)
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode != 0
+    assert name in result.stderr and "symlink" in result.stderr
     assert link.is_symlink()
     assert not target.exists(), f"adopt.sh wrote through the {name} symlink to {target}"
+    assert tracked_files(scratch_repo) == before, "adopt.sh wrote files before refusing"
+
+
+def test_symlinked_gitignore_is_refused(scratch_repo: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.gitignore"
+    outside.write_text("node_modules/\n")
+    try:
+        (scratch_repo / ".gitignore").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks not available")
+    result = run_adopt(scratch_repo)
+    assert result.returncode != 0
+    assert ".gitignore" in result.stderr
+    assert outside.read_text() == "node_modules/\n"

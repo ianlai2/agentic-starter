@@ -29,13 +29,18 @@ Running `adopt.sh --with-graph` SHALL add the ML check kit (`ml_checks/`), the e
 - **THEN** it prints that `graph/` arrives with the `experiment-graph` change and still installs the kit
 
 ### Requirement: Adoption never overwrites
-`adopt.sh`, with or without `--with-graph`, SHALL NOT modify any file that existed in the target before it ran, with two exceptions: it appends `.worktrees/` to `.gitignore`, and `openspec init` regenerates the OpenSpec-managed skill folders (`.agents/skills/openspec*`, `.claude/skills/openspec*`), which are generated files that `openspec update` also rewrites. If `adopt.sh` stops with an error, an existing `openspec/config.yaml` SHALL still be restored.
+`adopt.sh`, with or without `--with-graph`, SHALL NOT modify any file that existed in the target before it ran, with two exceptions: it appends `.worktrees/` to `.gitignore`, and `openspec init` regenerates the OpenSpec-managed skill folders (`.agents/skills/openspec*`, `.claude/skills/openspec*`), which are generated files that `openspec update` also rewrites. If `adopt.sh` stops with an error, an existing `openspec/config.yaml` SHALL still be restored. Before writing anything, `adopt.sh` SHALL refuse to run if a file it or `openspec init` touches is a symlink to a missing file, or if `.gitignore` is a symlink.
 
 #### Scenario: Existing files are preserved
 - **GIVEN** a repository with its own `AGENTS.md`, `experiments/README.md` and `ml_checks/__init__.py`
 - **WHEN** `adopt.sh --with-graph <repo>` runs
 - **THEN** each of those files is byte-for-byte unchanged
 - **AND** the output names each skipped file and the template path to merge from
+
+#### Scenario: Dangling symlink in the target
+- **GIVEN** a repository whose `AGENTS.md` is a symlink to a file that doesn't exist
+- **WHEN** `adopt.sh <repo>` runs
+- **THEN** it exits non-zero, names `AGENTS.md`, and writes nothing, inside or outside the repository
 
 #### Scenario: openspec init fails
 - **GIVEN** a repository with its own `openspec/config.yaml`, and an `openspec init` that rewrites it and then fails

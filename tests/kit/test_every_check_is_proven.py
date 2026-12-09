@@ -38,12 +38,25 @@ def _names_used(node: ast.AST) -> set[str]:
     }
 
 
+def _bound_from(test: ast.FunctionDef, check: str) -> set[str]:
+    """Names assigned from a call to ``check``, e.g. ``guard = fit_guard(...)``."""
+    return {
+        t.id
+        for n in ast.walk(test)
+        if isinstance(n, ast.Assign)
+        and isinstance(n.value, ast.Call)
+        and check in _names_used(n.value.func)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
 def _scan(source: str) -> tuple[set[str], list[str]]:
     """Checks proven in ``source``, and markers whose test is hollow.
 
     A marked test must use the check, by naming it or by calling a module-level
     helper that does (e.g. a function decorated with ``@shapecheck``), and must
-    expect a failure with ``pytest.raises``.
+    call it, or an object it returned, inside a ``with pytest.raises(...)`` block.
     """
     tree = ast.parse(source)
     helpers = {
@@ -59,16 +72,28 @@ def _scan(source: str) -> tuple[set[str], list[str]]:
         used = _names_used(node)
         for helper in used & set(helpers):
             used |= helpers[helper]
+        expected: set[str] = set()  # names used inside `with pytest.raises(...)` blocks
+        for block in ast.walk(node):
+            if isinstance(block, ast.With) and any(
+                isinstance(item.context_expr, ast.Call)
+                and isinstance(item.context_expr.func, ast.Attribute)
+                and item.context_expr.func.attr == "raises"
+                for item in block.items
+            ):
+                for stmt in block.body:
+                    expected |= _names_used(stmt)
+        for helper in expected & set(helpers):
+            expected |= helpers[helper]
         for decorator in node.decorator_list:
             target = _proves_target(decorator)
             if target is None:
                 continue
             if target not in used:
                 hollow.append(f"{node.name} is marked proves({target!r}) but never uses {target}")
-            elif "raises" not in used:
+            elif target not in expected and not (_bound_from(node, target) & expected):
                 hollow.append(
-                    f"{node.name} is marked proves({target!r}) but never expects a failure "
-                    "(use pytest.raises(CheckFailed))"
+                    f"{node.name} is marked proves({target!r}) but never expects it to fail "
+                    "(call it inside `with pytest.raises(CheckFailed):`)"
                 )
             else:
                 proven.add(target)
@@ -131,14 +156,20 @@ def test_meta_test_reports_a_hollow_marker() -> None:
         "@pytest.mark.proves('shapecheck')\n"
         "def test_c():\n    with pytest.raises(E):\n        helper()\n\n"
         "@pytest.mark.proves('assert_z')\n"
-        "def test_d():\n    assert_z(good_input)\n"
+        "def test_d():\n    assert_z(good_input)\n\n"
+        "@pytest.mark.proves('assert_w')\n"
+        "def test_e():\n    assert_w(1)\n    with pytest.raises(KeyError):\n        d['k']\n\n"
+        "@pytest.mark.proves('guard')\n"
+        "def test_f():\n    g = guard(est)\n    with pytest.raises(E):\n        g.fit(X)\n"
     )
     proven, hollow = _scan(source)
-    assert proven == {"assert_y", "shapecheck"}
+    assert proven == {"assert_y", "shapecheck", "guard"}
     assert hollow == [
         "test_a is marked proves('assert_x') but never uses assert_x",
-        "test_d is marked proves('assert_z') but never expects a failure "
-        "(use pytest.raises(CheckFailed))",
+        "test_d is marked proves('assert_z') but never expects it to fail "
+        "(call it inside `with pytest.raises(CheckFailed):`)",
+        "test_e is marked proves('assert_w') but never expects it to fail "
+        "(call it inside `with pytest.raises(CheckFailed):`)",
     ]
 
 

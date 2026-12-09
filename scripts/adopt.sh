@@ -43,6 +43,26 @@ done
 TARGET="$(cd "$TARGET" && pwd)"
 TOOLS="claude,codex,opencode,gemini,antigravity,github-copilot,agents"
 
+# Refuse before writing anything if a file adopt (or openspec init) touches is a
+# symlink to a missing file: writing through it would create a file outside the
+# project. .gitignore is appended to, so any symlink there is refused.
+unsafe=()
+for rel in AGENTS.md CLAUDE.md .gitignore .gemini/settings.json \
+  scripts/correction-classes.txt openspec/config.yaml; do
+  path="$TARGET/$rel"
+  if [[ -L "$path" && ! -e "$path" ]]; then
+    unsafe+=("$rel is a symlink to a missing file")
+  elif [[ "$rel" == .gitignore && -L "$path" ]]; then
+    unsafe+=(".gitignore is a symlink, and adopt.sh appends to it")
+  fi
+done
+if [[ ${#unsafe[@]} -gt 0 ]]; then
+  printf 'adopt.sh: refusing to run, nothing was changed:\n' >&2
+  printf '  - %s\n' "${unsafe[@]}" >&2
+  echo "Replace the symlink with a regular file (or remove it), then run adopt.sh again." >&2
+  exit 1
+fi
+
 command -v openspec >/dev/null || { echo "openspec not found: run scripts/install-superpowers.sh first"; exit 1; }
 export OPENSPEC_TELEMETRY="${OPENSPEC_TELEMETRY:-0}"
 
