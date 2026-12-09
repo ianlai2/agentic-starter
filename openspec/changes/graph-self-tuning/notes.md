@@ -13,6 +13,8 @@
 
 ## Proofs that checks fail
 
+- Twice rule, [wrong-command] (the first was experiment-graph's job running the system `python`): `test_no_conflict_markers_are_committed` scans every tracked file for conflict-marker lines and names the fix. On the commit with the markers in `tests/mutants.toml` (seen before the fix by `git grep`: lines 63 and 103), it fails: `AssertionError: merge-conflict markers at ['tests/mutants.toml:63', 'tests/mutants.toml:103']: finish the merge or rebase (git status says which), resolve each file, and check it parses before committing`; `test_the_conflict_lint_catches_the_committed_mistake` keeps that mistake as a fixture. Row added to AGENTS.md.
+
 - Each review fix has a mutant in `tests/mutants.toml`, re-proven in CI by `tests/test_mutants.py`: counting only finished runs, rewarding ablation runs, dropping the always-present normal arm, allowing a second plan, and comparing vendors verbatim. Each mutant makes its named test fail (`14 passed` for the harness, 5 of them this change's).
 
 - `test_unreached_verifier_is_a_failed_gate`, with a finished run counted as passed unless its gate said `fail`: `FAILED tests/graph/test_metrics.py::test_unreached_verifier_is_a_failed_gate` (a leaky run that never reached the verifier would count as a pass).
