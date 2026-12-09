@@ -4,7 +4,7 @@ Steps, in order (the verify-experiment skill walks an agent through them):
 
 * ``doctor``          environment and config checks; names the fix for each problem
 * ``launch``          the smoke command, bounded by ``launch_timeout`` seconds
-* ``drive``           the eval command once per seed (at least 3), plus the
+* ``drive``           the eval command once per seed (at least 5, none repeated), plus the
                       optional ``baseline`` command on the same seeds
 * ``evidence``        writes ``experiments/runs/<code_sha>/evidence.json``
 * ``check-evidence``  is this evidence still valid at the current HEAD?
@@ -79,7 +79,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-MIN_SEEDS = 3
+MIN_SEEDS = 5  # never fewer, whatever the test and alpha (user-approved floor)
 STEPS = ("doctor", "launch", "drive", "evidence", "check-evidence", "cleanup")
 RUNS_DIR = "experiments/runs"
 # Only the files verify itself writes are exempt from "the code changed" checks.
@@ -341,7 +341,17 @@ def _summary(per_seed: dict[str, dict[str, float]]) -> dict[str, dict[str, float
     return out
 
 
+def repeated_seeds(seeds: list[int]) -> list[int]:
+    """Seeds listed more than once: each seed is one pair, so a repeat would count twice."""
+    return sorted({s for s in seeds if seeds.count(s) > 1})
+
+
 def _require_seeds(settings: Settings) -> None:
+    for seed in repeated_seeds(settings.seeds):
+        raise VerifyError(
+            f"{CONFIG_PATH}: seed {seed} is listed more than once; each seed is one paired run,"
+            " so list every seed once"
+        )
     if len(set(settings.seeds)) < MIN_SEEDS:
         raise VerifyError(
             f"{CONFIG_PATH} lists {len(set(settings.seeds))} distinct seeds; "
@@ -540,6 +550,7 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     if not isinstance(seeds, list) or any(type(s) is not int for s in seeds):
         problems.append(f"seeds must be a list of integers, got {seeds!r}")
         seeds = [s for s in seeds if type(s) is int] if isinstance(seeds, list) else []
+    problems += [f"seed {s} is listed more than once" for s in repeated_seeds(seeds)]
     if seeds and len(set(seeds)) < MIN_SEEDS:
         problems.append(f"only {len(set(seeds))} seeds; at least {MIN_SEEDS} required")
     per_seed = (data.get("metrics") or {}).get("per_seed") or {}

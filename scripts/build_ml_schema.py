@@ -36,7 +36,7 @@ PREREGISTRATION = """  - id: preregistration
       - **Baseline**: what you compare against, run on the same seeds and data.
       - **Success threshold**: the minimum improvement over the baseline that
         counts as success, and the statistical test used to judge it.
-      - **Seeds**: at least 3, listed.
+      - **Seeds**: at least 5, each listed once.
       - **Compute budget**: GPU-hours or wall-clock limit; stop when reached.
       - **Data**: dataset version or hash, and how train/validation/test are split.
       - **Leakage risks**: what could leak and which ml_checks guard it.

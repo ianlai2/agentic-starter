@@ -6,30 +6,35 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 ## ADDED Requirements
 
 ### Requirement: Verify-experiment steps
-`python -m ml_checks.verify` SHALL provide the steps `doctor`, `launch`, `drive`, `evidence` and `cleanup`, configured by `experiments/verify.toml`, and the `verify-experiment` skill SHALL instruct agents to run them in that order.
+`python -m ml_checks.verify` SHALL provide the steps `doctor`, `launch`, `drive`, `evidence` and `cleanup`, configured by `experiments/verify.toml`, and the `verify-experiment` skill SHALL instruct agents to run them in that order. `doctor` and `drive` SHALL refuse fewer than 5 distinct seeds and any seed listed more than once, and evidence validation SHALL refuse the same.
 
 #### Scenario: Doctor names the fix
 - **GIVEN** a working tree with uncommitted changes
 - **WHEN** `doctor` runs
 - **THEN** it exits non-zero and tells the user to commit or stash before verifying
 
-#### Scenario: Drive needs at least three seeds
-- **GIVEN** `verify.toml` lists two seeds
+#### Scenario: Drive needs at least five seeds
+- **GIVEN** `verify.toml` lists four seeds
 - **WHEN** `drive` runs
-- **THEN** it exits non-zero and says at least 3 seeds are required
+- **THEN** it exits non-zero and says at least 5 seeds are required
+
+#### Scenario: A repeated seed is refused
+- **GIVEN** `verify.toml` lists seeds 0, 1, 2, 3, 4 and 4
+- **WHEN** `doctor` or `drive` runs
+- **THEN** it exits non-zero and says seed 4 is listed more than once
 
 ### Requirement: Evidence record
 `evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. The data hash SHALL be taken by `drive`, before the runs. `evidence` SHALL refuse to write if any field is missing, if `data` lists nothing, if any metric is not a finite number, if an eval metric is identical across all seeds, or if the data's hash changed since `drive`.
 
 #### Scenario: Complete evidence
-- **GIVEN** a clean tree at commit `abc123` and a successful `drive` over 3 seeds
+- **GIVEN** a clean tree at commit `abc123` and a successful `drive` over 5 seeds
 - **WHEN** `evidence` runs
 - **THEN** `experiments/runs/abc123/evidence.json` exists, validates against the evidence schema and has `code_sha` equal to `abc123`
 
 #### Scenario: Baseline recorded on the same seeds
-- **GIVEN** `verify.toml` defines a `baseline` command and seeds 0, 1 and 2
+- **GIVEN** `verify.toml` defines a `baseline` command and seeds 0 to 4
 - **WHEN** `drive` and then `evidence` run
-- **THEN** the evidence holds baseline metrics for seeds 0, 1 and 2, paired with the candidate's
+- **THEN** the evidence holds baseline metrics for seeds 0 to 4, paired with the candidate's
 
 ### Requirement: Evidence stays valid only while the code is unchanged
 Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing except verify's own output files (`experiments/runs/<code_sha>/{drive,evidence,seed-N,baseline-seed-N}.json`) and the working tree has no other uncommitted changes. Any other file under `experiments/runs/` counts as code. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked. It SHALL also refuse evidence whose per-seed metrics differ from the committed `seed-N.json` files, whose summary differs from the per-seed values, or whose run folder differs from the committed copy. Config values under keys that look secret (token, secret, password, api key, credential, private key) SHALL be written to evidence as `<redacted>`.

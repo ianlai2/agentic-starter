@@ -14,7 +14,7 @@ running or reporting anything.
 
 - Pre-register before you build: `experiment.md` comes first, and the OpenSpec
   `ml-experiment` schema won't produce tasks without it.
-- At least 3 seeds, and the baseline on the same seeds.
+- At least 5 seeds, none listed twice, and the baseline on the same seeds.
 - A result exists only if it has an `evidence.json`. Verify with the
   `verify-experiment` skill.
 - Evidence is tied to `code_sha`. Any code change afterwards means repeating

@@ -40,6 +40,9 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+SEEDS = [0, 1, 2, 3, 4]
+
+
 def _toml(
     seeds: list[int],
     baseline: bool = True,
@@ -77,7 +80,7 @@ def project(scratch_repo: Path) -> Path:
     (scratch_repo / "configs").mkdir()
     (scratch_repo / "configs" / "run.toml").write_text("learning_rate = 0.1\n")
     (scratch_repo / "experiments").mkdir()
-    (scratch_repo / "experiments" / "verify.toml").write_text(_toml([0, 1, 2]))
+    (scratch_repo / "experiments" / "verify.toml").write_text(_toml(SEEDS))
     _git(scratch_repo, "add", "-A")
     _git(scratch_repo, "commit", "-qm", "toy project")
     return scratch_repo
@@ -116,12 +119,12 @@ def test_doctor_names_the_fix_for_a_dirty_tree(project: Path) -> None:
     assert "commit or stash" in result.stdout + result.stderr
 
 
-def test_doctor_requires_three_seeds(project: Path) -> None:
-    (project / "experiments" / "verify.toml").write_text(_toml([0, 1]))
-    _git(project, "commit", "-qam", "two seeds")
+def test_doctor_requires_five_seeds(project: Path) -> None:
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 1, 2, 3]))
+    _git(project, "commit", "-qam", "four seeds")
     result = verify(project, "doctor")
     assert result.returncode == 1
-    assert "at least 3 seeds" in result.stdout + result.stderr
+    assert "at least 5 seeds" in result.stdout + result.stderr
 
 
 def test_doctor_reports_missing_data(project: Path) -> None:
@@ -143,7 +146,7 @@ def test_launch_runs_the_smoke_command(project: Path) -> None:
 
 @pytest.mark.scenario("Smoke run hangs")
 def test_launch_times_out(project: Path) -> None:
-    (project / "experiments" / "verify.toml").write_text(_toml([0, 1, 2], timeout=1, smoke="hang"))
+    (project / "experiments" / "verify.toml").write_text(_toml(SEEDS, timeout=1, smoke="hang"))
     _git(project, "commit", "-qam", "hang")
     result = verify(project, "launch")
     assert result.returncode == 1
@@ -153,13 +156,13 @@ def test_launch_times_out(project: Path) -> None:
 # --- drive + evidence ----------------------------------------------------------
 
 
-@pytest.mark.scenario("Drive needs at least three seeds")
-def test_drive_rejects_two_seeds(project: Path) -> None:
-    (project / "experiments" / "verify.toml").write_text(_toml([0, 1]))
-    _git(project, "commit", "-qam", "two seeds")
+@pytest.mark.scenario("Drive needs at least five seeds")
+def test_drive_rejects_four_seeds(project: Path) -> None:
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 1, 2, 3]))
+    _git(project, "commit", "-qam", "four seeds")
     result = verify(project, "drive")
     assert result.returncode == 1
-    assert "at least 3 seeds" in result.stdout + result.stderr
+    assert "at least 5 seeds" in result.stdout + result.stderr
 
 
 @pytest.mark.scenario("Complete evidence")
@@ -171,10 +174,10 @@ def test_full_run_writes_complete_evidence(project: Path) -> None:
     sha = _git(project, "rev-parse", "HEAD")
     assert ev["schema_version"] == 1
     assert ev["code_sha"] == sha
-    assert ev["seeds"] == [0, 1, 2]
-    assert set(ev["metrics"]["per_seed"]) == {"0", "1", "2"}
+    assert ev["seeds"] == SEEDS
+    assert set(ev["metrics"]["per_seed"]) == {str(s) for s in SEEDS}
     summary = ev["metrics"]["summary"]["accuracy"]
-    assert summary["mean"] == pytest.approx(0.851)
+    assert summary["mean"] == pytest.approx(0.85 + sum(SEEDS) / len(SEEDS) * 0.001)
     assert summary["std"] > 0
     assert ev["config"] == {"learning_rate": 0.1}
     assert len(ev["data_hash"]) == 64
@@ -188,7 +191,7 @@ def test_baseline_is_paired_by_seed(project: Path) -> None:
     for step in ["drive", "evidence"]:
         assert verify(project, step).returncode == 0
     base = _evidence(project)["baseline"]["per_seed"]
-    assert set(base) == {"0", "1", "2"}
+    assert set(base) == {str(s) for s in SEEDS}
     assert base["1"]["accuracy"] == pytest.approx(0.801)
 
 
@@ -441,7 +444,7 @@ def test_change_under_experiments_outside_runs_is_refused(project: Path) -> None
     code_sha = _commit_evidence(project)
     toml = (project / "experiments" / "verify.toml").read_text()
     (project / "experiments" / "verify.toml").write_text(
-        toml.replace("seeds = [0, 1, 2]", "seeds = [3, 4, 5]")
+        toml.replace(f"seeds = {SEEDS}", f"seeds = {[s + 1 for s in SEEDS]}")
     )
     _git(project, "commit", "-qam", "different seeds")
     result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
@@ -449,12 +452,22 @@ def test_change_under_experiments_outside_runs_is_refused(project: Path) -> None
     assert "experiments/verify.toml" in result.stdout + result.stderr
 
 
-def test_duplicate_seeds_do_not_count(project: Path) -> None:
-    (project / "experiments" / "verify.toml").write_text(_toml([0, 0, 1]))
+@pytest.mark.scenario("A repeated seed is refused")
+@pytest.mark.parametrize("step", ["doctor", "drive"])
+def test_a_repeated_seed_is_refused(project: Path, step: str) -> None:
+    # Six entries, five distinct: enough seeds, but seed 4 would be paired twice.
+    (project / "experiments" / "verify.toml").write_text(_toml([0, 1, 2, 3, 4, 4]))
     _git(project, "commit", "-qam", "repeated seed")
-    result = verify(project, "drive")
+    result = verify(project, step)
     assert result.returncode == 1
-    assert "3 seeds" in result.stdout + result.stderr
+    assert "seed 4 is listed more than once" in result.stdout + result.stderr
+
+
+def test_evidence_with_a_repeated_seed_is_refused() -> None:
+    data = _valid_evidence()
+    data["seeds"] = [*SEEDS, SEEDS[-1]]
+    problems = verify_mod.validate_evidence(data)
+    assert any("listed more than once" in p for p in problems), problems
 
 
 # --- steering code review at 3f759b1 -------------------------------------------------
@@ -552,7 +565,7 @@ def test_timeout_kills_grandchildren_holding_the_output(project: Path) -> None:
         "time.sleep(40)\n"
     )
     py = Path(sys.executable).as_posix()
-    toml = _toml([0, 1, 2], timeout=1).replace(f"{py} train.py mode=smoke", f"{py} spawn.py")
+    toml = _toml(SEEDS, timeout=1).replace(f"{py} train.py mode=smoke", f"{py} spawn.py")
     (project / "experiments" / "verify.toml").write_text(toml)
     _git(project, "add", "-A")
     _git(project, "commit", "-qm", "spawner")
@@ -580,6 +593,27 @@ def test_secret_looking_config_values_are_redacted(project: Path) -> None:
     assert config["api_token"] == config["db"]["password"] == "<redacted>"
 
 
+def _valid_evidence() -> dict[str, object]:
+    per_seed = {str(s): {"accuracy": 0.8 + s / 100} for s in SEEDS}
+    return {
+        "schema_version": 1,
+        "code_sha": "a" * 40,
+        "seeds": list(SEEDS),
+        "metrics": {
+            "per_seed": per_seed,
+            "summary": verify_mod._summary(per_seed),
+        },
+        "config": {"x": 1},
+        "data_hash": "b" * 64,
+        "commands": {"eval": "e"},
+        "versions": {"python": "3.12", "packages": {"numpy": "2.0"}},
+    }
+
+
+def test_the_valid_evidence_fixture_is_valid() -> None:
+    assert verify_mod.validate_evidence(_valid_evidence()) == []
+
+
 @pytest.mark.parametrize(
     ("edit", "expect"),
     [
@@ -594,19 +628,7 @@ def test_validation_rejects_partial_evidence(edit, expect: str) -> None:  # type
     sys.path.insert(0, str(KIT))
     from ml_checks.verify import validate_evidence
 
-    data = {
-        "schema_version": 1,
-        "code_sha": "a" * 40,
-        "seeds": [0, 1, 2],
-        "metrics": {
-            "per_seed": {str(s): {"accuracy": 0.8 + s / 100} for s in range(3)},
-            "summary": {},
-        },
-        "config": {"x": 1},
-        "data_hash": "b" * 64,
-        "commands": {"eval": "e"},
-        "versions": {"python": "3.12", "packages": {"numpy": "2.0"}},
-    }
+    data = _valid_evidence()
     edit(data)
     problems = validate_evidence(data)
     assert any(expect in p for p in problems), problems
@@ -622,7 +644,7 @@ def test_paths_with_spaces_reach_the_command_intact(scratch_repo: Path, tmp_path
     (spaced / "configs").mkdir()
     (spaced / "configs" / "run.toml").write_text("lr = 1\n")
     (spaced / "experiments").mkdir()
-    (spaced / "experiments" / "verify.toml").write_text(_toml([0, 1, 2]))
+    (spaced / "experiments" / "verify.toml").write_text(_toml(SEEDS))
     _git(spaced, "add", "-A")
     _git(spaced, "commit", "-qm", "spaced")
     result = verify(spaced, "--root", str(spaced), "drive")
@@ -809,7 +831,7 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
             "time.sleep(60)\n"
         )
         py = Path(sys.executable).as_posix()
-        toml = _toml([0, 1, 2]).replace(f"{py} train.py mode=smoke", f"{py} sleeper.py")
+        toml = _toml(SEEDS).replace(f"{py} train.py mode=smoke", f"{py} sleeper.py")
         (project / "experiments" / "verify.toml").write_text(toml)
         (project / ".gitignore").write_text("child.pid\n")
         _git(project, "add", "-A")
@@ -882,7 +904,7 @@ def test_preregistration_in_the_same_commit_as_the_code_is_refused(scratch_repo:
     (scratch_repo / "configs").mkdir()
     (scratch_repo / "configs" / "run.toml").write_text("learning_rate = 0.1\n")
     (scratch_repo / "experiments").mkdir()
-    (scratch_repo / "experiments" / "verify.toml").write_text(_toml([0, 1, 2]))
+    (scratch_repo / "experiments" / "verify.toml").write_text(_toml(SEEDS))
     _git(scratch_repo, "add", "-A")
     _git(scratch_repo, "commit", "-qm", "code and pre-registration together")
     code_sha = _commit_evidence(scratch_repo)

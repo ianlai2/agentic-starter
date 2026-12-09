@@ -18,7 +18,7 @@ Run them in this order from the repository root. Stop at the first failure,
 fix what it names, and start again from `doctor`.
 
 1. **Doctor:** `python -m ml_checks.verify doctor`
-   Checks a clean tree, at least 3 seeds, data and config present, packages
+   Checks a clean tree, at least 5 seeds (none repeated), data and config present, packages
    installed. Each problem comes with its fix.
 2. **Launch:** `python -m ml_checks.verify launch`
    Runs the smoke command (a tiny-budget training run) with a timeout. If it

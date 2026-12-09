@@ -12,7 +12,7 @@ smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"
 # Optional: same seeds, paired with eval for the verifier's comparison.
 baseline = "python train.py --baseline --seed {seed} --out {out}"
-seeds = [0, 1, 2]
+seeds = [0, 1, 2, 3, 4]
 launch_timeout = 120     # seconds for the smoke run
 run_timeout = 3600       # seconds per eval/baseline seed
 data = ["data/"]          # files or folders hashed into the evidence
