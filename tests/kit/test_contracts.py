@@ -46,6 +46,20 @@ def test_unexpected_column_is_rejected() -> None:
         assert_schema(df, _schema())
 
 
+@pytest.mark.proves("assert_schema")
+def test_unexpected_column_is_rejected_even_if_the_schema_is_not_strict() -> None:
+    import pandera.pandas as pa
+
+    from ml_checks.schema import assert_schema
+
+    loose = pa.DataFrameSchema({"age": pa.Column(int), "label": pa.Column(int)})
+    df = pd.DataFrame({"age": [30], "label": [1], "leaky_target_copy": [1]})
+    with pytest.raises(CheckFailed, match="leaky_target_copy"):
+        assert_schema(df, loose)
+    assert_schema(df, loose, strict=False)  # opt out explicitly
+    assert loose.strict is False  # the caller's schema is not modified
+
+
 def test_valid_frame_passes() -> None:
     from ml_checks.schema import assert_schema
 

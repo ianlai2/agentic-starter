@@ -110,6 +110,11 @@ def assert_deterministic(
     # Deep-copy each output: a function that returns a shared buffer it writes in
     # place would otherwise be compared with itself and always pass.
     first = copy.deepcopy(fn(seed))
+    if first is None:
+        raise CheckFailed(
+            "assert_deterministic: fn returned None, so there is nothing to compare. "
+            "Return the outputs (metrics, predictions, weights) you want to be reproducible"
+        )
     for run in range(1, runs):
         found = _first_difference(first, copy.deepcopy(fn(seed)), "$", atol, rtol)
         if found:

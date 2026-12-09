@@ -64,6 +64,12 @@ def assert_no_row_overlap(
     """Fail if a test row also appears in train: identical rows, or equal ``key`` columns."""
     _require_test_rows(len(test), "assert_no_row_overlap")
     cols = key or list(test.columns)
+    missing = [c for c in cols if c not in train.columns or c not in test.columns]
+    if missing:
+        raise CheckFailed(
+            f"assert_no_row_overlap: key columns {missing} are not in both frames, so rows "
+            "can't be compared. Check the column names"
+        )
     merged = test[cols].merge(train[cols].drop_duplicates(), on=cols, how="inner")
     if len(merged):
         where = f"on key columns {cols}" if key else "as identical rows"
@@ -226,6 +232,11 @@ def assert_fit_excludes(guarded: GuardedEstimator, test_ids: Iterable[Any]) -> N
 
     Fails if it was never fitted through the guard: then nothing was checked.
     """
+    if not isinstance(guarded, GuardedEstimator):
+        raise TypeError(
+            f"assert_fit_excludes needs the wrapper fit_guard returned, got "
+            f"{type(guarded).__name__}. Wrap the estimator with fit_guard and fit the wrapper"
+        )
     expected = set(np.asarray(list(test_ids)).tolist())
     _require_test_rows(len(expected), "assert_fit_excludes")
     if not guarded.fitted:

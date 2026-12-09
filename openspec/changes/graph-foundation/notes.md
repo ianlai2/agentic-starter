@@ -36,6 +36,7 @@
 - [masked-failure] `fit_guard`/`assert_fit_excludes` accepted an empty test set; a `reset_index(drop=True)` before the fit hid test rows behind fresh labels; `assert_deterministic` compared a shared output buffer with itself (steering code review at 3f759b1, defects 1–3) → non-empty test set required; a fresh 0..n-1 index without `ids=` is refused unless it already overlaps; outputs deep-copied
 - [masked-failure] Everything under `experiments/runs/` was exempt from the dirty check and the diff, so a helper script kept there could change after evidence; an eval command without `{seed}` gave identical runs that counted as 3 seeds (steering code review, defects 4–5) → only verify's own output files are exempt; `{seed}` required in eval and baseline; eval metrics identical across all seeds are refused
 - [masked-failure] The rule → enforcement table parser silently dropped indented rows and rows without exactly 5 cells (and stopped at the first non-table line); only the exact `## Corrections` heading in `notes.md` was read, so `### Corrections` or corrections in `tasks.md`/`design.md` escaped the twice rule; a bare file in "Proven by" and scenarios at other heading levels passed (steering code review, defects 6–7, risks 22–23) → every table-looking line must parse; any "Correction…" heading in `notes.md` is read and one in another change file is an error; "Proven by" needs `path::test`; `##`–`######` scenarios count
+- [masked-failure] On empty or unparseable input, five checks passed or crashed instead of failing: a key column missing from the frames (pandas `KeyError`), a raw estimator passed to `assert_fit_excludes` (`AttributeError`), a function returning `None` to `assert_deterministic` (passed), a zero-row frame to `assert_schema` (passed), and a non-object evidence file (`AttributeError`); also a non-strict schema let a leaked target column through (steering code review: the pattern behind defects 1–7, and risk 17) → each fails with a named error; `assert_schema` is strict by default and refuses an empty frame; a meta-test requires an empty and an unparseable case for every check and parser
 
 ## Proofs that checks fail
 
@@ -64,6 +65,7 @@
 - Steering defects 1–3 (9.1): before the fixes, `test_guard_needs_a_test_set`, `test_after_the_fact_check_needs_a_test_set`, `test_reset_index_cannot_hide_test_rows` and `test_shared_output_buffer_is_not_compared_with_itself` failed (`4 failed, 23 passed`). Pass after.
 - Steering defects 4–5 (9.2): before the fixes, `test_code_under_runs_changed_after_evidence_is_refused`, `test_eval_command_must_use_the_seed` and `test_identical_metrics_across_seeds_are_refused` failed (`3 failed, 33 passed`). Pass after.
 - Steering defects 6–7 and risks 22–23 (9.3): before the fixes, the 10 new parser tests failed (`10 failed, 20 passed` across `test_corrections.py` and `test_governance.py`), then `test_proven_by_must_name_a_test` and `test_scenarios_at_any_heading_level_count` (`2 failed`). Pass after.
+- Empty/unparseable meta-test (9.4): on first run, `tests/test_empty_and_unparseable.py` gave `5 failed, 25 passed`, one per case above. With the old `schema.py` restored, `test_unexpected_column_is_rejected_even_if_the_schema_is_not_strict` and the `assert_schema:empty` case fail; they pass with the fix. `test_meta_reports_a_subject_without_cases` shows a check with no cases is reported.
 
 ## Decisions made while user away
 
@@ -82,6 +84,7 @@
 - Documented rather than built (8.6): the smoke timeout doesn't kill grandchild processes (a process-group kill is POSIX-only and the kit isn't tested on Windows), mixed-type group ids (`"1"` vs `1`), and nested config sections that aren't `RunConfig` subclasses.
 - `check-evidence` re-hashes the data by default and fails if the data isn't there. CI usually doesn't have a gitignored dataset, so `--skip-data-hash` exists and prints that the hash wasn't checked. Failing closed by default, with an explicit opt-out, was the conservative choice.
 - Eval metrics identical across every seed are refused (steering defect 5). The cost is that a legitimately constant metric, such as the test-set size, can't go in the metrics file; the verify docstring says so.
+- `assert_schema` is strict by default (steering risk 17): extra columns fail unless the caller passes `strict=False`. The caller's schema object is not modified. It also refuses a zero-row frame.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Verification against the spec deltas (7.2, revised after the review)

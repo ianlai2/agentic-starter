@@ -412,6 +412,8 @@ def _identical_across_seeds(per_seed: dict[str, Any], what: str) -> list[str]:
 
 
 def validate_evidence(data: dict[str, Any]) -> list[str]:
+    if not isinstance(data, dict):
+        return [f"evidence is not a JSON object (got {type(data).__name__})"]
     problems = [f"missing field {f}" for f in EVIDENCE_FIELDS if data.get(f) in (None, "", [], {})]
     code_sha = data.get("code_sha")
     if code_sha and not COMMIT_ID.fullmatch(str(code_sha)):
@@ -444,7 +446,12 @@ def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> d
     """
     if not path.is_file():
         raise VerifyError(f"{path} not found")
-    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as err:
+        raise VerifyError(
+            f"{path} is not valid JSON ({err}); don't edit evidence by hand"
+        ) from None
     problems = validate_evidence(data)
     if problems:
         raise VerifyError(f"{path}: " + "; ".join(problems))
