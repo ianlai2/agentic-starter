@@ -59,6 +59,6 @@ before it is checked. Push after each task.
 - [x] 8.3 Evidence validity: `--no-renames`; check-evidence refuses a dirty tree outside `experiments/runs/`; `code_sha` must be 40 hex and match its directory; non-finite metrics refused; empty `data` flagged by doctor; missing data path is a `VerifyError`
 - [x] 8.4 Cleanup refuses `.git` and git-tracked paths; symlink-escape test
 - [x] 8.5 `adopt.sh`: one EXIT trap restores `openspec/config.yaml` and removes the symlink probe on failure; test with a failing fake `openspec`; spec names the regenerated `openspec-*` skill folders as the second exemption
-- [ ] 8.6 Proven-by meta-test also fails on a public check missing from `CHECKS`; document the remaining can't-detect cases (grandchild processes on timeout, mixed-type group ids, nested config models)
+- [x] 8.6 Proven-by meta-test also fails on a public check missing from `CHECKS`; document the remaining can't-detect cases (grandchild processes on timeout, mixed-type group ids, nested config models)
 - [ ] 8.7 Log corrections, run governance, revise the 7.2 notes, and get a fresh review at the new head
 

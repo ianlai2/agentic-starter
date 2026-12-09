@@ -3,6 +3,9 @@
 Subclass ``RunConfig`` and load with ``load_config(path, YourConfig)`` from TOML
 or JSON. Configs are frozen, so a run can't change its own settings midway.
 
+Nested sections must subclass ``RunConfig`` too: a section that is a plain
+pydantic ``BaseModel`` accepts unknown keys, so a typo inside it passes.
+
 Can't detect: a key that's spelled right but set to the wrong value.
 """
 

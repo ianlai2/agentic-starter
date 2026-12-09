@@ -16,8 +16,16 @@ to ``{out}``.
 
 Evidence records ``code_sha``, the commit the runs were made from. Committing
 the evidence moves HEAD, so evidence stays valid at a later HEAD only while
-``git diff --name-only <code_sha>..HEAD`` touches nothing outside
-``experiments/runs/``.
+``git diff --no-renames --name-only <code_sha>..HEAD`` touches nothing outside
+``experiments/runs/`` and the working tree has no uncommitted changes outside it.
+
+Can't detect or prevent:
+
+* a smoke command that starts background processes: the timeout stops the
+  command itself, and a grandchild that keeps its output open can delay the
+  timeout report until it exits
+* commands are split with POSIX shell rules (``shlex``), so on Windows write
+  paths in ``verify.toml`` with forward slashes
 
 Verification proves the run is reproducible and recorded. It doesn't judge
 whether the result is good: that's the verifier's job, against the

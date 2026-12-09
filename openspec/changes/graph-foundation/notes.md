@@ -25,6 +25,7 @@
 - [config] `cleanup` could be configured to delete `.git` or tracked source (review at d3ee6dd) → cleanup refuses `.git` and any path holding tracked files
 - [spec-contradiction] The spec said adopt never modifies an existing file, but the test exempted the `openspec-*` skill folders that `openspec init` regenerates (review at d3ee6dd) → spec names the exemption
 - [masked-failure] If `openspec init` failed, `set -e` exited before the saved `openspec/config.yaml` was restored, and an interrupted symlink probe left a folder in the user's repo (review at d3ee6dd) → one EXIT trap restores the config and removes the probe; `test_failed_init_restores_config_and_leaves_no_probe`
+- [masked-failure] The proves meta-test only matched names: a test marked `proves("x")` that never called `x` counted, and a public function left out of `CHECKS` was invisible (review at d3ee6dd) → the marked test must use the check (directly or through a module-level helper), and every public function must be listed in `CHECKS`
 
 ## Proofs that checks fail
 
@@ -46,6 +47,7 @@
 - Evidence and cleanup (8.3, 8.4): before the fixes, `pytest tests/kit/test_verify.py` gave `11 failed, 16 passed` (rename into runs, uncommitted edit, `code_sha="HEAD"`, evidence in the wrong directory, NaN metric, empty `data`, missing data path as a traceback, and cleanup of `.git`, `data`, `train.py`, `experiments`). The symlink-escape test passed before and after: `resolve()` already caught it.
 - adopt.sh failure path (8.5): before the trap, `test_failed_init_restores_config_and_leaves_no_probe` failed with `AssertionError: assert 'schema: clobbered\n' == 'schema: spec...ntext: mine\n'` (a fake `openspec` that rewrites the config and exits 1). Passes after.
 - Scenario markers (8.5, `spec-contradiction` twice): with the marker removed from `test_committed_evidence_is_accepted`, `check_scenarios` returned `scenario 'Evidence committed on top of the code' (openspec/changes/graph-foundation/specs/experiment-verification/spec.md) names no test: mark the test that checks it with @pytest.mark.scenario("Evidence committed on top of the code") …`. Restored, it passes. Limit: the check makes the spec↔test link explicit, so writing the marked test is where a contradiction shows up (as it did for evidence at `HEAD`); it would not by itself have flagged the test's exemption list. That one is fixed by naming the exemption in the spec.
+- Meta-test (8.6): on the real suite, the stricter scan first reported the three `test_shapes.py` tests as hollow, because they call `@shapecheck`-decorated helpers rather than `shapecheck`; following one level of module-level helpers fixed that, which `test_meta_test_reports_a_hollow_marker` covers. `test_meta_test_reports_a_check_missing_from_checks` shows a public function absent from `CHECKS` is reported.
 
 ## Decisions made while user away
 
@@ -61,6 +63,7 @@
 - `check-evidence` now also refuses a dirty working tree outside `experiments/runs/`. The spec only required the commit diff; the reviewer and I both judged accepting uncommitted code edits a hole, so the spec delta now says so.
 - **Loosened guarantee, named in the spec:** "adopt never modifies an existing file" now explicitly excludes the OpenSpec-managed `openspec-*` skill folders, which `openspec init` regenerates. This was already the behaviour and the test already exempted them; the spec now says so. If you'd rather adopt refuse to run over existing `openspec-*` skills, that's your call.
 - New governance rule from the twice rule: every spec scenario names its test (`@pytest.mark.scenario`). It only checks changes whose tasks are all ticked, so a proposal PR doesn't fail CI before its tests exist; the template's own test checks graph-foundation now.
+- Documented rather than built (8.6): the smoke timeout doesn't kill grandchild processes (a process-group kill is POSIX-only and the kit isn't tested on Windows), mixed-type group ids (`"1"` vs `1`), and nested config sections that aren't `RunConfig` subclasses.
 - Task 7.3: only `claude` is available; the review will be recorded as "same vendor (override), cross-vendor review pending".
 
 ## Verification against the spec deltas (7.2)
