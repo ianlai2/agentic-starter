@@ -441,10 +441,14 @@ class ImplementerGate(Gate):
 def job_env(python: str) -> dict[str, str]:
     """child_env with the job's interpreter first on PATH.
 
-    So `python` in verify.toml means the interpreter the job was given.
+    So `python` in verify.toml means the interpreter the job was given, and its output
+    is UTF-8 on every OS.
     """
     env = child_env()
     env["PATH"] = os.path.dirname(os.path.abspath(python)) + os.pathsep + env.get("PATH", "")
+    # run_tree reads children's output as UTF-8; on Windows their stdout would be cp1252,
+    # where printing a check mark raises and a passing check reads as a crash.
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 

@@ -19,6 +19,7 @@ evidence it can't read, or a base without a baseline, is a problem, not a pass.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import sys
@@ -129,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seeds", required=True, type=int, nargs="+")
     parser.add_argument("--min-improvement", type=float, help="the approved threshold")
     args = parser.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):  # a console that can't show ✓ still gets the text
+        sys.stdout.reconfigure(errors="replace")
     try:
         evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
     except (OSError, ValueError) as err:

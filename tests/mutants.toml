@@ -65,3 +65,17 @@ file = "experiment_graph/gates.py"
 find = "    except Exception as err:  # malformed evidence fails the gate, never crashes it"
 replace = "    except (OSError, ValueError) as err:"
 test = "tests/graph/test_gate_inputs.py::test_malformed_evidence_fails_the_judge_without_raising"
+
+[[mutant]]
+name = "bind crashes on a console that can't show check marks"
+file = "experiment_graph/bind.py"
+find = '        sys.stdout.reconfigure(errors="replace")'
+replace = "        pass"
+test = "tests/graph/test_bind.py::test_bind_reports_on_a_console_that_cannot_show_check_marks"
+
+[[mutant]]
+name = "the graph's children write in the console's encoding"
+file = "experiment_graph/gates.py"
+find = '    env["PYTHONIOENCODING"] = "utf-8"'
+replace = "    pass"
+test = "tests/graph/test_bind.py::test_children_of_the_graph_write_utf8"
