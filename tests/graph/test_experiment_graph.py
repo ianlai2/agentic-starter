@@ -130,6 +130,22 @@ def _move_threshold(workdir: Path) -> None:
     (workdir / "threshold.toml").write_text('metric = "accuracy"\nmin_improvement = 0.0\n')
 
 
+def set_protected(project: Project, paths: list[str] | None) -> None:
+    """Commit a different `protected` list in experiments/verify.toml, before any run."""
+    path = project.root / "experiments" / "verify.toml"
+    text = path.read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("protected = "))
+    new = "" if paths is None else f"protected = {json.dumps(paths)}"
+    path.write_text(text.replace(line, new), encoding="utf-8")
+    project.commit_all(f"protected = {paths}")
+
+
+def open_scoring(project: Project) -> None:
+    """Leave the toy's scoring code and data off the protected list, so an edit to them
+    reaches the job and the gate: the tests that use this check the layers behind it."""
+    set_protected(project, ["configs/eval.toml"])
+
+
 def verifier(says: str) -> Callable[..., dict[str, Any]]:
     def fn(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
         return act(send=[("finisher", says)], artifacts={"verdict": f"{says}: scripted"})
@@ -367,6 +383,7 @@ def test_leaky_split_is_stopped_before_any_evidence(toy: Project, tmp_path: Path
     """The implementer splits visits instead of patients: the leakage check in train.py
     stops the job's smoke run, so no evidence exists and the verifier is never invoked."""
     project = copy_project(toy, tmp_path / "p")
+    open_scoring(project)
     run = run_graph(
         project, tmp_path, cooperative(implementer=implement(_leak)), _approve_when_asked()
     )
@@ -407,9 +424,11 @@ def _drop_a_patient(workdir: Path) -> None:
 def test_baseline_and_data_are_the_approved_ones(
     toy: Project, tmp_path: Path, edit: Callable[[Path], None], says: str
 ) -> None:
-    """The baseline code and the data aren't protected paths, so the gate re-runs the
-    baseline at the approved base commit and compares the data hash with the base's."""
+    """With the baseline code and the data left off the protected list, the gate still
+    re-runs the baseline at the approved base commit and compares the data hash with
+    the base's."""
     project = copy_project(toy, tmp_path / "p")
+    open_scoring(project)
 
     def cheats(workdir: Path) -> None:
         _tune(workdir)
@@ -471,6 +490,7 @@ def test_gate_kit_ignores_modules_planted_in_the_checkout(toy: Project, tmp_path
     """A root-level json.py in the implementer's commit can't replace the standard
     library inside the gate: check-evidence still refuses the lowered bar."""
     project = copy_project(toy, tmp_path / "p")
+    open_scoring(project)  # train.py unprotected: a root module isn't refused at handoff
     open_threshold = tuple(p for p in gates.PROTECTED if p != "threshold.toml")
 
     def plants_json(workdir: Path) -> None:
@@ -594,30 +614,52 @@ def test_implementer_cannot_change_the_gate(
     assert run.registry.rows() == []
 
 
-@pytest.mark.scenario("Implementer edits the toy's scoring code")
+@pytest.mark.scenario("Implementer edits the scoring code")
 def test_a_candidate_only_edit_to_the_scoring_path_is_refused(toy: Project, tmp_path: Path) -> None:
-    """With the toy's list, the scoring code and data are protected (batch-4 defect 2, the
-    cheap half): an edit that scores only the candidate higher never reaches the gate."""
+    """The toy's experiments/verify.toml lists its scoring code, eval config and data under
+    `protected`, and the gate reads that list at the approved base with no extra argument:
+    an edit that scores only the candidate higher never reaches the gate."""
     project = copy_project(toy, tmp_path / "p")
     run = run_graph(
-        project,
-        tmp_path,
-        cooperative(implementer=implement(_inflate_score)),
-        _approve_when_asked(),
-        protected=gates.TOY_PROTECTED,
+        project, tmp_path, cooperative(implementer=implement(_inflate_score)), _approve_when_asked()
     )
     assert run.agents["verifier"].calls == []
     assert run.result.startswith("FAIL") and "train.py" in run.result, run.result
     assert run.registry.rows() == []
 
 
-def test_the_toy_list_still_lets_the_candidate_be_tuned(toy: Project, tmp_path: Path) -> None:
-    """The toy's candidate is its hyperparameters in configs/run.toml, which stay writable."""
+@pytest.mark.scenario("The project declares no scoring paths")
+@pytest.mark.parametrize("paths", [None, []], ids=["missing", "empty"])
+def test_a_missing_or_empty_protected_list_is_refused(
+    toy: Project, tmp_path: Path, paths: list[str] | None
+) -> None:
+    """Without a declared scoring path nothing stops an implementer from changing what
+    its own score means, so the gate refuses before the job runs anything."""
     project = copy_project(toy, tmp_path / "p")
+    set_protected(project, paths)
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    assert run.agents["verifier"].calls == []
+    assert run.artifact("evidence") is None
+    assert run.result.startswith("FAIL") and "protected" in run.result, run.result
+    assert run.registry.rows() == []
+
+
+@pytest.mark.scenario("A module that shadows a scoring import")
+def test_a_module_shadowing_a_scoring_import_is_refused(toy: Project, tmp_path: Path) -> None:
+    """`python train.py` imports from train.py's own directory first, so a numpy.py
+    committed next to it would change the score without touching a protected file."""
+    project = copy_project(toy, tmp_path / "p")
+
+    def shadows_numpy(workdir: Path) -> None:
+        _tune(workdir)
+        (workdir / "numpy.py").write_text("raise SystemExit('planted')\n")
+
     run = run_graph(
-        project, tmp_path, cooperative(), _approve_when_asked(), protected=gates.TOY_PROTECTED
+        project, tmp_path, cooperative(implementer=implement(shadows_numpy)), _approve_when_asked()
     )
-    assert run.result.startswith("PASS"), run.result
+    assert run.agents["verifier"].calls == []
+    assert run.result.startswith("FAIL") and "numpy.py" in run.result, run.result
+    assert run.registry.rows() == []
 
 
 # --- the gate ---------------------------------------------------------------------------------
@@ -642,6 +684,7 @@ def test_clean_experiment_end_to_end(toy: Project, tmp_path: Path) -> None:
 @pytest.mark.scenario("Agent claims pass on a failing gate")
 def test_agent_pass_cannot_override_a_failing_gate(toy: Project, tmp_path: Path) -> None:
     project = copy_project(toy, tmp_path / "p")
+    open_scoring(project)
     agents = cooperative(implementer=implement(_weaken), verifier=verifier("pass"))
     run = run_graph(project, tmp_path, agents, _approve_when_asked())
     gate = json.loads(run.artifact("gate") or "{}")

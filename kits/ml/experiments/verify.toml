@@ -17,5 +17,10 @@ launch_timeout = 120     # seconds for the smoke run
 run_timeout = 3600       # seconds per eval/baseline seed
 data = ["data/"]          # files or folders hashed into the evidence
 config = "configs/run.toml"
+# Everything that scores the candidate: scoring code, eval config, data. The experiment
+# graph's gate refuses a handoff that changes any of these, or adds a module next to a
+# listed script, and refuses to run when this list is missing or empty. Keep the knobs a
+# candidate may tune in a file that isn't listed.
+protected = ["train.py", "data/"]
 cleanup = ["outputs/tmp"]
 required_packages = ["numpy"]

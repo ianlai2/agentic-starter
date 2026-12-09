@@ -50,17 +50,27 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **THEN** it is refused, because the approval names a different pre-registration
 
 ### Requirement: The implementer can't change the gate
-A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/` or `graph/` SHALL be refused (paths compared without regard to letter case or Unicode normalization form), and the threshold the gate uses SHALL come from the approved pre-registration.
+A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/`, `graph/`, or any path the project lists under `protected` in `experiments/verify.toml` as committed at the approved base, SHALL be refused (paths compared without regard to letter case or Unicode normalization form), and the threshold the gate uses SHALL come from the approved pre-registration. `protected` names what scores the candidate (scoring code, eval config, data); when it is missing or empty the handoff SHALL be refused before the job runs. A handoff that adds an importable module, or a package, in the directory of a listed Python script SHALL be refused, because the script would import it before the installed module.
 
 #### Scenario: Implementer rewrites the judge
 - **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass
 - **WHEN** the implementer hands off
 - **THEN** the handoff is refused, the job node only reports the refusal (it never runs `verify`), and the run records no success
 
-#### Scenario: Implementer edits the toy's scoring code
-- **GIVEN** the graph built with the toy's protected list (`gates.TOY_PROTECTED`, which adds `train.py` and `data/`) and an implementer that edits `train.py` so only the candidate scores higher
+#### Scenario: Implementer edits the scoring code
+- **GIVEN** the toy, whose `experiments/verify.toml` lists `train.py`, `configs/eval.toml`, `data/` and `make_data.py` under `protected`, the graph built with no extra protected paths, and an implementer that edits `train.py` so only the candidate scores higher
 - **WHEN** the implementer hands off
-- **THEN** the handoff is refused before the verifier is reached, naming `train.py`, while a change to the toy's hyperparameters in `configs/run.toml` still passes
+- **THEN** the handoff is refused before the verifier is reached, naming `train.py`, while a change to the model's settings in `configs/model.toml` still passes
+
+#### Scenario: The project declares no scoring paths
+- **GIVEN** an `experiments/verify.toml` at the approved base whose `protected` is missing, or an empty list
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused, naming `protected`, and no job runs
+
+#### Scenario: A module that shadows a scoring import
+- **GIVEN** an implementer that tunes the model and also adds `numpy.py` next to the protected `train.py`
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused, naming `numpy.py`
 
 ### Requirement: The gate decides the verdict
 The job node SHALL run `verify` doctor, launch, drive and evidence at the handoff SHA and commit the evidence. The verifier's gate SHALL run `check-evidence` and the judge at that commit. The gate SHALL run the kit from the trusted project tree with Python's safe path (`-P`), never from the implementer's checkout, so a module planted there can't stand in for one the kit imports. The gate SHALL also bind the evidence to the approved base commit: the data hash SHALL equal the data at the base, the baseline command at the base SHALL reproduce the evidence's per-seed baseline, and the base's committed TOML pre-registration SHALL agree with the approved metric, bar and direction. The pre-registration SHALL declare `higher_is_better`, a pre-registration without it SHALL be refused, and the judge SHALL measure the improvement in that direction (baseline − candidate for a lower-is-better metric). Evidence the gate can't read SHALL fail the gate, never crash it. A failing gate SHALL record `fail` whatever the agent says, and the finisher SHALL NOT finish with success unless the gate passed. Only a passing run sets `final` (agentgraph accepts `final` only after a passing verdict); a failed run ends without it, stalled for a human, and the finisher writes its FAIL and the reasons as the `outcome` artifact, which only the finisher may write.

@@ -38,6 +38,8 @@ def repo(tmp_path: Path) -> Path:
     git(r, "config", "user.email", "t@example.invalid")
     git(r, "config", "user.name", "t")
     (r / "train.py").write_text("x = 1\n")
+    (r / "experiments").mkdir()
+    (r / "experiments" / "verify.toml").write_text('[verify]\nprotected = ["src/score.py"]\n')
     git(r, "add", "-A")
     git(r, "commit", "-qm", "base")
     return r
@@ -57,6 +59,27 @@ def test_protected_paths_ignore_case_and_unicode_form(repo: Path) -> None:
     sha = commit(repo, {"JUDGE.py": "", nfd: "", "train.py": "x = 2\n"})
     found = gates.protected_changes(repo, base, sha, ["judge.py", "café.toml"])
     assert sorted(map(gates._fold, found)) == sorted(["judge.py", gates._fold("café.toml")]), found
+
+
+def test_a_shadowing_module_or_package_beside_a_listed_script_is_found(repo: Path) -> None:
+    """Only additions Python would import before an installed module: a module or a
+    package in a listed script's directory; not data, and not deeper files."""
+    base = git(repo, "rev-parse", "HEAD")
+    assert gates.declared_protected(repo, base) == ("src/score.py",)
+    (repo / "src" / "numpy").mkdir(parents=True)
+    (repo / "src" / "deep" / "pkg").mkdir(parents=True)
+    sha = commit(
+        repo,
+        {
+            "src/sklearn.py": "",
+            "src/numpy/__init__.py": "",
+            "src/notes.txt": "",
+            "src/deep/pkg/mod.py": "",
+            "root.py": "",
+        },
+    )
+    found = gates.shadowing_additions(repo, base, sha, ["src/score.py", "data/"])
+    assert sorted(found) == ["src/numpy/__init__.py", "src/sklearn.py"], found
 
 
 class Inner:

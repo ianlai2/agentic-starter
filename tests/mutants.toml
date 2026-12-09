@@ -81,11 +81,25 @@ replace = "    pass"
 test = "tests/graph/test_bind.py::test_children_of_the_graph_write_utf8"
 
 [[mutant]]
-name = "the toy's scoring code is writable by the implementer"
+name = "the gate ignores the project's declared scoring paths"
 file = "experiment_graph/gates.py"
-find = "TOY_PROTECTED = (*PROTECTED, \"train.py\", \"data/\")"
-replace = "TOY_PROTECTED = PROTECTED"
+find = "touched = protected_changes(self.repo, base, sha, (*self.protected, *declared))"
+replace = "touched = protected_changes(self.repo, base, sha, self.protected)"
 test = "tests/graph/test_experiment_graph.py::test_a_candidate_only_edit_to_the_scoring_path_is_refused"
+
+[[mutant]]
+name = "an empty protected list is accepted"
+file = "experiment_graph/gates.py"
+find = "        or not paths\n"
+replace = ""
+test = "tests/graph/test_experiment_graph.py::test_a_missing_or_empty_protected_list_is_refused"
+
+[[mutant]]
+name = "a module planted next to the scoring script is handed off"
+file = "experiment_graph/gates.py"
+find = "            if module or package:\n"
+replace = "            if False:\n"
+test = "tests/graph/test_experiment_graph.py::test_a_module_shadowing_a_scoring_import_is_refused"
 
 [[mutant]]
 name = "the gate judges a loss as if higher were better"

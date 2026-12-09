@@ -73,11 +73,13 @@ PROTECTED = (
     "graph/",
     "vendor/",
 )
-# The toy example's list: its candidate is the hyperparameters in configs/run.toml, so
-# its scoring code (train.py) and data are protected too, and an implementer can't make
-# only the candidate score higher. Pass it as `build(..., protected=TOY_PROTECTED)`.
-# configs/run.toml stays writable, so its [split] test_size is still an open eval knob.
-TOY_PROTECTED = (*PROTECTED, "train.py", "data/")
+# Each project names what scores its candidate (scoring code, eval config, data) under
+# `protected` in experiments/verify.toml; the gate reads that list at the approved base
+# and adds it to PROTECTED. A missing or empty list is refused: without it nothing stops
+# an implementer from changing what its own score means.
+SETTINGS = "experiments/verify.toml"
+# Files Python imports from a script's own directory before anything installed.
+IMPORTABLE = (".py", ".pyc", ".pyd", ".so")
 VERIFY_STEPS = ("doctor", "launch", "drive", "evidence")
 IDENTITY = ["-c", "user.name=agentgraph", "-c", "user.email=agentgraph@localhost"]
 
@@ -181,6 +183,48 @@ def protected_changes(repo: Path, base: str, sha: str, protected: Iterable[str])
         for p in changed
         if any(_fold(p) == r or (r.endswith("/") and _fold(p).startswith(r)) for r in rules)
     ]
+
+
+def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
+    """`protected` from experiments/verify.toml as committed at the approved base (never
+    the implementer's copy): a non-empty list of paths, or ValueError naming the fix."""
+    try:
+        text = _git(repo, "show", f"{base}:{SETTINGS}")
+        paths = tomllib.loads(text).get("verify", {}).get("protected")
+    except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise ValueError(f"can't read {SETTINGS} at the approved base: {e}") from e
+    if (
+        not isinstance(paths, list)
+        or not paths
+        or not all(isinstance(p, str) and p.strip() for p in paths)
+    ):
+        raise ValueError(
+            f"{SETTINGS} at the approved base needs `protected`, a non-empty list of the"
+            " files that score the candidate (scoring code, eval config, data), so the gate"
+            " can refuse a handoff that changes them"
+        )
+    return tuple(paths)
+
+
+def shadowing_additions(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
+    """Files the handoff adds that Python would import before an installed module when it
+    runs a protected script: a module next to the script, or a new package beside it."""
+    dirs = {str(Path(p).parent).replace("\\", "/") for p in protected if p.endswith(".py")}
+    dirs = {"" if d == "." else d + "/" for d in dirs}
+    try:
+        raw = _git(repo, "diff", "-z", "--no-renames", "--diff-filter=A", "--name-only", base, sha)
+    except UnicodeDecodeError:
+        return ["<an added path that isn't valid UTF-8>"]
+    found = []
+    for path in (p for p in raw.split("\0") if p):
+        for d in dirs:
+            rest = path[len(d) :].split("/") if path.startswith(d) else []
+            module = len(rest) == 1 and rest[0].lower().endswith(IMPORTABLE)
+            package = len(rest) == 2 and rest[1].lower().startswith("__init__.")
+            if module or package:
+                found.append(path)
+                break
+    return found
 
 
 def for_job(record: dict[str, Any], evidence: dict[str, Any]) -> None:
@@ -427,9 +471,21 @@ class ImplementerGate(Gate):
         branch, sha = self.head(ctx)
         if not SHA.fullmatch(sha):
             return self.refuse(action, branch, sha, "the implementer produced no handoff"), meta
-        touched = protected_changes(self.repo, str(approval.get("base")), sha, self.protected)
+        base = str(approval.get("base"))
+        try:
+            declared = declared_protected(self.repo, base)
+        except ValueError as e:
+            return self.refuse(action, branch, sha, str(e)), meta
+        touched = protected_changes(self.repo, base, sha, (*self.protected, *declared))
         if touched:
             why = f"handoff {sha[:12]} changes protected paths {touched}"
+            return self.refuse(action, branch, sha, why), meta
+        # The job runs the project's declared scripts in the checkout; the gate's own
+        # Python (judge, kit) runs from the trusted tree with -P, so only these can be
+        # shadowed.
+        shadows = shadowing_additions(self.repo, base, sha, declared)
+        if shadows:
+            why = f"handoff {sha[:12]} adds {shadows}, which a protected script would import"
             return self.refuse(action, branch, sha, why), meta
         _set_artifact(action, HANDOFF, json.dumps({"branch": branch, "sha": sha}))
         _add_send(action, "job", f"run the experiment at {sha}")

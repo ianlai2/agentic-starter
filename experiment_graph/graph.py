@@ -61,9 +61,11 @@ the implementer only after the human approves that exact text. If the human decl
 finisher why."""
 
 IMPLEMENTER = """You implement the approved pre-registration in your working directory, a git
-worktree. Change the model or training code only: judge.py, threshold.toml, experiment.md,
-experiments/verify.toml, ml_checks/, experiment_graph/ and graph/ are protected, and a change to
-any of them is refused. Don't commit; code commits your changes and runs the experiment."""
+worktree. Change only what the experiment tunes: judge.py, threshold.toml, experiment.md,
+experiments/verify.toml, ml_checks/, experiment_graph/, graph/ and every path listed under
+`protected` in experiments/verify.toml are protected, and a change to any of them, or a new
+module next to a protected script, is refused. Don't commit; code commits your changes and runs
+the experiment."""
 
 VERIFIER = """You review one committed experiment, checked out read-only in your working
 directory. The `gate` artifact holds code's result: check-evidence and the paired improvement

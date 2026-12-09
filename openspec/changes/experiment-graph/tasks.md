@@ -38,8 +38,8 @@
 
 ## 7. Open from steering's batch-4 review (not started; each needs a test seen failing first)
 
-- [x] 7.0 Defect 2, cheap half: `gates.TOY_PROTECTED` protects the toy's `train.py` and `data/`; a candidate-only score edit is refused (`test_a_candidate_only_edit_to_the_scoring_path_is_refused`).
-- [ ] 7.1 Defect 2: the gate scores saved predictions with scoring code and eval config taken from the approved base, never from the implementer's worktree (also closes the toy's writable `[split] test_size`).
+- [x] 7.0 Defect 2, cheap half: the toy's `train.py` and `data/` are protected; a candidate-only score edit is refused (`test_a_candidate_only_edit_to_the_scoring_path_is_refused`). Superseded by 7.1: the toy-only list `gates.TOY_PROTECTED` is gone.
+- [x] 7.1 Defect 2: the candidate is scored with scoring code, eval config and data from the approved base. Every project lists them under `protected` in `experiments/verify.toml`; the gate reads that list at the approved base (a missing or empty list refuses the handoff before any job), refuses a handoff that changes any of them or adds a module next to a listed script, so the job's scoring path is byte-identical to the base's. The toy splits its config: `configs/model.toml` (tunable) and `configs/eval.toml` (protected, closes the writable `[split] test_size`). Tests: `test_a_candidate_only_edit_to_the_scoring_path_is_refused`, `test_a_missing_or_empty_protected_list_is_refused`, `test_a_module_shadowing_a_scoring_import_is_refused`. Not done, a proposed follow-up: the gate re-scoring saved predictions itself.
 - [ ] 7.2 `gate-trusts-agent`, third occurrence: a test that lists every file and database a gate or a reward reads, and fails if any is writable from an implementer worktree.
 - [ ] 7.3 Risk 4: `bind` fails when it compares zero files (today it skips `experiment.md` and compares nothing for a template adopter).
 - [ ] 7.4 Risk 5: `graph.build` refuses every runner not explicitly marked scripted or replay, not only the ones it recognises as agent CLIs.
