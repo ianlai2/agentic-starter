@@ -86,6 +86,16 @@ The pre-registration's `[budget]` SHALL hold only `max_calls` (an integer >= 0) 
 - **WHEN** the job is started
 - **THEN** it doesn't run, or is stopped at the budget, no evidence is published, the verifier isn't invoked, and the outcome names `gpu_hours`
 
+#### Scenario: The GPU allowance is reserved before the job starts
+- **GIVEN** an approved pre-registration with `gpu_hours = 2` and a job timeout of one hour
+- **WHEN** the job's verify steps are running
+- **THEN** the registry already charges the run the hour the job may use, so a killed orchestrator leaves the charge, and after the job only the hours used stay charged
+
+#### Scenario: Concurrent jobs cannot share one allowance
+- **GIVEN** two jobs of one run reserving 0.6 hours each against an allowance of 1
+- **WHEN** they reserve from two processes
+- **THEN** the second is granted only the 0.4 left, a third reservation is refused, and settling never charges more than was reserved
+
 #### Scenario: Spending survives a restart
 - **GIVEN** a run that has spent calls and GPU-hours
 - **WHEN** a new registry opens the same database
