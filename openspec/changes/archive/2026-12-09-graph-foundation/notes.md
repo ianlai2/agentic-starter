@@ -84,6 +84,7 @@
 - [masked-failure] Codex's comment on PR 1, round 3, row 8: an existing empty data folder hashed to the digest of no files, so drive and evidence succeeded while hashing no data → `_hash_paths` refuses a data path with no files (`tests/kit/test_verify.py::test_a_data_folder_with_no_files_is_refused`).
 - [masked-failure] Codex's comment on PR 1, round 3, row 9: the guard replaced its recorded row ids before the wrapped fit ran, so a leaky fit followed by a clean refit that raised partway read as clean, though the estimator could still hold the leaky state → a fit that raises keeps both the old and the attempted ids (`tests/kit/test_leakage.py::test_a_fit_that_raises_keeps_the_ids_it_may_hold`, both orders).
 - [masked-failure] Codex's comment on PR 1, round 3, row 10: `public_text.check_diff` passed any text with no added lines, "garbage" included, and the unparseable case in `tests/test_empty_and_unparseable.py` held an email, so it proved the email rule, not the parse → text with no `diff --git` header is refused as not a diff, the unparseable case holds nothing a content rule matches, and deletion-only and binary diffs still pass (`tests/test_public_text.py::test_text_that_is_not_a_diff_is_refused`).
+- [masked-failure] Codex's comment on PR 1, round 3, row 5: `check_ready_run` took each job's success for its steps, and the fixtures had no steps, so a run whose test step was skipped inside a green job would have been accepted once the gate is isolated → every listed job must list its steps and each must end `success`; a skipped step is not run (`tests/test_governance.py::test_a_job_is_green_only_when_every_step_ran_green`). The fixtures now carry steps as the jobs API gives them (checked on run 48562057229: 54 steps, all `success`).
 
 ## Proofs that checks fail
 
@@ -164,6 +165,7 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 - Codex row 8 on PR 1 (10 Dec), the test before the fix: drive exited 0 (`assert 0 == 1`, "runs recorded in experiments/runs/<sha>/drive.json") with `data = ["data/empty"]`.
 - Codex row 9 on PR 1 (10 Dec), the test before the fix: `[True]` (leaky fit, then a clean refit that raises) `Failed: DID NOT RAISE CheckFailed`; `[False]` already failed as it should and is pinned.
 - Codex row 10 on PR 1 (10 Dec), before the fix: the new test `assert False` (`check_diff("garbage\\n")` reported nothing) and the corrected unparseable case `public_text.check_diff accepted unparseable input and reported nothing: []`.
+- Codex row 5 on PR 1 (10 Dec), before the fix: `test_a_job_is_green_only_when_every_step_ran_green[skipped-step]` and `[no-steps]` failed (no problem named either), `3 failed, 59 passed` with the missing scenario.
 
 ## Spec gaps not closed
 

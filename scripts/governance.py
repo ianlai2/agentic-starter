@@ -304,7 +304,8 @@ def check_ready_run(
 ) -> list[str]:
     """Checklist items 30 and 31: a PR is ready only beside a full CI run green at its head
     SHA: every job of the CI workflow (`required`, by default `ci_jobs` of this repo) ran
-    and succeeded, Windows included; a skipped job is 'not run'. `run` and `jobs` are the
+    and succeeded, Windows included, and every step of each job ran green; a skipped job
+    or step is 'not run'. `run` and `jobs` are the
     GitHub API's JSON for the linked run."""
     problems = []
     if not claim["sha"]:
@@ -337,11 +338,31 @@ def check_ready_run(
             problems.append(f"{where}: job {job.get('name')} was skipped: not run (item 31)")
         elif job.get("conclusion") != "success":
             problems.append(f"{where}: job {job.get('name')} ended {job.get('conclusion')}")
+        else:  # a job's success can't stand in for its steps: each must have run green
+            problems += _step_problems(where, job)
     names = {str(j.get("name")) for j in listed}
     for name in required if required is not None else ci_jobs(Path(__file__).parents[1]):
         if name not in names:
             problems.append(f"{where}: job {name} did not run (every CI job must run green)")
     return problems
+
+
+def _step_problems(where: str, job: dict[str, Any]) -> list[str]:
+    steps = [st for st in job.get("steps") or [] if isinstance(st, dict)]
+    if not steps:
+        return [f"{where}: job {job.get('name')} lists no steps, so nothing shows they ran"]
+    out = []
+    for step in steps:
+        if step.get("conclusion") == "skipped":
+            out.append(
+                f"{where}: job {job.get('name')}: step {step.get('name')} was skipped: not run"
+            )
+        elif step.get("conclusion") != "success":
+            out.append(
+                f"{where}: job {job.get('name')}: step {step.get('name')} ended"
+                f" {step.get('conclusion')}"
+            )
+    return out
 
 
 def _field(section: str, name: str) -> str:

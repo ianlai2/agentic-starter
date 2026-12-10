@@ -73,6 +73,11 @@ The PR-body workflow SHALL fail a body whose `## Review` section lacks the revie
 - **WHEN** the public-text check runs
 - **THEN** it fails naming the line and what it found; reserved example addresses, decorators and vendored code pass
 
+#### Scenario: A job is green only when every step ran green
+- **GIVEN** a "Ready to merge: yes" whose run lists every CI job as a success, but one job's test step was skipped or the job lists no steps
+- **WHEN** the PR body check runs with the gate isolated
+- **THEN** it fails, naming the skipped step or the job with no steps: a job's success doesn't stand in for its steps
+
 #### Scenario: Text that is not a diff is refused
 - **GIVEN** input to the diff check that has no `diff --git` header, or a git diff that only deletes a file or changes a binary one
 - **WHEN** the check runs

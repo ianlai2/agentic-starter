@@ -338,8 +338,36 @@ def _run_json(**over: object) -> dict[str, object]:
 def _jobs(**conclusions: str) -> dict[str, object]:
     names = {"changes": "success", "test (ubuntu-latest)": "success",
              "test (windows-latest)": "success", **conclusions}  # fmt: skip
-    return {"jobs": [{"name": n, "status": "completed", "conclusion": c}
+    return {"jobs": [{"name": n, "status": "completed", "conclusion": c, "steps": _steps(c)}
                      for n, c in names.items()]}  # fmt: skip
+
+
+def _steps(conclusion: str, **over: str) -> list[dict[str, object]]:
+    """A job's steps as the jobs API lists them, each ending as the job did."""
+    names = ["Set up job", "Run tests", "Complete job"]
+    return [{"name": n, "status": "completed", "conclusion": over.get(n, conclusion)}
+            for n in names]  # fmt: skip
+
+
+@pytest.mark.scenario("A job is green only when every step ran green")
+@pytest.mark.parametrize(
+    "steps, expected",
+    [
+        (_steps("success", **{"Run tests": "skipped"}), "step Run tests was skipped: not run"),
+        ([], "lists no steps"),
+    ],
+    ids=["skipped-step", "no-steps"],
+)
+def test_a_job_is_green_only_when_every_step_ran_green(steps: object, expected: str) -> None:
+    """Codex round 3, row 5 on PR 1: a job's success stood in for its steps, so a job
+    whose pytest step was skipped counted as run."""
+    jobs = _all_jobs()
+    listed = jobs["jobs"]
+    assert isinstance(listed, list)
+    listed[0] = {**listed[0], "steps": steps}
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    problems = g.check_pr_body(body, HEAD, _run_json(), jobs, isolated=True)
+    assert any(expected in p for p in problems), problems
 
 
 def test_ready_to_merge_no_needs_no_run() -> None:
