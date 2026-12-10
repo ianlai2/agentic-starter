@@ -314,8 +314,8 @@ test = "tests/kit/test_stats.py::test_insufficient_seeds_are_inconclusive_never_
 [[mutant]]
 name = "zero differences count as seeds"
 file = "kits/ml/ml_checks/stats.py"
-find = "    return int(np.count_nonzero(np.abs(d) > floor))\n"
-replace = "    return len(d)\n"
+find = "    return paired_permutation_test(np.abs(d).tolist(), seed=seed)\n"
+replace = "    return 2.0 ** -len(d)\n"
 test = "tests/kit/test_stats.py::test_zero_differences_do_not_count_as_seeds"
 
 [[mutant]]
@@ -911,3 +911,17 @@ file = "experiment_graph/registry.py"
 find = "        if event == \"end\" and run_id in self._unsigned:"
 replace = "        if False:"
 test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_keeps_an_old_pass_from_counting"
+
+[[mutant]]
+name = "the p floor counts differences above the tie instead of asking the test (codex PR 5 row 1)"
+file = "kits/ml/ml_checks/stats.py"
+find = "    return paired_permutation_test(np.abs(d).tolist(), seed=seed)"
+replace = "    return 2.0 ** -int(np.count_nonzero(np.abs(d) > 1e-12 * max(1.0, float(np.abs(d).sum()))))"
+test = "tests/kit/test_stats.py::test_a_difference_whose_flip_moves_the_sum_past_the_tie_counts"
+
+[[mutant]]
+name = "differences whose sums overflow are judged (codex PR 5 row 2)"
+file = "kits/ml/ml_checks/stats.py"
+find = "    if not math.isfinite(2.0 * len(d) * len(d) * largest):"
+replace = "    if False:"
+test = "tests/kit/test_stats.py::test_finite_differences_whose_sum_overflows_are_refused"

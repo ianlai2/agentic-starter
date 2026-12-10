@@ -253,10 +253,21 @@ def _listed_modules(path: Path) -> list[str]:
     raise AssertionError(f"{path.name} has no CHECK_MODULES list")
 
 
+def _module_names(paths: list[str], prefix: str) -> list[str]:
+    """Every module under `paths`, nested packages included, named with `prefix`."""
+    names = []
+    for m in pkgutil.iter_modules(paths):
+        names.append(prefix + m.name)
+        if m.ispkg:
+            sub = Path(getattr(m.module_finder, "path", "")) / m.name
+            names += _module_names([str(sub)], f"{prefix}{m.name}.")
+    return names
+
+
 def _modules_with_checks() -> list[str]:
     import ml_checks
 
-    names = [f"ml_checks.{m.name}" for m in pkgutil.iter_modules(ml_checks.__path__)]
+    names = _module_names(list(ml_checks.__path__), "ml_checks.")
     return sorted(n for n in names if hasattr(importlib.import_module(n), "CHECKS"))
 
 
@@ -275,6 +286,7 @@ def test_meta_tests_cover_every_check_module() -> None:
 NOT_CHECK_MODULES = {
     "ml_checks.errors": "only the CheckFailed exception the checks raise",
     "ml_checks.verify": "the verify CLI and its evidence helpers, tested in test_verify.py",
+    "ml_checks.examples.test_example_checks": "example tests a project copies, not checks",
 }
 
 
@@ -302,10 +314,23 @@ def test_a_module_with_a_public_check_and_no_registration_is_found() -> None:
     assert _unregistered({"ml_checks.fake": fake}) == ["ml_checks.fake"]
 
 
+@pytest.mark.scenario("A check in a nested package is found")
+def test_discovery_finds_a_module_in_a_nested_package(tmp_path: Path) -> None:
+    """Codex row 3 on PR 5: discovery listed only the top level, so a public check in
+    `ml_checks/extra/checks.py` escaped registration and the empty-input cases."""
+    pkg = tmp_path / "pkg"
+    (pkg / "extra").mkdir(parents=True)
+    for f in ("__init__.py", "top.py", "extra/__init__.py", "extra/checks.py"):
+        (pkg / f).write_text("", encoding="utf-8")
+    assert sorted(_module_names([str(pkg)], "pkg.")) == [
+        "pkg.extra", "pkg.extra.checks", "pkg.top"
+    ]  # fmt: skip
+
+
 def test_every_module_with_public_functions_registers_checks_or_says_why() -> None:
     import ml_checks
 
-    names = [f"ml_checks.{m.name}" for m in pkgutil.iter_modules(ml_checks.__path__)]
+    names = _module_names(list(ml_checks.__path__), "ml_checks.")
     modules = {n: importlib.import_module(n) for n in names}
     assert set(NOT_CHECK_MODULES) <= set(modules), "an exemption names a module that is gone"
     assert _unregistered(modules) == [], (

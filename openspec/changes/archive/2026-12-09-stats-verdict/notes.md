@@ -14,6 +14,10 @@
 - [missing-test] Same review, row 3: the meta-test listed only modules that already had `CHECKS`, so a new module with a public check and no registration was never looked at → every `ml_checks` module with a public function must register `CHECKS` or be named in `NOT_CHECK_MODULES` with a reason (`test_every_module_with_public_functions_registers_checks_or_says_why`, control `test_a_module_with_a_public_check_and_no_registration_is_found`).
 - [wrong-command] Item 4: `assert_significant_improvement` now calls `_insufficient` too, so the mutant "a 3-seed verdict reads as not significant" matched twice (stale); found by the full mutant run before the push, after the same miss on item 3 → it targets the verdict's own line.
 - [spec-contradiction] Item 5's restack (2026-12-10): experiment-graph's new scenarios arrived only in its archived change, because this branch archived that change, so governance found five test markers that named no current spec scenario → the same scenarios and the new requirement are applied to `openspec/specs/experiment-graph/spec.md` (`tests/test_governance.py::test_repo_scenarios_all_name_a_test`).
+- [masked-failure] Codex's comment on PR 5, row 1: a difference counted as informative only above the tie floor, but a flip moves the sum by twice the difference, so five differences of 7e-13 got p = 1/32 and were still called "insufficient seeds"; a first fix (count a difference once twice its size passes the floor) still failed ten of 3e-13, where single flips stay inside the tie but pairs don't (p = 11/1024) → the floor is now the test's own p for the same sizes all in the candidate's favour, which no sign pattern of them can beat; the count is kept only for the message (`test_a_difference_whose_flip_moves_the_sum_past_the_tie_counts`).
+- [masked-failure] Codex's comment on PR 5, row 2: finite differences whose sums overflow (five of 1e308) gave a non-finite interval, and the sign-flip sums could be `inf - inf` → `_validated` refuses differences whose largest sum, bounded in Python floats, isn't finite (`test_finite_differences_whose_sum_overflows_are_refused`).
+- [missing-test] Codex's comment on PR 5, row 3: module discovery in the meta-tests read only the top level of `ml_checks`, so a public check in a nested package escaped registration and the empty-input cases → discovery walks nested packages (`test_discovery_finds_a_module_in_a_nested_package`); it then found `ml_checks.examples.test_example_checks`, exempted as example tests a project copies.
+- [wrong-command] Codex rows on PR 5, round 3: the floor fix rewrote the line the mutant "zero differences count as seeds" targeted, and the full mutant run before committing found it stale (`2 failed, 510 passed`) → the mutant now replaces the measured floor with `2**-n` over every seed, zeros included, and is caught.
 
 ## Proofs that checks fail
 
@@ -28,6 +32,11 @@
 - Item 4, a case found on review before pushing: 20 seeds with 17 zero differences at alpha 0.05 said "cannot resolve alpha" (pre-register another alpha) when the cure is more non-zero differences; `test_many_seeds_with_few_non_zero_differences_need_more_seeds_not_another_alpha` failed first (`1 failed`), and "cannot resolve" now needs an alpha below 2**-16, or above 16 seeds an alpha below the Monte Carlo floor.
 - Item 4 (2026-12-10), written before the fixes: `12 failed, 15 passed` — the four unresolvable-alpha verdict cases (an ordinary fail, or `OverflowError` at 1e-320), the four bad-resamples cases, three gate cases and the gate-kit agreement test. After: `432 passed` over the kit, gate-input, bind, meta and governance tests.
 - The module-discovery test, with the `ml_checks.verify` exemption removed: `assert ['ml_checks.verify'] == []`, `1 failed`.
+- Codex rows 1-3 on PR 5 (10 Dec), the tests before the fixes: row 1 `assert (not True)` where `True = Verdict(... p_value=0.03125 ..., insufficient=True).insufficient`, and for ten of 3e-13 under the first fix `p = 0.0107421875` with "0 non-zero differences"; row 2 `Failed: DID NOT RAISE CheckFailed` for the interval, the test and the verdict; row 3 `assert ['pkg.extra', 'pkg.top'] == ['pkg.extra', 'pkg.extra.checks', 'pkg.top']`.
+
+## Spec gaps not closed
+
+- Codex's comment on PR 5, row 4: `skills/verify-experiment/SKILL.md` calls the test exact without the 16-seed cutoff and says three seeds are allowed, against the five-seed rule. Not fixed in this PR: an edited skill needs the latest weekly eval of the skills it touches and the ablation result (checklist item 13, which stays "not met" until a weekly eval has run), so the wording is fixed with the next edit of that skill. The code refuses what the text allows: fewer seeds than the alpha needs are "insufficient seeds", never a pass.
 
 ## Decisions made while user away
 
@@ -87,3 +96,8 @@ Rules: own reading never counts as verified (inconclusive); every PR body keeps 
 - Done: the four codex rows on PR 5 (task 4.3).
 - Next: steering's item 5.
 - Watch out: the gate keeps its own copy of the kit's two limits (it doesn't import the kit); `test_the_gate_and_the_kit_agree_on_what_the_test_can_resolve` fails if they drift.
+
+## 2026-12-10 — Claude Code (agentic-starter cloud session), codex rows 1-4 on PR 5
+- Done: rows 1-3 test-first (tie threshold, overflow, nested discovery); row 4 under "Spec gaps not closed".
+- Next: PR 1 rows 2 and 5-10.
+- Watch out: discovery now walks nested packages; a new nested module needs `CHECKS` or an exemption.

@@ -354,3 +354,35 @@ def test_many_seeds_with_few_non_zero_differences_need_more_seeds_not_another_al
     diffs = [0.0] * 17 + [0.2, 0.3, 0.4]
     v = verdict(diffs, min_improvement=0.0, higher_is_better=True, alpha=0.05)
     assert v.status != "pass" and v.reasons[0].startswith("insufficient seeds"), v.reasons
+
+
+@pytest.mark.scenario("A difference counts once its flip can move p")
+def test_a_difference_whose_flip_moves_the_sum_past_the_tie_counts() -> None:
+    """Codex row 1 on PR 5: a flip moves the sum by twice the difference, so five
+    differences of 7e-13 (each flip moves it 1.4e-12, past the 1e-12 tie) give p = 1/32,
+    and the seeds count; they are not "insufficient seeds"."""
+    d = [7e-13] * 5
+    assert paired_permutation_test(d) == pytest.approx(1 / 32)
+    v = verdict(d, higher_is_better=True, min_improvement=0.0)
+    assert not v.insufficient and v.status == "pass", v
+    # Ten of 3e-13: no single flip passes the tie, but two flips do, so p = 11/1024. The
+    # floor is the test's own p for these sizes, not a count of differences.
+    ten = [3e-13] * 10
+    assert paired_permutation_test(ten) == pytest.approx(11 / 1024)
+    v = verdict(ten, higher_is_better=True, min_improvement=0.0)
+    assert not v.insufficient and v.status == "pass", v
+
+
+@pytest.mark.scenario("Differences too large to sum are refused")
+@pytest.mark.parametrize("check", ["interval", "test", "verdict"])
+def test_finite_differences_whose_sum_overflows_are_refused(check: str) -> None:
+    """Codex row 2 on PR 5: [1e308] * 5 is finite, but its sum is not; the interval came
+    back non-finite and the sign-flip sums could be inf - inf. Refused, never computed."""
+    d = [1e308] * 5
+    with pytest.raises(CheckFailed, match="too large"):
+        if check == "interval":
+            paired_bootstrap_ci(d)
+        elif check == "test":
+            paired_permutation_test([1e308, -1e308, 1e308, 1e308, 1e308])
+        else:
+            verdict(d, higher_is_better=True, min_improvement=0.0)

@@ -133,7 +133,16 @@ def _validated(diffs: Sequence[float]) -> np.ndarray:
         raise CheckFailed(f"a paired difference is not finite or not a number: {values}")
     if len(values) < 2:
         raise CheckFailed("need paired differences from at least 2 seeds")
-    return np.asarray(values, dtype=float)
+    d = np.asarray(values, dtype=float)
+    # A bound on every sum either test forms (a sign-flip sum spans twice the sum of the
+    # magnitudes, at most n times the largest), in Python floats so nothing overflows.
+    largest = float(np.abs(d).max())
+    if not math.isfinite(2.0 * len(d) * len(d) * largest):
+        raise CheckFailed(
+            f"paired differences too large to sum as floats (largest {largest:g}): rescale"
+            " the metric before judging it"
+        )
+    return d
 
 
 def paired_permutation_test(
@@ -197,10 +206,10 @@ def _oriented(diffs: Sequence[float], higher_is_better: Any) -> np.ndarray:
 
 
 def _informative(d: np.ndarray) -> int:
-    """Differences that can make p smaller: not zero, and above the permutation test's
-    tie floor (a flip smaller than it doesn't change which sums count)."""
+    """Differences that can make p smaller: those whose flip, which moves the sum by twice
+    the difference, gets past the permutation test's tie floor."""
     floor = 1e-12 * max(1.0, float(np.abs(d).sum()))
-    return int(np.count_nonzero(np.abs(d) > floor))
+    return int(np.count_nonzero(2 * np.abs(d) > floor))  # a flip moves the sum by 2|d|
 
 
 def _seeds_for(alpha: float) -> int:
@@ -209,18 +218,20 @@ def _seeds_for(alpha: float) -> int:
     return math.ceil(-math.log2(alpha))
 
 
-def _smallest_p(n: int, nonzero: int) -> float:
-    """The smallest p `paired_permutation_test` can give n differences, `nonzero` of them
-    informative: 2**-nonzero when exact, and never below 1 / (resamples + 1) beyond."""
-    exact = 2.0**-nonzero
-    return exact if n <= EXACT_UP_TO else max(exact, 1 / (PERMUTATION_RESAMPLES + 1))
+def _smallest_p(d: np.ndarray, seed: int) -> float:
+    """The smallest p `paired_permutation_test` can give differences of these sizes: its
+    p for them all in the candidate's favour. Every sign pattern of the same sizes has the
+    same flip sums and a smaller observed sum, so none gets a smaller p; this takes the
+    test's own path (exact, or Monte Carlo with `seed`) and its own tie floor."""
+    return paired_permutation_test(np.abs(d).tolist(), seed=seed)
 
 
-def _insufficient(d: np.ndarray, alpha: float) -> str | None:
-    """The reason the differences can't reach alpha at all, or None. Only non-zero
-    differences count: a zero flips to itself, so it can't make p smaller."""
+def _insufficient(d: np.ndarray, alpha: float, seed: int = 0) -> str | None:
+    """The reason the differences can't reach alpha at all, or None. Measured with the
+    test itself (`_smallest_p`), so a difference too small for its flip to get past the
+    tie floor, a zero included, can't make p smaller."""
     nonzero = _informative(d)
-    floor = _smallest_p(len(d), nonzero)
+    floor = _smallest_p(d, seed)
     if floor <= alpha:
         return None
     monte_carlo_floor = 1 / (PERMUTATION_RESAMPLES + 1)
@@ -235,7 +246,7 @@ def _insufficient(d: np.ndarray, alpha: float) -> str | None:
     return (
         f"insufficient seeds: {len(d)} seeds ({nonzero} non-zero differences) can't reach"
         f" p <= {alpha:g}, too small to test: the smallest p a sign-flip test can give is"
-        f" {2.0**-nonzero:.4f} > alpha {alpha:g}, so p says nothing here. Run at least"
+        f" {floor:.4f} > alpha {alpha:g}, so p says nothing here. Run at least"
         f" {_seeds_for(alpha)} seeds with non-zero differences; until then report the mean"
         " and interval"
     )
@@ -268,7 +279,7 @@ def verdict(
         )
     if low <= 0:
         reasons.append(f"the {confidence:.0%} interval [{low:+.4f}, {high:+.4f}] includes 0")
-    insufficient = _insufficient(d, alpha)
+    insufficient = _insufficient(d, alpha, seed)
     if insufficient:
         reasons.insert(0, insufficient)
     elif p > alpha:
@@ -305,7 +316,7 @@ def assert_significant_improvement(
     """
     d = _oriented(diffs, higher_is_better)
     _check_settings(min_improvement, alpha)
-    insufficient = _insufficient(d, alpha)
+    insufficient = _insufficient(d, alpha, seed)
     if insufficient:
         raise CheckFailed(insufficient)
     v = verdict(

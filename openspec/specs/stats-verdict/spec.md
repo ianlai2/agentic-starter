@@ -42,6 +42,21 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **WHEN** the verdict is computed, and the check runs
 - **THEN** the verdict is `inconclusive` saying the test cannot resolve that alpha, the check fails saying the same, and nothing overflows; 20 strong seeds at alpha 0.001 still pass
 
+#### Scenario: A difference counts once its flip can move p
+- **GIVEN** five differences of 7e-13 (each flip moves the sum by 1.4e-12, past the 1e-12 tie), or ten of 3e-13 (single flips stay inside the tie, pairs don't)
+- **WHEN** the verdict runs with `min_improvement` 0 and alpha 0.05
+- **THEN** p is 1/32 or 11/1024, the seeds count, and the verdict is not "insufficient seeds": the floor is the test's own p for the same sizes all in the candidate's favour
+
+#### Scenario: Differences too large to sum are refused
+- **GIVEN** finite differences whose sums overflow a float, such as five of 1e308
+- **WHEN** the interval, the sign-flip test or the verdict runs
+- **THEN** it refuses them, never returning a non-finite end or computing `inf - inf`
+
+#### Scenario: A check in a nested package is found
+- **GIVEN** a module in a package nested under `ml_checks`, such as `ml_checks/extra/checks.py`
+- **WHEN** the meta-tests list the check modules
+- **THEN** that module is listed, so a public check in it must register `CHECKS` or be exempted with a reason
+
 #### Scenario: Improvement below the bar
 - **GIVEN** 10 seeds with a significant but small improvement of 0.02
 - **WHEN** the check runs with `min_improvement` 0.05
