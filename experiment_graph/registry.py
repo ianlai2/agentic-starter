@@ -73,6 +73,41 @@ class Registry:
                 (run_id, kind, amount, time.time()),
             )
 
+    def reserve(
+        self, run_id: str, kind: str, amount: float, limit: float
+    ) -> tuple[int, float] | None:
+        """Charge up to `amount` of `kind` before the work starts, within `limit`: the
+        charge row's id and what was granted (what `limit` leaves, if less), or None when
+        nothing is left. Atomic across processes, so two jobs of one run can't both see
+        the same allowance; a killed orchestrator leaves the charge in place (`settle`
+        lowers it to what was used)."""
+        if not (amount >= 0 and amount != float("inf")):
+            raise ValueError(f"a reservation must be a finite amount >= 0, got {amount!r}")
+        with self._lock:
+            db = self._connect()
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                q = "SELECT COALESCE(SUM(amount), 0) s FROM spend WHERE run_id=? AND kind=?"
+                granted = min(amount, limit - float(db.execute(q, (run_id, kind)).fetchone()["s"]))
+                if granted <= 0:
+                    db.execute("ROLLBACK")
+                    return None
+                cur = db.execute(
+                    "INSERT INTO spend(run_id, kind, amount, ts) VALUES(?, ?, ?, ?)",
+                    (run_id, kind, granted, time.time()),
+                )
+                db.execute("COMMIT")
+                return int(cur.lastrowid or 0), granted
+            finally:
+                db.close()
+
+    def settle(self, row_id: int, used: float) -> None:
+        """Lower a reservation to what was used; never above what was reserved."""
+        if not (used >= 0 and used != float("inf")):
+            used = float("inf")  # unknown use keeps the whole reservation
+        with self._lock, self._connect() as db:
+            db.execute("UPDATE spend SET amount = MIN(amount, ?) WHERE id = ?", (used, row_id))
+
     def take(self, run_id: str, kind: str, limit: float) -> bool:
         """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,
         if it wouldn't. Atomic across processes: the check and the insert share one

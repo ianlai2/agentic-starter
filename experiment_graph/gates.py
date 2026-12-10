@@ -839,12 +839,21 @@ class ExperimentJob:
         if seconds <= 0:
             msg = f"FAIL: budget: no gpu_hours left under {by}; the job did not run"
             return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
+        # Charge the whole allowance before the work, atomically: a killed orchestrator
+        # leaves the charge, and a concurrent job of this run sees it (codex round 3).
+        hours_cap = parse_preregistration(inp.artifacts[PREREG]).budget.gpu_hours
+        cap = float("inf") if hours_cap is None else hours_cap
+        held = self.registry.reserve(ctx.run_id, "gpu_hours", seconds / 3600, limit=cap)
+        if held is None:
+            msg = f"FAIL: budget: no gpu_hours left under {by}; the job did not run"
+            return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
+        row, granted = held
         start = time.monotonic()
         try:
-            failed = self.verify(sha, ctx, start + seconds, by)
+            failed = self.verify(sha, ctx, start + granted * 3600, by)
         finally:
             hours = (time.monotonic() - start) / 3600
-            self.registry.spend(ctx.run_id, "gpu_hours", hours)
+            self.registry.settle(row, hours)
         meta = {"vendor": self.vendor, "sha": sha, "gpu_hours": hours}
         if failed:
             return RunResult(_act([("finisher", failed)]), meta)

@@ -480,6 +480,50 @@ def test_the_gpu_hours_budget_stops_the_job(
     assert run.registry.rows() == []
 
 
+@pytest.mark.scenario("The GPU allowance is reserved before the job starts")
+def test_the_gpu_allowance_is_reserved_before_the_job_starts(
+    toy: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex round 3 (PR 3, row 5): the spend was written after the work, so a killed
+    orchestrator left no charge. While the verify steps run, another process (a new
+    Registry on the same file) must already see the whole allowance the job may use;
+    afterwards only the hours used stay charged."""
+    seen: list[float] = []
+
+    def verify(
+        self: gates.ExperimentJob, sha: str, ctx: RunContext, deadline: float, by: str
+    ) -> str:
+        seen.append(Registry(self.registry.path).spent(ctx.run_id, "gpu_hours"))
+        return ""
+
+    monkeypatch.setattr(gates.ExperimentJob, "verify", verify)
+    project = copy_project(toy, tmp_path / "p")
+    agents = cooperative(proposer=proposing(with_budget("gpu_hours = 2")))
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert seen and seen[0] == pytest.approx(1.0), seen  # min(timeout 1 h, 2 h approved)
+    db = sqlite3.connect(run.registry.path)
+    try:
+        (charged,) = db.execute("SELECT SUM(amount) FROM spend WHERE kind='gpu_hours'").fetchone()
+    finally:
+        db.close()
+    assert charged < 0.1, "after the job only the hours it used stay charged"
+
+
+@pytest.mark.scenario("Concurrent jobs cannot share one allowance")
+def test_concurrent_reservations_cannot_share_one_allowance(tmp_path: Path) -> None:
+    first = Registry(tmp_path / "runs.db")
+    second = Registry(tmp_path / "runs.db")  # another job of the same run, another process
+    a = first.reserve("r1", "gpu_hours", 0.6, limit=1.0)
+    b = second.reserve("r1", "gpu_hours", 0.6, limit=1.0)
+    assert a is not None and a[1] == pytest.approx(0.6)
+    assert b is not None and b[1] == pytest.approx(0.4), "only what the first left"
+    assert second.reserve("r1", "gpu_hours", 0.1, limit=1.0) is None, "nothing left"
+    first.settle(a[0], 0.1)  # the first job used 0.1 h of its 0.6
+    assert second.spent("r1", "gpu_hours") == pytest.approx(0.5)
+    first.settle(b[0], 5.0)  # a settle never charges more than was reserved
+    assert second.spent("r1", "gpu_hours") == pytest.approx(0.5)
+
+
 @pytest.mark.scenario("Spending survives a restart")
 def test_budget_spending_survives_a_restart(tmp_path: Path) -> None:
     """The spend lives in the registry, not in the process: a restarted orchestrator
