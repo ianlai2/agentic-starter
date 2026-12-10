@@ -18,6 +18,7 @@
 - [masked-failure] Codex's comment on PR 5, row 2: finite differences whose sums overflow (five of 1e308) gave a non-finite interval, and the sign-flip sums could be `inf - inf` → `_validated` refuses differences whose largest sum, bounded in Python floats, isn't finite (`test_finite_differences_whose_sum_overflows_are_refused`).
 - [missing-test] Codex's comment on PR 5, row 3: module discovery in the meta-tests read only the top level of `ml_checks`, so a public check in a nested package escaped registration and the empty-input cases → discovery walks nested packages (`test_discovery_finds_a_module_in_a_nested_package`); it then found `ml_checks.examples.test_example_checks`, exempted as example tests a project copies.
 - [wrong-command] Codex rows on PR 5, round 3: the floor fix rewrote the line the mutant "zero differences count as seeds" targeted, and the full mutant run before committing found it stale (`2 failed, 510 passed`) → the mutant now replaces the measured floor with `2**-n` over every seed, zeros included, and is caught.
+- [wrong-command] Restacking graph-self-tuning onto the live-run driver, a keep-both conflict resolver dropped a `[[mutant]]` header that git had kept as shared context, leaving `tests/mutants.toml` unparseable in the restacked branch → the header was restored in the commit that added that mutant (a fixup, autosquashed), found by comparing the branch's delta before and after the restack; CI's `test_every_mutant_still_matches_the_code` would also have failed on the unparseable file.
 
 ## Proofs that checks fail
 
