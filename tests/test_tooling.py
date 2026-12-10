@@ -375,6 +375,8 @@ def test_the_encoding_rule_catches_the_windows_mistake() -> None:
     assert locale_decoded_calls(past) == [2]
     fixed = past.replace("text=True", 'encoding="utf-8"')
     assert locale_decoded_calls(fixed) == []
+
+
 def test_vendored_graph_is_checked_by_its_own_tools() -> None:
     """graph/ keeps upstream's lint and types; template tools skip it, CI runs its own."""
     import tomllib
