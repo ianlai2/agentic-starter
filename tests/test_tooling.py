@@ -260,8 +260,8 @@ WINDOWS_DROPPED = {
         " .jobs.test.steps[5].if",
     ),
     "continue-on-error": (
-        "    timeout-minutes: 35\n",
-        "    timeout-minutes: 35\n    continue-on-error: true\n",
+        "    timeout-minutes: 52\n",
+        "    timeout-minutes: 52\n    continue-on-error: true\n",
         "no continue-on-error (a failure must fail the run): .jobs.test",
     ),
     "runs-on-ubuntu": (

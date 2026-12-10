@@ -107,8 +107,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # agentgraph's own checks at 56005bb took 644 s; about twice that. Re-measured after the copy.
-    timeout-minutes: 22
+    # Measured after the re-vendor at 56005bb: 549 s (run 48623476091). About twice that.
+    timeout-minutes: 19
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -140,9 +140,9 @@ jobs:
         # scenario: Adopt on Windows in CI
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Measured on the stack's top: windows-latest 17.3 min (run 48395131090), ubuntu-latest
-    # 9.5 min. About twice the slowest leg, since the suite grows with each change.
-    timeout-minutes: 35
+    # Measured after the re-vendor at 56005bb: windows-latest 26.0 min (run 48623476091), the
+    # slowest leg. About twice that, since the suite grows with each change.
+    timeout-minutes: 52
     defaults:
       run:
         shell: bash  # Git Bash on Windows, matching how adopt.sh is run there
