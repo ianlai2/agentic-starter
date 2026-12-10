@@ -215,25 +215,53 @@ def test_a_fully_answered_pr_body_passes() -> None:
     assert g.check_pr_body(_answered("n/a", "no GPU backend in this change")) == []
 
 
-def test_the_checklist_has_the_30_items_word_for_word() -> None:
-    assert len(g.PR_CHECKLIST) == 30
-    assert len(set(g.PR_CHECKLIST)) == 30
+ITEM_16 = (
+    "Every check fails on empty input and on input it can't parse. A meta-test covers every"
+    " public check and parser, and its list is derived from the code, not written by hand."
+    " A prevention test has a control that fails when the test observed nothing."
+)
+ITEM_19 = (
+    "Pre-registration is committed strictly before the runs it governs, the check compares the"
+    " committed files (and fails if it compared none), and the threshold states the metric's"
+    " direction. The seed list is part of the pre-registration. A seed added after a result on"
+    " any listed seed has been seen is not pre-registered, and a result that uses it is reported"
+    " as exploratory, not as meeting the threshold."
+)
+ITEMS_31_TO_33 = (
+    "A check counts as green only when its job ran every required step at the head SHA and"
+    " ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later"
+    " run never replaces a failed check of the same name unless it ran the same jobs.",
+    "Any rule that decides which jobs to skip compares the head with the PR's base, never with"
+    " the previous push; when the comparison cannot be made, every job runs.",
+    "Every prevention test states, in the test and in the PR, what it cannot observe (for"
+    " example other processes, another operating system, code outside the tests).",
+)
+
+
+def test_the_checklist_has_the_33_items_word_for_word() -> None:
+    """The user's list as approved on 2026-12-10 (items 31 to 33 and the sentences added to
+    items 16 and 19); both repos pin this text."""
+    assert len(g.PR_CHECKLIST) == 33
+    assert len(set(g.PR_CHECKLIST)) == 33
     assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
+    assert g.PR_CHECKLIST[15] == ITEM_16
+    assert g.PR_CHECKLIST[18] == ITEM_19
     assert g.PR_CHECKLIST[26] == (
         "Results state where they were verified (CI run, local, which OS). A red check with"
         ' zero steps is "not run", not a failure.'
     )
-    assert g.PR_CHECKLIST[-1] == (
+    assert g.PR_CHECKLIST[29] == (
         "A PR is called ready only when a full CI run, Windows job included, is green at its"
         " head SHA and is linked in the PR body."
     )
+    assert g.PR_CHECKLIST[30:] == ITEMS_31_TO_33
 
 
 def test_the_template_as_written_fails() -> None:
     """The template itself, not filled in, must fail: every item is unanswered."""
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     problems = g.check_pr_body(text)
-    assert sum("not answered" in p for p in problems) == 30, problems
+    assert sum("not answered" in p for p in problems) == 33, problems
     assert any("Retro" in p for p in problems)
     assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
 

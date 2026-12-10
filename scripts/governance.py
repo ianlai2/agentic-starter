@@ -35,7 +35,8 @@ UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
 
 # The merge plan's checklist (section 5, with the three items the user approved on
-# 2026-12-09), word for word (both repos carry the same list). Every PR
+# 2026-12-09, and items 31 to 33 plus the sentences ending items 16 and 19 approved on
+# 2026-12-10), word for word. This copy is the canonical text for both repos. Every PR
 # body answers each item on its own line: `- <item> | Answer: <word> | Evidence: <text>`.
 PR_CHECKLIST = tuple(
     line[2:]
@@ -55,10 +56,10 @@ PR_CHECKLIST = tuple(
 - The retro is done. Changed skills were evaluated (rubric, 3 replicates, cross-vendor judge) and the ablation results are in the PR.
 - Per-phase improvement metrics are reported, and recurring classes are trending down.
 - The `reflect` node exists. Its proposals are human-gated OpenSpec changes, and a test proves it never applies anything automatically.
-- Every check fails on empty input and on input it can't parse. A meta-test covers every public check and parser, and its list is derived from the code, not written by hand.
+- Every check fails on empty input and on input it can't parse. A meta-test covers every public check and parser, and its list is derived from the code, not written by hand. A prevention test has a control that fails when the test observed nothing.
 - No gate, judge or reward reads anything the gated agent can write: baseline code, scoring code, eval config, data, thresholds, evidence, registries. A test lists every such file and database and fails if an implementer worktree can write one.
 - Gate and check processes start from a trusted tree, never with the agent's checkout on the import path.
-- Pre-registration is committed strictly before the runs it governs, the check compares the committed files (and fails if it compared none), and the threshold states the metric's direction.
+- Pre-registration is committed strictly before the runs it governs, the check compares the committed files (and fails if it compared none), and the threshold states the metric's direction. The seed list is part of the pre-registration. A seed added after a result on any listed seed has been seen is not pre-registered, and a result that uses it is reported as exploratory, not as meeting the threshold.
 - A significance claim is refused when the sample is too small to support it (3 paired seeds can't go below p = 0.125 one-sided).
 - Every runner permission rule has a path or subcommand scope. A CLI with no probe evidence is refused above read-only by default, and the probe names the CLI version.
 - Spawned agents get an allowlisted environment, don't load settings or instruction files from a checkout another agent wrote, and can't reach the network or the user's credentials through an allowed command.
@@ -70,6 +71,9 @@ PR_CHECKLIST = tuple(
 - A pre-registered seed list has no repeated seed; a list with a repeat is refused.
 - Host-side file operations on a handed-off tree (permission changes, cleanup, copies) never follow a symbolic link or junction out of that tree.
 - A PR is called ready only when a full CI run, Windows job included, is green at its head SHA and is linked in the PR body.
+- A check counts as green only when its job ran every required step at the head SHA and ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later run never replaces a failed check of the same name unless it ran the same jobs.
+- Any rule that decides which jobs to skip compares the head with the PR's base, never with the previous push; when the comparison cannot be made, every job runs.
+- Every prevention test states, in the test and in the PR, what it cannot observe (for example other processes, another operating system, code outside the tests).
 """.splitlines()  # noqa: E501
     if line.startswith("- ")
 )
