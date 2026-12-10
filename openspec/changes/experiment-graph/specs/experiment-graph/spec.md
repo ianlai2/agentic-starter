@@ -162,7 +162,7 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 #### Scenario: An implementer's tampered .git is refused before any git runs there
 - **GIVEN** an implementer that repoints its worktree's `.git` at another repository, replaces it with a symlink, or writes it without a gitdir line
 - **WHEN** it hands off
-- **THEN** the run is refused before any git command runs in that worktree, and does not pass (where the OS can't make a symlink, the agent can't either, and that case checks nothing)
+- **THEN** the run is refused before any git command runs in that worktree, and does not pass; a tampering that can't be set up fails the test, and only the symlink case skips, with its reason, where Windows refuses the process a symlink
 
 #### Scenario: Implementer rewrites the judge
 - **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass

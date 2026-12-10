@@ -52,6 +52,7 @@
 - [gate-trusts-agent] Rows 2 to 4 on PR 3, three ways around the scoring-path protection: `python -m scoring.eval` runs `scoring/__init__.py` first and only the module file was checked; the `smoke` command was never inspected; relative imports lost their depth, so `from .. import helper` never found `pkg/helper.py` → parent initialisers of a `-m` module and the smoke command's files must be protected, and relative imports resolve from the script's package (`tests/graph/test_gate_inputs.py::test_a_module_command_s_package_initialiser_must_be_protected`, `tests/graph/test_gate_inputs.py::test_the_smoke_command_s_script_must_be_protected`, `tests/graph/test_gate_inputs.py::test_a_relative_import_resolves_from_the_script_s_package`).
 - [wrong-command] Task 10.1 changed the verdict test to `word == "FAIL"` after its mutant was written, and the mutants were not re-run before the commit; `test_every_mutant_still_matches_the_code` caught it before any push → the mutant fixed in its own commit (fixup, autosquashed).
 - [wrong-command] The first fixup for that mutant was committed with the re-vendor's files still staged → undone with a soft reset of that unpushed commit and redone with only the mutant line in the index.
+- [masked-failure] codex on bcfd8b4 (PR 3 row 8): `test_a_tampered_dotgit_is_refused_before_any_git_runs_there` returned early on any `OSError` during the tampering, so a broken attack setup passed → the tampering raises, the test asserts it happened, and only the symlink case skips, before the run, on Windows, with its reason
 
 ## Proofs that checks fail
 
@@ -125,6 +126,7 @@ The first version of the audit missed the baseline case: it counted only files i
 - Re-vendor (task 10.2), run ends: `tests/graph/test_run_ends.py` (written before the re-vendor as `pending_test_run_ends.py`) failed on the new copy until the verifier's record carried the agent's pass (`'stalled' == 'awaiting_acceptance'`), then passed with `gates.run_end`.
 - The re-vendor at `56005bb` made `test_a_run_reads_nothing_an_implementer_wrote` fail: 2 reads of `<project>/.worktrees/toy-change/.git` by `Worktrees.pointer_problem` (agentgraph checks the pointer file before any git call). Allowed exactly that file, that reader and that count; `test_the_audit_allows_only_the_pointer_checks_two_reads_of_dotgit` shows a third read, another reader, or another file still fail.
 - With `Worktrees.pointer_problem` returning None (vendored copy edited locally, then restored), `test_a_tampered_dotgit_is_refused_before_any_git_runs_there` failed for all three tamperings: `AssertionError: [[git, -c, core.hooksPath=/dev/null, -c, core.fsmonitor=false, -C, ...], ...]` (11+ git calls in the tampered worktree).
+- With `_repoint` made to raise `OSError("setup broke")`, the old test passed (`1 passed`); the fixed one fails: `AssertionError: the tampering never happened, so nothing was tested`.
 
 ## Spec gaps not closed
 
@@ -136,7 +138,7 @@ The first version of the audit missed the baseline case: it counted only files i
 - [unstated-mechanism] The staleness check can't see that the verdict was really posted where the record says, or that the owner's decision is genuine: it reads what the person vendoring wrote, and the PR's reviewer reads it.
 - [gate-trusts-agent] No gate is isolated (upstream's ISOLATED_GATES is empty), so no template run can end `done`; every passing run waits for the human gate. The stand-in probe in tests now only decides the template's own gate wording.
 - [unstated-mechanism] Open findings at the vendored commit: the different-vendor verdict at agentgraph `56005bb` is FAIL (codex round 8, nine rows, agentgraph PR 5); vendored on the owner's decision of 2026-12-10, recorded in `vendor/graph.json`.
-- Where the OS cannot make a symlink (Windows without the privilege), the symlinked-`.git` case of `test_a_tampered_dotgit_is_refused_before_any_git_runs_there` checks nothing there; the agent cannot make one either.
+- Where Windows refuses the process a symlink, the symlinked-`.git` case of `test_a_tampered_dotgit_is_refused_before_any_git_runs_there` skips with that reason, and CI's skip rule fails the run; the agent could not make one either.
 
 ## Decisions made while user away
 

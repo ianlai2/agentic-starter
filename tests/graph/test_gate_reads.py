@@ -451,18 +451,22 @@ def test_a_tampered_dotgit_is_refused_before_any_git_runs_there(
     """The implementer can write its worktree's `.git`: repointed at another repository, a
     host git call there would run that repository's filters. agentgraph's handoff checks
     the pointer by reading it (the read the audit allows) and refuses before any git runs
-    in the worktree. Where the OS can't make a symlink (Windows without the privilege),
-    the agent can't either, so that case checks nothing there."""
+    in the worktree. A tampering that fails fails the test; only the symlink case skips,
+    and only where Windows refuses this process a symlink (the agent couldn't make one)."""
+    if tamper is _symlink:
+        try:
+            (tmp_path / "symlink-probe").symlink_to(tmp_path)
+        except OSError as e:
+            if sys.platform != "win32":
+                raise
+            pytest.skip(f"this Windows runner can't make a symlink, nor can an agent: {e}")
     project = copy_project(toy, tmp_path / "p")
     where: list[Path] = []
     mark: list[int] = []
 
     def edit(workdir: Path) -> None:
         _tune(workdir)
-        try:
-            tamper(workdir, tmp_path)
-        except OSError:  # no symlink privilege (Windows)
-            return
+        tamper(workdir, tmp_path)  # an attack that can't be set up fails the test
         where.append(workdir)
         mark.append(len(audited.procs))
 
@@ -472,8 +476,7 @@ def test_a_tampered_dotgit_is_refused_before_any_git_runs_there(
         run = run_graph(project, tmp_path, agents, _approve_when_asked())
     finally:
         audited.on = False
-    if not where:
-        return
+    assert where, "the tampering never happened, so nothing was tested"
     after = [argv for argv, cwd, _ in audited.procs[mark[0] :] if _git_in(argv, cwd, where[0])]
     assert after == [], after
     assert not run.result.startswith("PASS"), run.result
