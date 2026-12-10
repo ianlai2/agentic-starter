@@ -1758,6 +1758,7 @@ class FinisherGate(Gate):
                 f" The result is {label_note(gate)}. | finisher said: {said}"
             )
             _set_artifact(action, OUTCOME, why)
+            self.sign(ctx, "end")  # closed, earning nothing, like the NOT_ISOLATED path
             return action, meta
         if undecided:
             # Every check passed, but the gate can't prove it was isolated: no PASS and no

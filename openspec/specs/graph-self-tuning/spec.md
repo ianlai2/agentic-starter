@@ -61,9 +61,9 @@ Routing rewards and ablation SHALL take each run's implementer, arm and seed fro
 - **THEN** it is a failure
 
 #### Scenario: An inconclusive gate earns nothing and still ends the run
-- **GIVEN** a run whose checks all pass at a gate not proven isolated
+- **GIVEN** a run whose checks all pass at a gate not proven isolated, or whose gate is plainly inconclusive
 - **WHEN** the finisher ends it
-- **THEN** the signed gate row is `inconclusive (gate not isolated)`, the finisher signs the end marker, and the run counts neither as a pass nor as a failure for its implementer
+- **THEN** the signed gate row is `inconclusive (gate not isolated)` or `inconclusive`, the finisher signs the end marker, and the run counts neither as a pass nor as a failure for its implementer
 
 #### Scenario: A run that has not ended does not count
 - **GIVEN** an approved run with no end marker, and a run whose end marker counts other rows

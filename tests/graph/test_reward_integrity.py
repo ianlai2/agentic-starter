@@ -226,3 +226,30 @@ def test_a_run_whose_gate_is_not_isolated_earns_nothing_and_is_ended(
     assert gate == [gates.NOT_ISOLATED], gate
     assert events[-1].event == "end", [e.event for e in events]
     assert routing.outcome(events) is None
+
+
+@pytest.mark.scenario("An inconclusive gate earns nothing and still ends the run")
+def test_a_plainly_inconclusive_run_earns_nothing_and_is_ended(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The plainly inconclusive path (codex, next round, row 5 on PR 3) closes the run
+    the same way: its end is signed and it earns nothing."""
+    real = gates.VerifierGate._gate
+
+    def inconclusive(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        gate = real(self, *args, **kwargs)
+        gate["bound_to_base"] = gate["result"] = "inconclusive"
+        return gate
+
+    monkeypatch.setattr(gates.VerifierGate, "_gate", inconclusive)
+    key = key_file(tmp_path)
+    run = run_graph(
+        copy_project(toy, tmp_path / "p"), tmp_path, cooperative(), _approve_when_asked(),
+        key_file=key,
+    )  # fmt: skip
+    assert run.result.startswith("INCONCLUSIVE:"), run.result
+    events = [e for e in read_ledger(tmp_path / "runs.db", key) if e.run_id == run.run_id]
+    assert events[-1].event == "end", [e.event for e in events]
+    assert routing.outcome(events) is None
