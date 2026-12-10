@@ -216,6 +216,19 @@ class GuardedEstimator:
         self.fitted_ids: set[Any] = set()
         self.fitted = False
 
+    def _fitting(
+        self, X: Any, ids: Iterable[Any] | None, call: Any, *, accumulate: bool = False
+    ) -> Any:
+        """Record the rows, then fit. A fit that raises may leave the estimator in its old
+        state or partway into the new one, so both sets of rows stay recorded."""
+        before = set(self.fitted_ids)
+        self._record(X, ids, accumulate=accumulate)
+        try:
+            return call()
+        except BaseException:
+            self.fitted_ids = before | self.fitted_ids
+            raise
+
     def _record(self, X: Any, ids: Iterable[Any] | None, *, accumulate: bool = False) -> None:
         seen = _row_ids(X, ids)
         self.fitted_ids = self.fitted_ids | seen if accumulate else seen
@@ -227,33 +240,28 @@ class GuardedEstimator:
             _check_excludes(self.fitted_ids, self._test_ids, type(self._estimator).__name__)
 
     def fit(self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any) -> Any:
-        self._record(X, ids)
-        self._estimator.fit(X, y, **kw)
+        self._fitting(X, ids, lambda: self._estimator.fit(X, y, **kw))
         return self
 
     def fit_transform(
         self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
     ) -> Any:
-        self._record(X, ids)
-        return self._estimator.fit_transform(X, y, **kw)
+        return self._fitting(X, ids, lambda: self._estimator.fit_transform(X, y, **kw))
 
     def fit_predict(
         self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
     ) -> Any:
-        self._record(X, ids)
-        return self._estimator.fit_predict(X, y, **kw)
+        return self._fitting(X, ids, lambda: self._estimator.fit_predict(X, y, **kw))
 
     def fit_resample(
         self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
     ) -> Any:
-        self._record(X, ids)
-        return self._estimator.fit_resample(X, y, **kw)
+        return self._fitting(X, ids, lambda: self._estimator.fit_resample(X, y, **kw))
 
     def partial_fit(
         self, X: Any, y: Any = None, *, ids: Iterable[Any] | None = None, **kw: Any
     ) -> Any:
-        self._record(X, ids, accumulate=True)
-        self._estimator.partial_fit(X, y, **kw)
+        self._fitting(X, ids, lambda: self._estimator.partial_fit(X, y, **kw), accumulate=True)
         return self
 
     def __getattr__(self, name: str) -> Any:

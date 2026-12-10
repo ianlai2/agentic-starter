@@ -232,3 +232,31 @@ def test_non_integer_labels_are_trusted() -> None:
     scaler.fit(X.iloc[:8])
     with pytest.raises(CheckFailed):
         scaler.fit(X)
+
+
+class _Breaks:
+    """An estimator whose fit raises partway, after it may have changed its state."""
+
+    def fit(self, X: object, y: object = None) -> None:
+        raise RuntimeError("fit failed partway")
+
+
+@pytest.mark.proves("assert_fit_excludes")
+@pytest.mark.scenario("A fit that raises keeps what the estimator may have learned")
+@pytest.mark.parametrize("leaky_first", [True, False])
+def test_a_fit_that_raises_keeps_the_ids_it_may_hold(
+    frame: pd.DataFrame, leaky_first: bool
+) -> None:
+    """Codex row 9 on PR 1: a fit that raised replaced the recorded ids anyway, so a leaky
+    fit followed by a failed clean refit read as clean. Either order must still fail."""
+    X = frame[["x1", "x2"]]
+    test = X.index[:3]
+    guard = fit_guard(_Breaks(), test_ids=test, raise_on_fit=False)
+    inner = guard._estimator
+    guard._estimator = StandardScaler()
+    guard.fit(X if leaky_first else X.iloc[3:], ids=(X if leaky_first else X.iloc[3:]).index)
+    guard._estimator = inner
+    with pytest.raises(RuntimeError, match="partway"):
+        guard.fit(X.iloc[3:] if leaky_first else X, ids=(X.iloc[3:] if leaky_first else X).index)
+    with pytest.raises(CheckFailed, match="fitted on 3 test rows"):
+        assert_fit_excludes(guard, test_ids=test)

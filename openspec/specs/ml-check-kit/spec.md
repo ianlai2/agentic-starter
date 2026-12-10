@@ -56,6 +56,11 @@ The kit SHALL detect train/test leakage by row overlap (exact or by key columns)
 - **WHEN** the guard records the fit
 - **THEN** it refuses, asking for one id per row, and the guard still counts as never fitted
 
+#### Scenario: A fit that raises keeps what the estimator may have learned
+- **GIVEN** a guarded estimator fitted once, then refitted with a fit that raises partway
+- **WHEN** `assert_fit_excludes` runs, whichever of the two fits saw test rows
+- **THEN** it fails, because after a failed fit the estimator may hold either fit's rows
+
 #### Scenario: Patient appears in train and test
 - **GIVEN** a grouped split where one group id is in both train and test
 - **WHEN** the group-overlap check runs
