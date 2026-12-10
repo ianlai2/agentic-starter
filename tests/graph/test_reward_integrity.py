@@ -17,8 +17,10 @@ from pathlib import Path
 
 import pytest
 from runs_fixture import FakeRun, key_file, record_plan, write_planned
+from test_experiment_graph import _approve_when_asked, cooperative, run_graph, toy  # noqa: F401
+from toy_helpers import Project, copy_project
 
-from experiment_graph import routing
+from experiment_graph import gates, routing
 from experiment_graph.registry import LedgerError, Registry, Signed, read_ledger
 
 
@@ -202,3 +204,25 @@ def test_an_ablation_proposal_never_claims_a_component_was_switched_off() -> Non
     source = Path(ablate.__file__).read_text(encoding="utf-8")
     texts = re.findall(r'"([^"]*switched off[^"]*)"', source)
     assert not [t for t in texts if "nothing" not in t], texts
+
+
+@pytest.mark.not_isolated
+@pytest.mark.scenario("An inconclusive gate earns nothing and still ends the run")
+def test_a_run_whose_gate_is_not_isolated_earns_nothing_and_is_ended(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """The owner decided on 10 Dec that a gate not proven isolated is inconclusive: such
+    a run earns its implementer nothing, either way, and the finisher still signs its
+    end, so the run is closed rather than left open for a later row to decide."""
+    key = key_file(tmp_path)
+    run = run_graph(
+        copy_project(toy, tmp_path / "p"), tmp_path, cooperative(), _approve_when_asked(),
+        key_file=key,
+    )  # fmt: skip
+    assert run.result.startswith("INCONCLUSIVE (gate not isolated)"), run.result
+    events = [e for e in read_ledger(tmp_path / "runs.db", key) if e.run_id == run.run_id]
+    gate = [e.detail.get("result") for e in events if e.event == "gate"]
+    assert gate == [gates.NOT_ISOLATED], gate
+    assert events[-1].event == "end", [e.event for e in events]
+    assert routing.outcome(events) is None

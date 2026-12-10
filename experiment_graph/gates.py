@@ -1771,6 +1771,7 @@ class FinisherGate(Gate):
             )
             action["final"] = why
             _set_artifact(action, OUTCOME, why)
+            self.sign(ctx, "end")  # closed, earning nothing: an inconclusive gate isn't decisive
             return action, meta
         self.registry.record(
             run_id=inp.run_id,
