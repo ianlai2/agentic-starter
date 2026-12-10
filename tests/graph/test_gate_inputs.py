@@ -16,6 +16,7 @@ from agentgraph.runners.worktree import Worktrees
 
 from experiment_graph import gates
 from experiment_graph.graph import EDGES
+from experiment_graph.registry import Registry
 
 PREREG = (
     'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\n'
@@ -204,7 +205,9 @@ def test_the_handoff_is_the_worktree_head_not_what_the_agent_says(repo: Path) ->
     base = git(repo, "rev-parse", "HEAD")
     worktree = Worktrees(repo).implementer("c1")
     head = commit(worktree, {"train.py": "x = 3\n"})
-    gate = gates.ImplementerGate(Inner(), EDGES["implementer"], repo)
+    gate = gates.ImplementerGate(
+        Inner(), EDGES["implementer"], repo, registry=Registry(repo.parent / "runs.db")
+    )
     inp = SimpleNamespace(artifacts=board(base))
     forged = act({"branch": "main", "sha": base})
     action, _ = gate.after(inp, RunContext("r", "implementer"), forged, {})  # type: ignore[no-untyped-call]
@@ -216,7 +219,9 @@ def test_the_handoff_is_the_worktree_head_not_what_the_agent_says(repo: Path) ->
 def test_a_cancelled_implementer_hands_nothing_off(repo: Path) -> None:
     """Cancelled, the handoff wrapper returns the agent's own action unchanged."""
     base = git(repo, "rev-parse", "HEAD")
-    gate = gates.ImplementerGate(Inner(), EDGES["implementer"], repo)
+    gate = gates.ImplementerGate(
+        Inner(), EDGES["implementer"], repo, registry=Registry(repo.parent / "runs.db")
+    )
     ctx = RunContext("r", "implementer")
     ctx.cancel.set()
     forged = act({"branch": "main", "sha": base})

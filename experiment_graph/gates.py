@@ -20,6 +20,7 @@ import math
 import os
 import re
 import subprocess
+import time
 import tomllib
 import unicodedata
 from collections.abc import Iterable
@@ -94,12 +95,54 @@ IDENTITY = ["-c", "user.name=agentgraph", "-c", "user.email=agentgraph@localhost
 
 
 @dataclasses.dataclass(frozen=True)
+class Budget:
+    """The approved compute budget. `max_calls`: agent invocations after approval (each
+    implementer and verifier call spends one). `gpu_hours`: wall-clock hours the job's
+    verify steps may run, summed over the run's jobs. None means not limited here."""
+
+    max_calls: int | None = None
+    gpu_hours: float | None = None
+
+
+BUDGET_KEYS = ("max_calls", "gpu_hours")
+
+
+def parse_budget(table: Any) -> Budget:
+    """A [budget] the gates can enforce, or ValueError: an unknown key, or a value they
+    can't compare, would be a budget that is never applied."""
+    if not isinstance(table, dict) or not table:
+        raise ValueError("preregistration needs a [budget] table (max_calls, gpu_hours)")
+    for key in table:
+        if key not in BUDGET_KEYS:
+            raise ValueError(
+                f"preregistration [budget] has unknown key {key!r}: the gates enforce only"
+                f" {', '.join(BUDGET_KEYS)}"
+            )
+    calls = table.get("max_calls")
+    if calls is not None and (type(calls) is not int or calls < 0):
+        raise ValueError(
+            f"preregistration [budget] max_calls must be an integer >= 0, got {calls!r}"
+        )
+    hours = table.get("gpu_hours")
+    if hours is not None and (
+        not isinstance(hours, int | float)
+        or isinstance(hours, bool)
+        or not math.isfinite(hours)
+        or hours < 0
+    ):
+        raise ValueError(
+            f"preregistration [budget] gpu_hours must be a finite number >= 0, got {hours!r}"
+        )
+    return Budget(calls, None if hours is None else float(hours))
+
+
+@dataclasses.dataclass(frozen=True)
 class Preregistration:
     metric: str
     min_improvement: float
     higher_is_better: bool
     seeds: tuple[int, ...]
-    budget: dict[str, Any]
+    budget: Budget
     digest: str
 
 
@@ -139,9 +182,7 @@ def parse_preregistration(text: str) -> Preregistration:
             f"preregistration: seed {seed} is listed more than once; each seed is one paired"
             " run, so list every seed once"
         )
-    budget = data.get("budget")
-    if not isinstance(budget, dict) or not budget:
-        raise ValueError("preregistration needs a [budget] table (e.g. max_calls, gpu_hours)")
+    budget = parse_budget(data.get("budget"))
     return Preregistration(metric, float(bar), higher, tuple(seeds), budget, digest(text))
 
 
@@ -429,6 +470,15 @@ def paired_improvement(
 # ---- wrappers -----------------------------------------------------------------------
 
 
+def take_call(registry: Registry, run_id: str, board: dict[str, str], agent: str) -> str:
+    """Spend one of the approved pre-registration's max_calls for `agent`: "" if it may
+    run, else why not (nothing spent). The caller has checked the approval is current."""
+    calls = parse_preregistration(board[PREREG]).budget.max_calls
+    if calls is None or registry.take(run_id, "calls", calls):
+        return ""
+    return f"budget: the approved max_calls ({calls}) is spent, so the {agent} was not invoked"
+
+
 def _act(
     send: list[tuple[str, str]] | None = None, final: str = "", notes: str = ""
 ) -> dict[str, Any]:
@@ -482,6 +532,9 @@ class Gate:
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         self.check_needs(inp.artifacts)
         self.before(inp, ctx)
+        refused = self.spend(inp, ctx)
+        if refused is not None:  # over budget: the agent is not invoked
+            return RunResult(refused, {"vendor": self.vendor})
         res = self.inner.run(inp, ctx)
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
         action, meta = self.after(inp, ctx, action, dict(res.meta or {}))
@@ -489,6 +542,11 @@ class Gate:
 
     def before(self, inp: AgentInput, ctx: RunContext) -> None:
         """Receiving-side backstop: raise InvalidAction to refuse without invoking the agent."""
+
+    def spend(self, inp: AgentInput, ctx: RunContext) -> dict[str, Any] | None:
+        """Charge this call to the approved budget; an action to return instead of
+        invoking the agent when it is spent, None to go on. Only gated nodes charge."""
+        return None
 
     def after(
         self, inp: AgentInput, ctx: RunContext, action: dict[str, Any], meta: dict[str, Any]
@@ -600,16 +658,28 @@ class ImplementerGate(Gate):
     needs = {APPROVAL: ["digest", "base", "by"]}  # noqa: RUF012
 
     def __init__(
-        self, inner: Any, edges: list[str], repo: Path, protected: Iterable[str] = PROTECTED
+        self,
+        inner: Any,
+        edges: list[str],
+        repo: Path,
+        protected: Iterable[str] = PROTECTED,
+        *,
+        registry: Registry,
     ):
         super().__init__(inner, edges)
-        self.repo, self.protected = repo, tuple(protected)
+        self.repo, self.protected, self.registry = repo, tuple(protected), registry
 
     def before(self, inp, ctx):  # type: ignore[no-untyped-def]
         # `needs` makes agentgraph check the approval exists; this checks it is for the
         # pre-registration on the board now, which agentgraph can't see.
         if approved(inp.artifacts) is None:
             raise PreconditionMissing("the approval is not for the current pre-registration")
+
+    def spend(self, inp: AgentInput, ctx: RunContext) -> dict[str, Any] | None:
+        # No implementer -> finisher edge: the refusal is a refused handoff, which the
+        # job (code) reports to the finisher as a FAIL without running anything.
+        why = take_call(self.registry, ctx.run_id, inp.artifacts, "implementer")
+        return self.refuse(_act(), "", "", why) if why else None
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
         _drop_sends(action, "job", "only the gate starts the job")
@@ -733,8 +803,24 @@ class ExperimentJob:
     name = "job:verify"
     permission = "edit"
 
-    def __init__(self, repo: Path, change: str, python: str, timeout: float = 3600.0):
+    def __init__(
+        self, repo: Path, change: str, python: str, registry: Registry, timeout: float = 3600.0
+    ):
         self.repo, self.change, self.python, self.timeout = repo, change, python, timeout
+        self.registry = registry
+
+    def limit(self, inp: AgentInput, ctx: RunContext) -> tuple[float, str]:
+        """Seconds the verify steps may run in all, and what sets that limit: the job's
+        timeout, the approved gpu_hours left for this run (wall-clock time stands in for
+        GPU time), or the orchestrator's own max_gpu_hours."""
+        limits = [(self.timeout, f"the job's timeout ({self.timeout:g} s)")]
+        hours = parse_preregistration(inp.artifacts[PREREG]).budget.gpu_hours
+        if hours is not None:
+            left = hours - self.registry.spent(ctx.run_id, "gpu_hours")
+            limits.append((left * 3600, f"the approved gpu_hours ({hours!r})"))
+        if ctx.gpu_hours_remaining is not None:
+            limits.append((ctx.gpu_hours_remaining * 3600, "the orchestrator's max_gpu_hours"))
+        return min(limits, key=lambda x: x[0])
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         handoff = _json(inp.artifacts, HANDOFF) or {}
@@ -746,24 +832,23 @@ class ExperimentJob:
             return RunResult(
                 _act([("finisher", "FAIL: no valid handoff to run")]), {"vendor": self.vendor}
             )
+        if approved(inp.artifacts) is None:
+            msg = "FAIL: the approval is not for the current pre-registration"
+            return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor})
+        seconds, by = self.limit(inp, ctx)
+        if seconds <= 0:
+            msg = f"FAIL: budget: no gpu_hours left under {by}; the job did not run"
+            return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
+        start = time.monotonic()
+        try:
+            failed = self.verify(sha, ctx, start + seconds, by)
+        finally:
+            hours = (time.monotonic() - start) / 3600
+            self.registry.spend(ctx.run_id, "gpu_hours", hours)
+        meta = {"vendor": self.vendor, "sha": sha, "gpu_hours": hours}
+        if failed:
+            return RunResult(_act([("finisher", failed)]), meta)
         path = self.repo / ".worktrees" / f"runs-{sha[:12]}-a{ctx.attempt}"
-        if path.exists():
-            _git(self.repo, "worktree", "remove", "--force", str(path))
-        _git(self.repo, "worktree", "add", "--detach", str(path), sha)
-        for step in VERIFY_STEPS:
-            argv, env = kit(self.python, self.repo, step, path)
-            r = run_tree(
-                argv,
-                cwd=str(self.repo),
-                env=env,
-                timeout=self.timeout,
-                cancelled=ctx.cancelled,
-                cap=64 * 1024,
-            )
-            if r.returncode != 0 or r.timed_out:
-                tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-15:])
-                msg = f"FAIL: verify {step} failed at {sha[:12]}:\n{tail}"
-                return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
         rel = f"experiments/runs/{sha}/evidence.json"
         _git(path, "add", "experiments/runs")
         _git(
@@ -783,14 +868,41 @@ class ExperimentJob:
         )
         record = {"code_sha": sha, "evidence_sha": evidence_sha, "path": rel, "branch": branch}
         action["artifacts"] = [{"key": EVIDENCE, "content": json.dumps(record)}]
-        return RunResult(action, {"vendor": self.vendor, "sha": evidence_sha})
+        return RunResult(action, {**meta, "sha": evidence_sha})
+
+    def verify(self, sha: str, ctx: RunContext, deadline: float, by: str) -> str:
+        """Run the verify steps at `sha` by `deadline` (one deadline for all the steps):
+        "" when they all pass, else the FAIL to send the finisher."""
+        path = self.repo / ".worktrees" / f"runs-{sha[:12]}-a{ctx.attempt}"
+        if path.exists():
+            _git(self.repo, "worktree", "remove", "--force", str(path))
+        _git(self.repo, "worktree", "add", "--detach", str(path), sha)
+        for step in VERIFY_STEPS:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return f"FAIL: budget: {by} ran out before verify {step} at {sha[:12]}"
+            argv, env = kit(self.python, self.repo, step, path)
+            r = run_tree(
+                argv,
+                cwd=str(self.repo),
+                env=env,
+                timeout=left,
+                cancelled=ctx.cancelled,
+                cap=64 * 1024,
+            )
+            if r.timed_out:
+                return f"FAIL: budget: {by} ran out during verify {step} at {sha[:12]}"
+            if r.returncode != 0:
+                tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-15:])
+                return f"FAIL: verify {step} failed at {sha[:12]}:\n{tail}"
+        return ""
 
 
 class JobGate(Gate):
     """The job is code: the evidence record it writes is the only reserved key it may set."""
 
     keep = (EVIDENCE,)
-    needs = {HANDOFF: ["branch", "sha"]}  # noqa: RUF012
+    needs = {HANDOFF: ["branch", "sha"], APPROVAL: ["digest", "base", "by"]}  # noqa: RUF012
 
 
 class VerifierGate(Gate):
@@ -805,10 +917,21 @@ class VerifierGate(Gate):
     }
 
     def __init__(
-        self, inner: Any, edges: list[str], repo: Path, python: str, timeout: float = 600.0
+        self,
+        inner: Any,
+        edges: list[str],
+        repo: Path,
+        python: str,
+        timeout: float = 600.0,
+        *,
+        registry: Registry,
     ):
         super().__init__(inner, edges)
-        self.repo, self.python, self.timeout = repo, python, timeout
+        self.repo, self.python, self.timeout, self.registry = repo, python, timeout, registry
+
+    def spend(self, inp: AgentInput, ctx: RunContext) -> dict[str, Any] | None:
+        why = take_call(self.registry, ctx.run_id, inp.artifacts, "verifier")
+        return _act([("finisher", f"FAIL: {why}")]) if why else None
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         self.check_needs(inp.artifacts)
@@ -816,6 +939,9 @@ class VerifierGate(Gate):
         prereg_text = inp.artifacts.get(PREREG)
         if prereg_text is None or approved(inp.artifacts) is None:
             raise PreconditionMissing("the approval is not for the current pre-registration")
+        refused = self.spend(inp, ctx)
+        if refused is not None:  # over budget: neither the gate's checks nor the agent run
+            return RunResult(refused, {"vendor": self.vendor})
         # The agent reads upstream's verifier checkout, stripped of agent-tool config;
         # the gate's own kit runs read a plain checkout of the same commit (gate_checkout).
         checkout = Worktrees(self.repo).verifier(str(evidence["evidence_sha"]))

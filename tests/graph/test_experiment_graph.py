@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import dataclasses
 import json
 import re
 import sqlite3
@@ -343,6 +344,156 @@ DIRECTED = 'metric = "accuracy"\nmin_improvement = 0.1\nhigher_is_better = true\
 def test_incomplete_preregistration_is_refused(text: str, expect: str) -> None:
     with pytest.raises(ValueError, match=expect):
         gates.parse_preregistration(text)
+
+
+UNENFORCEABLE = [
+    ("", "needs a [budget] table"),
+    ("max_call = 3", "unknown key 'max_call'"),
+    ("max_calls = -1", "max_calls must be an integer >= 0"),
+    ("max_calls = 2.5", "max_calls must be an integer >= 0"),
+    ("max_calls = true", "max_calls must be an integer >= 0"),
+    ("gpu_hours = -0.5", "gpu_hours must be a finite number >= 0"),
+    ("gpu_hours = nan", "gpu_hours must be a finite number >= 0"),
+    ("gpu_hours = inf", "gpu_hours must be a finite number >= 0"),
+    ("gpu_hours = true", "gpu_hours must be a finite number >= 0"),
+]
+
+
+@pytest.mark.parametrize(("budget", "expect"), UNENFORCEABLE)
+@pytest.mark.scenario("A budget the gate cannot enforce")
+def test_an_unenforceable_budget_is_refused(budget: str, expect: str) -> None:
+    """A key the gates don't read, or a value they can't compare, would be a budget that
+    is never applied: refused at parse, so it never reaches the human for approval."""
+    text = DIRECTED + f"seeds = {SEEDS}\n[budget]\n{budget}\n"
+    with pytest.raises(ValueError, match=re.escape(expect)):
+        gates.parse_preregistration(text)
+
+
+def test_a_zero_budget_parses_so_the_gates_enforce_it() -> None:
+    text = DIRECTED + f"seeds = {SEEDS}\n[budget]\nmax_calls = 0\ngpu_hours = 0\n"
+    assert gates.parse_preregistration(text).budget == gates.Budget(max_calls=0, gpu_hours=0.0)
+    only_calls = DIRECTED + f"seeds = {SEEDS}\n[budget]\nmax_calls = 3\n"
+    assert gates.parse_preregistration(only_calls).budget == gates.Budget(3, None)
+
+
+def with_budget(budget: str) -> str:
+    """PREREG with its [budget] table replaced."""
+    assert PREREG.endswith("[budget]\nmax_calls = 30\n")
+    return PREREG.removesuffix("max_calls = 30\n") + budget + "\n"
+
+
+def proposing(text: str) -> Callable[..., dict[str, Any]]:
+    def fn(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": text})
+
+    return fn
+
+
+def asks_for_rework(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+    return act(send=[("implementer", "try again")], artifacts={"verdict": "fail: scripted"})
+
+
+def unread_fields(package: Path) -> list[str]:
+    """Fields of the parsed pre-registration and its budget that no code in `package`
+    reads (an attribute access outside the parsers): parsed, approved, never applied."""
+    parsers = {"parse_preregistration", "parse_budget"}
+    read: set[str] = set()
+    for path in sorted(package.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        skip = {
+            id(n)
+            for f in ast.walk(tree)
+            if isinstance(f, ast.FunctionDef) and f.name in parsers
+            for n in ast.walk(f)
+        }
+        read |= {
+            n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and id(n) not in skip
+        }
+    wanted = [
+        *(f.name for f in dataclasses.fields(gates.Preregistration)),
+        *(f.name for f in dataclasses.fields(gates.Budget)),
+    ]
+    return [f for f in wanted if f not in read]
+
+
+def test_every_preregistration_field_is_applied() -> None:
+    """`[budget]` was parsed, required and approved for a whole review round while no code
+    read it. A field the human approves must be one some gate applies. Limit: this sees
+    an attribute read, not whether the read changes what the gate does; the budget's
+    behaviour is pinned by the run tests below."""
+    assert unread_fields(Path(gates.__file__).parent) == []
+
+
+@pytest.mark.scenario("A zero call budget")
+def test_a_zero_call_budget_invokes_no_agent_after_approval(toy: Project, tmp_path: Path) -> None:
+    project = copy_project(toy, tmp_path / "p")
+    agents = cooperative(proposer=proposing(with_budget("max_calls = 0")))
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert run.agents["implementer"].calls == []
+    assert run.agents["verifier"].calls == []
+    assert run.result.startswith("FAIL"), run.result
+    assert "max_calls (0) is spent" in run.result, run.result
+    assert run.artifact("evidence") is None, "the job ran without an implementer"
+    assert run.registry.rows() == []
+
+
+@pytest.mark.parametrize(
+    ("max_calls", "implementer", "verifier_calls"),
+    [(2, 1, 1), (3, 2, 1)],
+    ids=["rework-refused", "second-verify-refused"],
+)
+@pytest.mark.scenario("The call budget runs out mid-run")
+def test_the_call_budget_counts_every_gated_call(
+    toy: Project, tmp_path: Path, max_calls: int, implementer: int, verifier_calls: int
+) -> None:
+    """Unlimited, this run is implementer, verifier (asks for rework), implementer,
+    verifier: four gated calls. A smaller budget stops it at exactly max_calls."""
+    project = copy_project(toy, tmp_path / "p")
+    agents = cooperative(
+        proposer=proposing(with_budget(f"max_calls = {max_calls}")), verifier=asks_for_rework
+    )
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert len(run.agents["implementer"].calls) == implementer
+    assert len(run.agents["verifier"].calls) == verifier_calls
+    assert f"max_calls ({max_calls}) is spent" in run.result, run.result
+    assert run.registry.spent(run.run_id, "calls") == max_calls
+
+
+@pytest.mark.parametrize(
+    ("hours", "expect"),
+    [("0", "no gpu_hours left"), ("1e-9", "gpu_hours (1e-09) ran out")],
+    ids=["zero", "runs-out"],
+)
+@pytest.mark.scenario("The GPU-hours budget runs out")
+def test_the_gpu_hours_budget_stops_the_job(
+    toy: Project, tmp_path: Path, hours: str, expect: str
+) -> None:
+    project = copy_project(toy, tmp_path / "p")
+    agents = cooperative(proposer=proposing(with_budget(f"gpu_hours = {hours}")))
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert len(run.agents["implementer"].calls) == 1
+    assert run.agents["verifier"].calls == []
+    assert run.artifact("evidence") is None
+    assert expect in run.result, run.result
+    assert run.registry.rows() == []
+
+
+@pytest.mark.scenario("Spending survives a restart")
+def test_budget_spending_survives_a_restart(tmp_path: Path) -> None:
+    """The spend lives in the registry, not in the process: a restarted orchestrator
+    (a new Registry on the same file) sees what the run already spent."""
+    first = Registry(tmp_path / "runs.db")
+    assert first.take("r1", "calls", limit=2)
+    first.spend("r1", "gpu_hours", 0.25)
+    again = Registry(tmp_path / "runs.db")
+    assert again.take("r1", "calls", limit=2)
+    assert not again.take("r1", "calls", limit=2), "a third call past max_calls = 2"
+    again.spend("r1", "gpu_hours", 0.5)
+    assert again.spent("r1", "calls") == 2
+    assert again.spent("r1", "gpu_hours") == 0.75
+    assert again.spent("r2", "calls") == 0, "another run's spend is its own"
 
 
 @pytest.mark.scenario("Implementer before approval")
@@ -812,10 +963,16 @@ def _verifier_input(artifacts: dict[str, str]) -> AgentInput:
     )
 
 
-def test_gate_refuses_a_stale_approval_or_incomplete_evidence(toy: Project) -> None:
+def test_gate_refuses_a_stale_approval_or_incomplete_evidence(toy: Project, tmp_path: Path) -> None:
     """The gates re-check their own `needs` (and that the approval is for this text), so
     they fail closed even if agentgraph's precondition check doesn't hold."""
-    gate = gates.VerifierGate(Agent(verifier("pass")), EDGES["verifier"], toy.root, sys.executable)
+    gate = gates.VerifierGate(
+        Agent(verifier("pass")),
+        EDGES["verifier"],
+        toy.root,
+        sys.executable,
+        registry=Registry(tmp_path / "runs.db"),
+    )
     ctx = RunContext(run_id="r", agent="verifier")
     current = json.dumps({"digest": gates.digest(PREREG), "base": "0" * 40, "by": HUMAN})
     stale = json.dumps({"digest": gates.digest("an older text"), "base": "0" * 40, "by": HUMAN})

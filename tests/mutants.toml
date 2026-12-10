@@ -276,3 +276,38 @@ file = "experiment_graph/gates.py"
 find = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))"
 replace = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))\n        (checkout / \"notes.txt\").read_bytes() if False else None"
 test = "tests/graph/test_gate_reads.py::test_every_read_site_says_where_its_input_comes_from"
+
+[[mutant]]
+name = "the approved [budget] is never applied (codex round 2)"
+file = "experiment_graph/gates.py"
+find = "        refused = self.spend(inp, ctx)\n        if refused is not None:  # over budget: the agent is not invoked"
+replace = "        refused = None\n        if refused is not None:  # over budget: the agent is not invoked"
+test = "tests/graph/test_experiment_graph.py::test_a_zero_call_budget_invokes_no_agent_after_approval"
+
+[[mutant]]
+name = "the call budget allows one call too many"
+file = "experiment_graph/registry.py"
+find = "                if float(db.execute(q, (run_id, kind)).fetchone()[\"s\"]) + 1 > limit:"
+replace = "                if float(db.execute(q, (run_id, kind)).fetchone()[\"s\"]) > limit:"
+test = "tests/graph/test_experiment_graph.py::test_budget_spending_survives_a_restart"
+
+[[mutant]]
+name = "the verifier's call is not charged"
+file = "experiment_graph/gates.py"
+find = "        why = take_call(self.registry, ctx.run_id, inp.artifacts, \"verifier\")"
+replace = "        why = \"\""
+test = "tests/graph/test_experiment_graph.py::test_the_call_budget_counts_every_gated_call[second-verify-refused]"
+
+[[mutant]]
+name = "the job ignores the approved gpu_hours"
+file = "experiment_graph/gates.py"
+find = "            limits.append((left * 3600, f\"the approved gpu_hours ({hours!r})\"))"
+replace = "            pass"
+test = "tests/graph/test_experiment_graph.py::test_the_gpu_hours_budget_stops_the_job[zero]"
+
+[[mutant]]
+name = "an unknown [budget] key is accepted and never applied"
+file = "experiment_graph/gates.py"
+find = "        if key not in BUDGET_KEYS:"
+replace = "        if False:"
+test = "tests/graph/test_experiment_graph.py::test_an_unenforceable_budget_is_refused"

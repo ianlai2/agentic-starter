@@ -6,10 +6,12 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from experiment_graph import bind, gates
+from ml_checks import verify as ml_verify
 from paths import REPO_ROOT
 
 THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\n'
@@ -41,6 +43,23 @@ def test_evidence_that_is_not_an_object_is_a_problem(tmp_path: Path, evidence: o
     assert bind.problems(tmp_path, evidence, "accuracy", [3], tmp_path) == [
         "the evidence is not a JSON object"
     ]
+
+
+@pytest.mark.parametrize("baseline", [[1, 2], "x", 3, True, {"per_seed": [0.5]}])
+def test_a_baseline_that_is_not_an_object_is_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, baseline: object
+) -> None:
+    """Codex round 2: `{"baseline": [1, 2]}` raised AttributeError inside bind instead of
+    being reported; malformed evidence is a problem bind names, never a crash."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    settings = SimpleNamespace(
+        data=[], baseline="python baseline.py", preregistration=["threshold.toml"]
+    )
+    monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
+    monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
+    evidence = {"data_hash": "h", "baseline": baseline}
+    found = bind.problems(tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True)
+    assert found == ["the evidence has no per-seed baseline"], found
 
 
 def test_a_base_without_settings_is_a_problem(tmp_path: Path) -> None:

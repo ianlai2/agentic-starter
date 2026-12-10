@@ -43,7 +43,7 @@ PACKAGE = Path(gates.__file__).parent
 SOURCES = {
     "bind._committed_preregistration: read_text": "the approved base's checkout (--base)",
     "bind.main: read_text": "evidence the trusted kit wrote; bind compares it, re-run at the base",
-    "gates.ExperimentJob.run: process": "the job runs the candidate by design; via trusted_python",
+    "gates.ExperimentJob.verify: process": "runs the candidate by design; via trusted_python",
     "gates.VerifierGate._gate: process": "check-evidence and bind via trusted_python",
     "gates._exists: git cat-file": "git objects at the approved base",
     "gates._git: process": "git itself, with fixed arguments",

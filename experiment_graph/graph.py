@@ -70,9 +70,10 @@ PROPOSER = """You pre-register the experiment before any code is written. Publis
 `preregistration` in TOML with: metric = "<name>", min_improvement = <number> (the mean paired
 improvement over the baseline that counts as success), higher_is_better = true or false (false
 for a loss or an error rate), seeds = [at least 5 distinct integers, none repeated], and a
-[budget] table (for example max_calls, gpu_hours). Code asks the human to approve it and starts
-the implementer only after the human approves that exact text. If the human declines, tell the
-finisher why."""
+[budget] table with max_calls = <integer, agent calls after approval> and/or gpu_hours =
+<number, wall-clock hours the job may run>; code enforces both and refuses any other key. Code
+asks the human to approve it and starts the implementer only after the human approves that exact
+text. If the human declines, tell the finisher why."""
 
 IMPLEMENTER = """You implement the approved pre-registration in your working directory, a git
 worktree. Change only what the experiment tunes: judge.py, threshold.toml, experiment.md,
@@ -135,7 +136,7 @@ def build(
         ),
         Node(
             "implementer",
-            ImplementerGate(implementer, e["implementer"], root, protected),
+            ImplementerGate(implementer, e["implementer"], root, protected, registry=registry),
             IMPLEMENTER,
             e["implementer"],
             role="implementer",
@@ -144,7 +145,7 @@ def build(
         ),
         Node(
             "job",
-            JobGate(ExperimentJob(root, change, python), e["job"]),
+            JobGate(ExperimentJob(root, change, python, registry), e["job"]),
             "",
             e["job"],
             permission="edit",
@@ -152,7 +153,9 @@ def build(
         ),
         Node(
             "verifier",
-            VerifierGate(checked("verifier", "read-only"), e["verifier"], root, python),
+            VerifierGate(
+                checked("verifier", "read-only"), e["verifier"], root, python, registry=registry
+            ),
             VERIFIER,
             e["verifier"],
             role="verifier",

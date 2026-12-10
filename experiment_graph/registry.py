@@ -1,6 +1,8 @@
-"""The experiment registry: one row per run that finished with a passing gate.
+"""The experiment registry: one row per run that finished with a passing gate, and what
+each run has spent of its approved budget.
 
 It lives in ``runs.db`` beside agentgraph's ``run_records``, so ``reflect`` can join them.
+The spend is here, not in the gate's memory, so a restarted orchestrator still sees it.
 """
 
 from __future__ import annotations
@@ -18,6 +20,10 @@ CREATE TABLE IF NOT EXISTS experiments(
   code_sha TEXT NOT NULL, evidence_sha TEXT NOT NULL, evidence_path TEXT NOT NULL,
   metric TEXT NOT NULL, mean_improvement REAL NOT NULL, min_improvement REAL NOT NULL,
   verdict TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS spend(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, ts REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS spend_run ON spend(run_id, kind);
 """
 
 
@@ -50,3 +56,40 @@ class Registry:
     def rows(self) -> list[dict[str, Any]]:
         with self._connect() as db:
             return [dict(r) for r in db.execute("SELECT * FROM experiments ORDER BY id")]
+
+    def spent(self, run_id: str, kind: str) -> float:
+        """What `run_id` has spent of `kind` (calls, gpu_hours) so far."""
+        with self._connect() as db:
+            q = "SELECT COALESCE(SUM(amount), 0) s FROM spend WHERE run_id=? AND kind=?"
+            return float(db.execute(q, (run_id, kind)).fetchone()["s"])
+
+    def spend(self, run_id: str, kind: str, amount: float) -> None:
+        """Record spend that already happened (the job's wall-clock hours)."""
+        if not (amount >= 0 and amount != float("inf")):
+            raise ValueError(f"spend must be a finite amount >= 0, got {amount!r}")
+        with self._lock, self._connect() as db:
+            db.execute(
+                "INSERT INTO spend(run_id, kind, amount, ts) VALUES(?, ?, ?, ?)",
+                (run_id, kind, amount, time.time()),
+            )
+
+    def take(self, run_id: str, kind: str, limit: float) -> bool:
+        """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,
+        if it wouldn't. Atomic across processes: the check and the insert share one
+        write transaction."""
+        with self._lock:
+            db = self._connect()
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                q = "SELECT COALESCE(SUM(amount), 0) s FROM spend WHERE run_id=? AND kind=?"
+                if float(db.execute(q, (run_id, kind)).fetchone()["s"]) + 1 > limit:
+                    db.execute("ROLLBACK")
+                    return False
+                db.execute(
+                    "INSERT INTO spend(run_id, kind, amount, ts) VALUES(?, ?, 1, ?)",
+                    (run_id, kind, time.time()),
+                )
+                db.execute("COMMIT")
+                return True
+            finally:
+                db.close()

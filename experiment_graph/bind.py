@@ -151,7 +151,8 @@ def problems(
         )
     if not settings.baseline:
         return [*found, "verify.toml at the approved base has no baseline command"]
-    recorded = (evidence.get("baseline") or {}).get("per_seed")
+    baseline = evidence.get("baseline")
+    recorded = baseline.get("per_seed") if isinstance(baseline, dict) else None
     if not isinstance(recorded, dict):
         return [*found, "the evidence has no per-seed baseline"]
     for seed in seeds:

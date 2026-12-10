@@ -59,6 +59,34 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **WHEN** the gate parses it
 - **THEN** it is refused, naming the repeated seed or the floor of 5 distinct seeds
 
+### Requirement: The approved budget is enforced
+The pre-registration's `[budget]` SHALL hold only `max_calls` (an integer >= 0) and `gpu_hours` (a finite number >= 0), at least one of them, or be refused at parse. After approval, each implementer and verifier invocation SHALL spend one of the approved `max_calls`; an invocation past it SHALL be refused by code without invoking the agent and SHALL end the run with a FAIL that names the budget. The job's verify steps SHALL together run no longer than the approved `gpu_hours` left for the run (wall-clock time standing in for GPU time, summed over the run's jobs), SHALL NOT start when none is left, and SHALL report a budget stop as such. The spend SHALL be recorded in the registry, so a restarted orchestrator still sees it.
+
+#### Scenario: A budget the gate cannot enforce
+- **GIVEN** a `[budget]` that is empty, has an unknown key such as `max_call`, a negative, fractional or boolean `max_calls`, or a negative, NaN, infinite or boolean `gpu_hours`
+- **WHEN** the gate parses the pre-registration
+- **THEN** it is refused, naming the key and what it must be
+
+#### Scenario: A zero call budget
+- **GIVEN** an approved pre-registration with `max_calls = 0`
+- **WHEN** the run goes on after approval
+- **THEN** neither the implementer's nor the verifier's agent is invoked, the job doesn't run, and the outcome is a FAIL naming `max_calls`
+
+#### Scenario: The call budget runs out mid-run
+- **GIVEN** a verifier that asks for a rework, which unlimited makes four gated calls, and `max_calls` of 2 or 3
+- **WHEN** the run goes on
+- **THEN** exactly `max_calls` agent calls are made and spent, and the outcome is a FAIL naming `max_calls`
+
+#### Scenario: The GPU-hours budget runs out
+- **GIVEN** an approved `gpu_hours` of 0, or one too small for the verify steps
+- **WHEN** the job is started
+- **THEN** it doesn't run, or is stopped at the budget, no evidence is published, the verifier isn't invoked, and the outcome names `gpu_hours`
+
+#### Scenario: Spending survives a restart
+- **GIVEN** a run that has spent calls and GPU-hours
+- **WHEN** a new registry opens the same database
+- **THEN** it sees the same spend, and refuses a call past `max_calls`
+
 ### Requirement: The implementer can't change the gate
 A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/`, `graph/`, or any path the project lists under `protected` in `experiments/verify.toml` as committed at the approved base, SHALL be refused (paths compared without regard to letter case, Unicode normalization form, or trailing dots and spaces), and the threshold the gate uses SHALL come from the approved pre-registration. `protected` names what scores the candidate (scoring code, eval config, data), and every `preregistration` file is protected too; when `protected` is missing or empty, names an entry that doesn't exist at the approved base, or a protected script imports a local module that isn't protected, the handoff SHALL be refused before the job runs. In the directory of a listed Python script a handoff SHALL add only data files: a module, a new directory, a symlink or a submodule there SHALL be refused, because the script could import it before the installed module. A symlink or submodule (by git tree mode) beside a protected file, under a protected directory, or on a protected path SHALL be refused by the implementer gate and fail the verifier gate, which also refuses a protected path that resolves outside its checkout.
 
