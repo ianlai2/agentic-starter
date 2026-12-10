@@ -158,15 +158,6 @@ def reflect(
         return None
     date = date or datetime.date.today().isoformat()
     passes = len(registry.rows()) if registry is not None else _recorded_passes(runs_db)
-    folder = _new_folder(repo, date)
-    folder.mkdir(parents=True)
-    (folder / ".openspec.yaml").write_text(
-        f"schema: spec-driven\ncreated: {date}\nskip_specs: true\n", encoding="utf-8"
-    )
-    proposal = folder / "proposal.md"
-    proposal.write_text(_proposal(found, passes, date), encoding="utf-8")
-    return proposal
-    passes = len(registry.rows()) if registry is not None else 0
     return new_change(repo, "reflect", date, _proposal(found, passes, date))
 
 

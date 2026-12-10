@@ -163,6 +163,8 @@ def test_the_cli_leaves_the_records_database_as_it_was(tmp_path: Path) -> None:
     assert main(["--runs", str(path), "--repo", str(repo)]) == 0
     assert _schema(path) == before
     assert _status(repo) == []
+
+
 def test_an_inconclusive_gate_is_a_finding(tmp_path: Path) -> None:
     """A three-valued gate (batch 5): 'inconclusive' isn't a pass, even when the agent's
     verdict was 'pass', so reflect names it."""

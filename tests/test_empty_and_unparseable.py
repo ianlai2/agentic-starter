@@ -34,8 +34,6 @@ from sklearn.preprocessing import StandardScaler
 import corrections
 import governance
 import public_text
-from experiment_graph import metrics, routing
-from experiment_graph import ablate, metrics, routing
 from experiment_graph import ablate, metrics, registry, routing
 from ml_checks import verify
 from ml_checks.config import RunConfig, load_config
@@ -163,6 +161,8 @@ def _ci(tmp: Path, text: str) -> list[str]:
     (tmp / ".github" / "workflows").mkdir(parents=True)
     (tmp / ".github" / "workflows" / "ci.yml").write_text(text, encoding="utf-8")
     return governance.ci_jobs(tmp)
+
+
 def _key(tmp: Path) -> Path:
     """A valid ledger key, so a case reaches the input it is about."""
     path = tmp / "ledger.key"
