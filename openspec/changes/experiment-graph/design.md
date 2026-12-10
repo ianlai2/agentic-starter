@@ -56,3 +56,27 @@ That the gates hold under real agents that ignore instructions. Scripted agents 
 - Upstream changes the handoff gate's exception type on re-vendor. The tests pin our behaviour (refused, inner agent not invoked, no success row), not the exception class.
 - The graph-foundation scenario "Graph not yet available" stops being true once `graph/` exists; its test and spec move to "`--with-graph` copies the graph".
 - `graph/` adds a second lint/type config; template lint skips it, and `graph/`'s own checks run in CI as upstream's `vendored` job does.
+
+## Run end states (lands with the re-vendor)
+
+Today every template run ends `stalled`: a run the gate blocked, a run whose agent died and
+a run waiting for the human all look the same, and "accepted by the human gate (test gate
+inconclusive)" can't be reached through the lifecycle. Upstream's `gate-isolation` branch
+adds the states to land on: `awaiting_acceptance` (a passing gate that isn't isolated,
+stopped until `Control.accept` or `reject`) and `accepted` (never `done`, never a pass).
+
+- **Not isolated → the human gate.** With the re-vendored graph, the finisher of a run whose
+  checks all passed on a gate not proven isolated returns its `final` ("INCONCLUSIVE (gate
+  not isolated): ..."), and the verifier's record carries a passing verdict from a gate
+  that declares no isolation proof, so upstream's `_final_gate_mark` stops the run at
+  `awaiting_acceptance`; `accept` ends it `accepted`, with upstream's "[accepted by the
+  human gate (test gate inconclusive)]". No pass record either way.
+- **Blocked is not dead.** Upstream still ends both a blocked and a dead run `stalled`. The
+  template decides between them from the finisher's `outcome`, as the live-run driver
+  does: `gates.run_end(row, artifacts)` is `blocked` for a FAIL outcome, `dead` for a run
+  with none, and follows the status otherwise. A distinct upstream status for a run a
+  node ended on purpose (a `failed` with the finisher's reason) would be better, and is an
+  agentgraph request, not a change here.
+
+The tests are written and fail today: `tests/graph/pending_test_run_ends.py`, renamed to
+`test_run_ends.py` in the re-vendor commit, where they must pass.
