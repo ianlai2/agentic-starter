@@ -428,17 +428,40 @@ def _runs_root(root: Path) -> Path:
     return path
 
 
+def _inside_runs(root: Path, path: Path) -> Path:
+    """`path`, refused if it or any folder between it and the repository is a link or
+    resolves outside the repository: an eval can swap `runs/<sha>` for a link while it
+    runs, and verify would then read and write its files wherever that points."""
+    _runs_root(root)
+    rel = path.relative_to(root)
+    here = root
+    for part in rel.parts:
+        here = here / part
+        if here.is_symlink() or (
+            here.exists() and not here.resolve().is_relative_to(root.resolve())
+        ):
+            raise VerifyError(
+                f"{here.relative_to(root).as_posix()} links outside the repository, so run"
+                f" files would be read or written there: make {RUNS_DIR} and everything in it"
+                " real folders and files"
+            )
+    return path
+
+
 def launch(root: Path) -> str:
     settings = load_settings(root)
     return _run(root, settings.smoke, settings.launch_timeout, "smoke run").stdout
 
 
 def _seed_metrics(root: Path, command: str, seed: int, out: Path, timeout: float, what: str) -> Any:
+    _inside_runs(root, out.parent)
     out.parent.mkdir(parents=True, exist_ok=True)
+    _inside_runs(root, out)
     out.unlink(missing_ok=True)
     # Quote the path: the command is split with shell rules, and a repo path can contain spaces.
     cmd = command.replace("{seed}", str(seed)).replace("{out}", shlex.quote(out.as_posix()))
     _run(root, cmd, timeout, f"{what} (seed {seed})")
+    _inside_runs(root, out)  # the eval may have swapped its folder for a link
     if not out.is_file():
         raise VerifyError(f"{what} (seed {seed}) did not write metrics to {{out}}: {cmd}")
     data = json.loads(out.read_text(encoding="utf-8"))
@@ -481,7 +504,7 @@ def drive(root: Path) -> Path:
             )
             for seed in settings.seeds
         }
-    path = run_dir / "drive.json"
+    path = _inside_runs(root, run_dir / "drive.json")
     path.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
@@ -492,7 +515,8 @@ def _latest_drive(root: Path) -> dict[str, Any]:
     )
     if not candidates:
         raise VerifyError("no drive results found: run drive first")
-    data: dict[str, Any] = json.loads(candidates[0].read_text(encoding="utf-8"))
+    latest = _inside_runs(root, candidates[0])
+    data: dict[str, Any] = json.loads(latest.read_text(encoding="utf-8"))
     return data
 
 
@@ -536,7 +560,7 @@ def evidence(root: Path) -> Path:
     problems = validate_evidence(data)
     if problems:
         raise VerifyError("evidence is incomplete: " + "; ".join(problems))
-    path = runs / code_sha / "evidence.json"
+    path = _inside_runs(root, runs / code_sha / "evidence.json")
     path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
     return path
 

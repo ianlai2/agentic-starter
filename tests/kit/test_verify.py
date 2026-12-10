@@ -484,6 +484,42 @@ def test_runs_written_through_a_link_are_refused(project: Path, tmp_path: Path, 
     assert not list(outside.rglob("*.json")), "a run file was written outside the repository"
 
 
+SWAP = textwrap.dedent(
+    """
+    import json, pathlib, shutil, sys
+    args = dict(a.split("=", 1) for a in sys.argv[1:])
+    out = pathlib.Path(args["out"])
+    if not out.parent.is_symlink():  # the run folder becomes a link to a folder outside
+        shutil.rmtree(out.parent)
+        out.parent.symlink_to(args["outside"], target_is_directory=True)
+    json.dump({"accuracy": 0.9}, open(out, "w"))
+    """
+)
+
+
+@pytest.mark.scenario("A run folder swapped for a link during the runs")
+def test_a_run_folder_swapped_for_a_link_mid_run_is_refused(project: Path, tmp_path: Path) -> None:
+    """Codex round 3, row 2 on PR 1: `_runs_root` checked only `experiments` and `runs`, so
+    an eval that swaps `runs/<sha>` for a link to a folder outside the repository had the
+    later seed files and drive.json written there. The eval's own write through the link
+    can't be stopped (it runs with this process's rights, the owner's decision on gates
+    not isolated); verify writes nothing more and stops."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (project / "swap.py").write_text(SWAP)
+    toml = (project / "experiments" / "verify.toml").read_text()
+    py = Path(sys.executable).as_posix()
+    eval_line = next(line for line in toml.splitlines() if line.startswith("eval = "))
+    swapped = f'eval = "{py} swap.py seed={{seed}} out={{out}} outside={outside.as_posix()}"'
+    (project / "experiments" / "verify.toml").write_text(toml.replace(eval_line, swapped))
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "an eval that swaps its run folder for a link")
+    result = verify(project, "drive")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "links outside the repository" in result.stderr, result.stderr
+    assert sorted(p.name for p in outside.iterdir()) == ["seed-0.json"]  # the eval's own
+
+
 # --- second review (2c1b993) -------------------------------------------------------
 
 

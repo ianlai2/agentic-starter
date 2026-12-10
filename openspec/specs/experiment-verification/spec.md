@@ -104,6 +104,11 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **WHEN** `check-evidence` runs in a locale whose codepage is not UTF-8
 - **THEN** it reads the file as UTF-8 and reaches its verdict, as it does in a UTF-8 locale
 
+#### Scenario: A run folder swapped for a link during the runs
+- **GIVEN** an eval command that replaces `experiments/runs/<sha>` with a link to a folder outside the repository while drive runs
+- **WHEN** drive goes on to read that seed's metrics, run the next seed or write `drive.json`, or evidence reads the latest drive
+- **THEN** it refuses, naming the link: verify reads and writes nothing through a link below the runs folder (what the eval itself writes is outside its control)
+
 #### Scenario: A data folder with no files is refused
 - **GIVEN** `data` naming a folder that holds no files
 - **WHEN** `drive` or `evidence` hashes the data
