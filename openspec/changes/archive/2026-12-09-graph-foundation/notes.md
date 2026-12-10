@@ -171,12 +171,14 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 - Codex row 5 on PR 1 (10 Dec), before the fix: `test_a_job_is_green_only_when_every_step_ran_green[skipped-step]` and `[no-steps]` failed (no problem named either), `3 failed, 59 passed` with the missing scenario.
 - Codex row 6 on PR 1 (10 Dec), before the fix: `test_a_yes_needs_a_reviewer_from_another_vendor[Anthropic]` and `[anthropic (another session)]` failed (no vendor problem named), and `[no-implementer]` failed (the field wasn't read).
 - Codex row 2 on PR 1 (10 Dec), the test before the fix: drive exited 0, "runs recorded in experiments/runs/<sha>/drive.json", with the run folder a link to a folder outside the repository (`assert 0 == 1`).
+- F53 interim check: written first, `test_a_change_to_what_judges_the_pr_must_be_named` failed with `TypeError: check_pr_body() got an unexpected keyword argument 'changed'` (5 cases) and `test_ci_passes_the_prs_changed_files_to_the_body_check` with `AssertionError` on the workflow lacking `git diff --name-only "$BASE...$HEAD"`.
 
 ## Spec gaps not closed
 
 - Codex's comment on PR 1, round 3, row 7: `check-evidence` checks that the pre-registration is committed first, is not empty and names a reported metric, but doesn't parse a threshold, a direction or seeds, or compare the evidence's seeds with them; the kit has no format for it. The experiment graph's gate does (`experiment_graph.gates.parse_preregistration` requires metric, `min_improvement`, `higher_is_better` and seeds, and refuses evidence whose seeds aren't the pre-registered ones). Not duplicated here: a second parser in the kit would drift from the gate's. By hand, a reviewer compares them.
 - Codex row 6 on PR 1: both vendor lines are what the PR body declares; nothing checks them against who wrote the commits or who posted the review. A vendor name the check doesn't know is compared by its first word only.
 - Codex row 2 on PR 1, what stays open: the eval command itself runs with this process's files, so it can write anywhere it likes, the first seed file through its own link included. Containing it is gate isolation, which the owner decided on 10 Dec is a later item (agentgraph's work); until then a gate not proven isolated reports "inconclusive (gate not isolated)". Codex row 4 (untrusted compute runs with host privileges) is the same decision.
+- F53: the PR-body workflow runs `scripts/governance.py` and `scripts/public_text.py` from the PR's own checkout, so a PR can change the program that judges it, this check included. Interim (the owner decided on 10 Dec): the body check fails when the PR's diff changes a judging script or workflow (`governance.JUDGING`) unless the body names it under `## Changes to what judges this PR`. The full fix (the base's copy judges the PR; PR code never runs under `pull_request_target`) comes at the merge.
 
 ## Decisions made while user away
 

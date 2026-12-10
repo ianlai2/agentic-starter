@@ -6,6 +6,10 @@
 
 <!-- Commands run and their results; evidence path for experiments. -->
 
+## Changes to what judges this PR
+
+<!-- Each changed file the PR-body check or CI runs to judge this PR (scripts/governance.py, scripts/public_text.py, a workflow, ...): its path, what changed and why. "None" if there are none. -->
+
 ## Review
 
 - Implementing vendor:

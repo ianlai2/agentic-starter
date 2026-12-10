@@ -30,6 +30,7 @@ jobs:
       - name: the PR body answers the checklist; "Ready to merge yes" links a green run
         env:
           BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -44,7 +45,10 @@ jobs:
             gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
             args=(--run "$RUNNER_TEMP/run.json" --jobs "$RUNNER_TEMP/jobs.json")
           fi
-          python scripts/governance.py --pr-body "$RUNNER_TEMP/body.md" --head "$HEAD" "${args[@]}"
+          # F53: this runs the PR's own scripts, so the body names each change to them.
+          git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
+          python scripts/governance.py --pr-body "$RUNNER_TEMP/body.md" --head "$HEAD" \
+            --changed "$RUNNER_TEMP/changed.txt" "${args[@]}"
       - name: public text, the PR's added lines and body name no local path, email or whose machine
         # scenario: Public text with a local path, an email or a whose-machine phrase
         env:

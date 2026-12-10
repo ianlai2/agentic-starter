@@ -572,3 +572,50 @@ def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
         )
         if "vendor" in p
     ]  # fmt: skip
+
+
+JUDGES = "## Changes to what judges this PR"
+
+
+@pytest.mark.scenario("A change to what judges the PR is named in its body")
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/governance.py",
+        "scripts/public_text.py",
+        ".github/workflows/pr-body.yml",
+        ".github/workflows/ci.yml",
+        "tests/fail_on_skip.py",
+    ],
+)
+def test_a_change_to_what_judges_the_pr_must_be_named(path: str) -> None:
+    """F53: the PR-body workflow runs the PR's own copy of the scripts that judge it, so a
+    PR can change its judge. Until the base's copy judges it, the body must name each such
+    change under a fixed heading, so a reviewer sees it."""
+    body = _answered()
+    problems = g.check_pr_body(body, changed=[path, "README.md"])
+    assert [p for p in problems if path in p and JUDGES in p], problems
+    named = body + f"\n{JUDGES}\n\n- `{path}`: what changed and why.\n"
+    assert g.check_pr_body(named, changed=[path, "README.md"]) == []
+    assert g.check_pr_body(body, changed=["README.md", "scripts/check.sh"]) == []
+    elsewhere = body.replace("## Retro", f"## Retro\n\nWe touched `{path}`.", 1)
+    assert [p for p in g.check_pr_body(elsewhere, changed=[path]) if path in p], (
+        "a mention outside the heading doesn't count"
+    )
+
+
+@pytest.mark.scenario("A change to what judges the PR is named in its body")
+def test_ci_passes_the_prs_changed_files_to_the_body_check() -> None:
+    import yaml
+
+    flow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "pr-body.yml").read_text(encoding="utf-8")
+    )
+    steps = [s for job in flow["jobs"].values() for s in job["steps"]]
+    run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
+    assert 'git diff --name-only "$BASE...$HEAD"' in run["run"], run["run"]
+    assert "--changed" in run["run"]
+    assert run["env"]["BASE"] == "${{ github.event.pull_request.base.sha }}"
+    assert JUDGES in (REPO_ROOT / ".github" / "pull_request_template.md").read_text(
+        encoding="utf-8"
+    )

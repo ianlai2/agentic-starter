@@ -83,6 +83,11 @@ The PR-body workflow SHALL fail a body whose `## Review` section lacks the revie
 - **WHEN** the PR body check runs with the gate isolated
 - **THEN** it fails, naming the skipped step or the job with no steps: a job's success doesn't stand in for its steps
 
+#### Scenario: A change to what judges the PR is named in its body
+- **GIVEN** a PR whose diff changes a script or workflow that judges it (the PR-body check runs the PR's own copy)
+- **WHEN** the PR body check runs with the PR's changed files
+- **THEN** it fails unless the body names each such path under `## Changes to what judges this PR`; a mention elsewhere doesn't count, and other changed files need nothing
+
 #### Scenario: Text that is not a diff is refused
 - **GIVEN** input to the diff check that has no `diff --git` header, or a git diff that only deletes a file or changes a binary one
 - **WHEN** the check runs

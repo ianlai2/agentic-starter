@@ -409,6 +409,32 @@ def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> l
     return problems
 
 
+# What judges a PR: the PR-body workflow runs the PR's own copy of these, so a PR can
+# change its judge (F53). Until the base's copy judges it, a PR names each such change.
+JUDGING = (
+    "scripts/governance.py",
+    "scripts/public_text.py",
+    "scripts/corrections.py",
+    "scripts/correction-classes.txt",
+    "scripts/notes_evidence.py",
+    "tests/fail_on_skip.py",
+    ".github/workflows/",
+    ".github/pull_request_template.md",
+)
+JUDGES_HEADING = "Changes to what judges this PR"
+
+
+def _judging_problems(body: str, changed: list[str]) -> list[str]:
+    named = _section(body, JUDGES_HEADING) or ""
+    return [
+        f"the PR changes {path}, which judges this PR: name it under"
+        f" `## {JUDGES_HEADING}`, saying what changed and why"
+        for path in changed
+        if any(path == j or (j.endswith("/") and path.startswith(j)) for j in JUDGING)
+        and path not in named
+    ]
+
+
 def check_pr_body(
     body: str,
     head: str | None = None,
@@ -416,11 +442,14 @@ def check_pr_body(
     jobs: Any = None,
     *,
     isolated: bool = TEST_GATE_ISOLATED,
+    changed: list[str] | None = None,
 ) -> list[str]:
     """What a PR body lacks: an answer with evidence for each checklist item, a retro,
-    and a value for each per-phase metric; and, when it says "Ready to merge: yes", the
-    head SHA and a green CI run at it on both systems (`run`, `jobs`: the API's JSON)."""
-    problems = []
+    and a value for each per-phase metric; each changed file that judges the PR named
+    under its heading (`changed`: the PR's changed paths); and, when it says "Ready to
+    merge: yes", the head SHA and a green CI run at it on both systems (`run`, `jobs`:
+    the API's JSON)."""
+    problems = _judging_problems(body, changed or [])
     lines = body.splitlines()
     for n, item in enumerate(PR_CHECKLIST, 1):
         line = next((x for x in lines if x.lstrip("- ").startswith(item)), None)
@@ -486,11 +515,13 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) > 2 and argv[1] == "--pr-body":
         run, jobs = _option(argv, "--run"), _option(argv, "--jobs")
+        changed = _option(argv, "--changed")
         body_problems = check_pr_body(
             Path(argv[2]).read_text(encoding="utf-8"),
             head=_option(argv, "--head"),
             run=json.loads(Path(run).read_text(encoding="utf-8")) if run else None,
             jobs=json.loads(Path(jobs).read_text(encoding="utf-8")) if jobs else None,
+            changed=Path(changed).read_text(encoding="utf-8").split() if changed else None,
         )
         for problem in body_problems:
             print(problem, file=sys.stderr)
