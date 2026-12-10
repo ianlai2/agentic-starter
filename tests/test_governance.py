@@ -227,7 +227,7 @@ ITEM_19 = (
     " any listed seed has been seen is not pre-registered, and a result that uses it is reported"
     " as exploratory, not as meeting the threshold."
 )
-ITEMS_31_TO_33 = (
+ITEMS_31_TO_34 = (
     "A check counts as green only when its job ran every required step at the head SHA and"
     " ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later"
     " run never replaces a failed check of the same name unless it ran the same jobs.",
@@ -235,14 +235,19 @@ ITEMS_31_TO_33 = (
     " the previous push; when the comparison cannot be made, every job runs.",
     "Every prevention test states, in the test and in the PR, what it cannot observe (for"
     " example other processes, another operating system, code outside the tests).",
+    "A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree,"
+    " registry, evidence or scoring code; no user credentials in its environment or home; no"
+    " network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate"
+    " not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood"
+    " in the cloud container behind `--allow-full`.",
 )
 
 
-def test_the_checklist_has_the_33_items_word_for_word() -> None:
-    """The user's list as approved on 2026-12-10 (items 31 to 33 and the sentences added to
+def test_the_checklist_has_the_34_items_word_for_word() -> None:
+    """The owner's list as approved on 2026-12-10 (items 31 to 34 and the sentences added to
     items 16 and 19); both repos pin this text."""
-    assert len(g.PR_CHECKLIST) == 33
-    assert len(set(g.PR_CHECKLIST)) == 33
+    assert len(g.PR_CHECKLIST) == 34
+    assert len(set(g.PR_CHECKLIST)) == 34
     assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
     assert g.PR_CHECKLIST[15] == ITEM_16
     assert g.PR_CHECKLIST[18] == ITEM_19
@@ -254,14 +259,14 @@ def test_the_checklist_has_the_33_items_word_for_word() -> None:
         "A PR is called ready only when a full CI run, Windows job included, is green at its"
         " head SHA and is linked in the PR body."
     )
-    assert g.PR_CHECKLIST[30:] == ITEMS_31_TO_33
+    assert g.PR_CHECKLIST[30:] == ITEMS_31_TO_34
 
 
 def test_the_template_as_written_fails() -> None:
     """The template itself, not filled in, must fail: every item is unanswered."""
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     problems = g.check_pr_body(text)
-    assert sum("not answered" in p for p in problems) == 33, problems
+    assert sum("not answered" in p for p in problems) == 34, problems
     assert any("Retro" in p for p in problems)
     assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
 

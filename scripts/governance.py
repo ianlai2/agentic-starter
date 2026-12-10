@@ -35,7 +35,7 @@ UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
 
 # The merge plan's checklist (section 5, with the three items the user approved on
-# 2026-12-09, and items 31 to 33 plus the sentences ending items 16 and 19 approved on
+# 2026-12-09, and items 31 to 34 plus the sentences ending items 16 and 19 approved on
 # 2026-12-10), word for word. This copy is the canonical text for both repos. Every PR
 # body answers each item on its own line: `- <item> | Answer: <word> | Evidence: <text>`.
 PR_CHECKLIST = tuple(
@@ -74,6 +74,7 @@ PR_CHECKLIST = tuple(
 - A check counts as green only when its job ran every required step at the head SHA and ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later run never replaces a failed check of the same name unless it ran the same jobs.
 - Any rule that decides which jobs to skip compares the head with the PR's base, never with the previous push; when the comparison cannot be made, every job runs.
 - Every prevention test states, in the test and in the PR, what it cannot observe (for example other processes, another operating system, code outside the tests).
+- A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree, registry, evidence or scoring code; no user credentials in its environment or home; no network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood in the cloud container behind `--allow-full`.
 """.splitlines()  # noqa: E501
     if line.startswith("- ")
 )
