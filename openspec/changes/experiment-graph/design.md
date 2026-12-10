@@ -57,7 +57,7 @@ That the gates hold under real agents that ignore instructions. Scripted agents 
 - The graph-foundation scenario "Graph not yet available" stops being true once `graph/` exists; its test and spec move to "`--with-graph` copies the graph".
 - `graph/` adds a second lint/type config; template lint skips it, and `graph/`'s own checks run in CI as upstream's `vendored` job does.
 
-## Run end states (lands with the re-vendor)
+## Run end states (landed with the re-vendor at `56005bb`)
 
 Today every template run ends `stalled`: a run the gate blocked, a run whose agent died and
 a run waiting for the human all look the same, and "accepted by the human gate (test gate
@@ -78,5 +78,7 @@ stopped until `Control.accept` or `reject`) and `accepted` (never `done`, never 
   node ended on purpose (a `failed` with the finisher's reason) would be better, and is an
   agentgraph request, not a change here.
 
-The tests are written and fail today: `tests/graph/pending_test_run_ends.py`, renamed to
-`test_run_ends.py` in the re-vendor commit, where they must pass.
+The tests were written first and failed on the old copy (`'stalled' == 'awaiting_acceptance'`,
+no `gates.run_end`); with the re-vendor they are `tests/graph/test_run_ends.py` and pass. To
+get there the verifier's record carries the agent's pass with the gate's NOT_ISOLATED result
+(upstream's `PASSABLE`), and the finisher returns its INCONCLUSIVE final instead of none.

@@ -108,10 +108,61 @@ class RunContext:
     gpu_hours_remaining: float | None = None
     env: dict[str, str] | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
+    # agentgraph's own state beside the mailbox, outside every workdir (7.2): where a job keeps its
+    # orphan record, so no agent can forge one (followup 5.1). None outside an orchestrator.
+    state_dir: str | None = None
+    # the run's GPU-hours, shared by every call of the run on the mailbox (runner hardening 5.3, item E)
+    gpu_pool: GpuPool | None = None
+    gpu_charged: float = 0.0  # what this call has charged so far, through charge_gpu
 
     def cancelled(self) -> bool:
         """True once the run is cancelled, the lease is lost, or the orchestrator shuts down."""
         return self.cancel.is_set()
+
+    def charge_gpu(self, hours: float) -> bool:
+        """Charge `hours` of GPU use to the run as it happens; False once the run has none left, and the
+        caller must stop. Without a pool, the remainder known when the call started is the limit."""
+        self.gpu_charged += hours
+        if self.gpu_pool is not None:
+            return self.gpu_pool.charge(hours)
+        return self.gpu_hours_remaining is None or self.gpu_charged < self.gpu_hours_remaining
+
+
+class GpuPool:
+    """The GPU-hours of one run, as the mailbox records them: every call of the run, in every orchestrator
+    on the mailbox, charges the run's total in the database as it goes (item E), so neither two parallel
+    jobs nor two processes can each spend the whole remainder, and what a call charged stays charged
+    however it ends. `add(hours)` writes the charge and returns the run's total after it; `limit` None
+    means unlimited (charges are still recorded)."""
+
+    def __init__(self, limit: float | None, used: float, add: Callable[[float], float]):
+        self._limit = limit
+        self._used = used  # the run's total at the last write that worked
+        self._unwritten = 0.0  # charges a write could not record yet (database busy): kept, retried
+        self._add = add
+        self._lock = threading.Lock()
+
+    def charge(self, hours: float) -> bool:
+        """Spend `hours`; True while some remain. A failed write keeps the charge to retry with the next."""
+        with self._lock:
+            self._unwritten += hours
+            try:
+                self._used = self._add(self._unwritten)
+                self._unwritten = 0.0
+            except Exception:  # noqa: BLE001 - counted below and written with the next charge
+                pass
+            return self._limit is None or self._used + self._unwritten < self._limit
+
+    def take_unwritten(self) -> float:
+        """The charges no write has recorded yet, handed over to be written another way (codex round 6, row 4)."""
+        with self._lock:
+            hours, self._unwritten = self._unwritten, 0.0
+            return hours
+
+    @property
+    def left(self) -> float | None:
+        with self._lock:
+            return None if self._limit is None else self._limit - self._used - self._unwritten
 
 
 @dataclass
@@ -122,7 +173,12 @@ class RunResult:
 
 class Runner(Protocol):
     name: str
-    vendor: str
+
+    @property
+    def vendor(self) -> str | None:
+        """The vendor of the model that answers; None when it cannot be told (the vendor gate then refuses an
+        implementer or checker). Read-only here, so a runner may declare it `str` or `str | None`."""
+        ...
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult: ...
 
@@ -143,7 +199,9 @@ class Node:
 
 @dataclass
 class Limits:
-    max_hops: int = 50  # total messages per run
+    max_hops: int = 50  # total messages per run; an action that would pass it is not applied
+    max_sends_per_action: int = 20  # messages one call may send
+    max_artifacts_per_action: int = 20  # artifacts one call may write
     max_calls: int = 40  # total agent invocations per run
     max_tokens: int | None = None  # reported tokens per run; None = unlimited
     max_gpu_hours: float | None = None  # GPU-hours per run; None = unlimited
@@ -154,4 +212,6 @@ class Limits:
     stall_seconds: float = 5.0  # idle time before a run is declared stalled
     allow_same_vendor: bool = False  # vendor-gate override (design D9)
     allow_full: bool = False  # permits permission="full" nodes
+    allow_unprobed: bool = False  # permits edit/full on a CLI whose flags have no probe evidence
+    dogfood: bool = False  # agentgraph's own dogfood: a gate not isolated is accepted as such (needs allow_full)
     clock: Callable[[], float] = time.time  # injectable for tests

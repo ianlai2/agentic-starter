@@ -5,14 +5,19 @@ import dataclasses
 import json
 import os
 import sqlite3
+import sys
 import time
+from pathlib import Path
 
-from .control import HUMAN, Control, _enqueue, missing_inputs
+from .control import ACCEPTED, AWAITING, HUMAN, Control, _enqueue, missing_inputs
 from .records import RunRecords
+from .redaction import TOKEN_FILE, redact, register_secret_file
 from .store import Store
 from .types import (
     AgentInput,
+    BudgetExceeded,
     EdgeViolation,
+    GpuPool,
     InvalidAction,
     Limits,
     Node,
@@ -22,15 +27,49 @@ from .types import (
     RunResult,
 )
 
+HOP_LIMIT = "hop_limit"  # the action would have passed max_hops, so none of it was applied
 LIVE = ("running", "paused")  # run states in which an in-flight action may still be applied
+# Every status a run can end with. notify and the console read this list, so a new one is never missed (C66).
+RUN_ENDS = ("done", "failed", "stalled", "inconclusive", "ungated", ACCEPTED)
 
 
 class _LeaseLost(Exception):
     """Raised inside the apply transaction when the fencing token no longer matches."""
 
 
+class _OverHops(Exception):
+    """Raised inside the apply transaction when the action would pass the run's hop limit."""
+
+
+NO_GATE = "_ended_without_a_test_gate"  # set by _validate on an accepted `final`; read when it is applied
+# A verdict's gate: `pass`, `fail`, or `inconclusive` when no test gate ran (`none` in records made before
+# runner hardening). Only `fail` and NULL block `final`; a run that ends inconclusive says so in its result.
+NO_GATE_RAN = ("inconclusive", "none")
+INCONCLUSIVE = "[inconclusive: no test gate ran]"
+# A checker (verifier, judge or auditor) from the same vendor as an implementer gives at most this, with or
+# without --allow-same-vendor (the amendment of 2026-12-09); a run that ends on it ends `inconclusive`.
+CHECKERS = ("verifier", "judge", "auditor")
+SAME_VENDOR_VERDICT = "inconclusive (same vendor)"
+SAME_VENDOR_END = "[inconclusive: same vendor]"
+# Item E, the owner's rule: a test gate gives pass or fail only when it is isolated (it cannot write the
+# trusted tree, registry, evidence or scoring code; no user credentials, no network), proven by a probe with
+# canaries. A runner names its proof as `gate_isolation`; it counts only once recorded here, and none is until
+# F2. Any other passing gate is "inconclusive (gate not isolated)" and the human gate decides, except under
+# the operator's `--dogfood` (behind --allow-full), where it is accepted as such and never called a pass.
+ISOLATED_GATES: frozenset[str] = frozenset()
+GATE_ISOLATED_PASS = "pass (isolated)"
+GATE_NOT_ISOLATED = "inconclusive (gate not isolated)"
+GATE_DOGFOOD = "inconclusive (gate not isolated), accepted for dogfood"
+DOGFOOD_END = f"[{GATE_DOGFOOD}]"
+PASSABLE = ("pass", GATE_ISOLATED_PASS, GATE_NOT_ISOLATED, GATE_DOGFOOD, *NO_GATE_RAN)  # gates a final may follow
+
+
 def check_graph(nodes: list[Node], limits: Limits) -> None:
     """Load-time validation: unique names, known edges, and the vendor gate (design D9)."""
+    if limits.dogfood and not limits.allow_full:
+        raise ValueError(
+            "dogfood (accepting a gate that is not isolated) is only for agentgraph's own dogfood behind --allow-full"
+        )
     names = [n.name for n in nodes]
     if len(set(names)) != len(names):
         raise ValueError(f"duplicate node names in {names}")
@@ -41,29 +80,81 @@ def check_graph(nodes: list[Node], limits: Limits) -> None:
         if bad:
             raise ValueError(f"{n.name} has edges to unknown nodes {bad}")
     for n in nodes:
+        if why := getattr(n.runner, "refused_why", None):  # no flag lifts it (codex on Windows, 2026-12-10)
+            raise ValueError(f"agent {n.name!r} runs {n.runner.name}, and {why}")
+        # A runner that does not declare these gets the unsafe answer (verification of 67c5697, item 2).
+        if getattr(n.runner, "unprobed", True) and not limits.allow_unprobed:
+            raise ValueError(
+                f"agent {n.name!r} runs {n.runner.name}, and "
+                f"{getattr(n.runner, 'unprobed_why', 'it does not declare `unprobed`')}; enable it explicitly with --allow-unprobed "
+                "(Limits.allow_unprobed=True)"
+            )
         levels = {n.permission, getattr(n.runner, "permission", None)}
         if "full" in levels and not limits.allow_full:
             raise ValueError(
                 f"agent {n.name!r} asks for full permission (no sandbox, no approvals); "
                 "enable it explicitly with --allow-full (Limits.allow_full=True)"
             )
-        if getattr(n.runner, "runs_agent_code", False) and not limits.allow_full:
+        if getattr(n.runner, "runs_agent_code", True) and not limits.allow_full:
             raise ValueError(
                 f"agent {n.name!r} runs code an agent wrote (a test command or test gate), as you and with "
-                "no sandbox, so it counts as full permission; enable it explicitly with --allow-full "
+                "no sandbox, or it does not declare `runs_agent_code`, so it counts as full permission; enable it explicitly with --allow-full "
                 "(Limits.allow_full=True)"
+            )
+    for n in nodes:  # the vendor is the pinned model's; unknown is refused, with or without the override
+        if _role(n) in ("implementer", *CHECKERS) and not getattr(n.runner, "vendor", None):
+            raise ValueError(
+                f"agent {n.name!r} ({_role(n)}) has no known vendor: "
+                f"{getattr(n.runner, 'vendor_why', 'its runner names no vendor')}; the vendor gate needs it"
             )
     if limits.allow_same_vendor:
         return
-    vendor = {n.name: getattr(n.runner, "vendor", None) for n in nodes}
-    for v in (n for n in nodes if _role(n) == "verifier"):
-        for i in (n for n in nodes if _role(n) == "implementer"):
-            if vendor[v.name] is not None and vendor[v.name] == vendor[i.name]:
+    for c, i in same_vendor_pairs(nodes):
+        raise ValueError(
+            f"{_role(c)} {c.name!r} and implementer {i.name!r} both use vendor {c.runner.vendor!r}; "
+            f"a {_role(c)} must use a different vendor. To accept this knowingly, pass "
+            "--allow-same-vendor or set AGENTGRAPH_ALLOW_SAME_VENDOR=1 (recorded in every run record); "
+            f"its passing verdict then counts only as {SAME_VENDOR_VERDICT!r}."
+        )
+
+
+def same_vendor_pairs(nodes: list[Node]) -> list[tuple[Node, Node]]:
+    """(checker, implementer) pairs whose models come from one vendor."""
+    impls = [n for n in nodes if _role(n) == "implementer"]
+    return [
+        (c, i)
+        for c in nodes
+        if _role(c) in CHECKERS
+        for i in impls
+        if getattr(c.runner, "vendor", None) and c.runner.vendor == getattr(i.runner, "vendor", None)
+    ]
+
+
+def _check_data_outside_workdirs(nodes: list[Node], paths: list[str]) -> None:
+    """The mailbox, the run records and the console token beside them hold every message and the key to
+    the console. A contained agent reads its whole working directory, so they must be outside it (7.2)."""
+    for n in nodes:
+        if not n.workdir:
+            continue
+        work = Path(n.workdir).resolve()
+        for p in paths:
+            data = Path(p).resolve().parent
+            if data == work or work in data.parents:
                 raise ValueError(
-                    f"verifier {v.name!r} and implementer {i.name!r} both use vendor {vendor[v.name]!r}; "
-                    "a verifier must use a different vendor. To accept this knowingly, pass "
-                    "--allow-same-vendor or set AGENTGRAPH_ALLOW_SAME_VENDOR=1 (recorded in every run record)."
+                    f"the mailbox directory {data} is inside agent {n.name!r}'s working directory {work}, "
+                    "where the agent could read every message and the console token; put --db outside it"
                 )
+
+
+def _cap_verdict_artifact(action: dict) -> dict:
+    """The `verdict` artifact the next agent reads says the pass counted only as inconclusive."""
+    arts = [
+        {**a, "content": f"{SAME_VENDOR_VERDICT} (a same-vendor checker's verdict, which said: {a['content']})"}
+        if a.get("key") == "verdict"
+        else a
+        for a in action.get("artifacts", [])
+    ]
+    return {**action, "artifacts": arts}
 
 
 def _role(node: Node) -> str:
@@ -95,6 +186,7 @@ class Orchestrator:
         self.limits = limits
         check_graph(nodes, limits)
         self.nodes = {n.name: n for n in nodes}
+        self.same_vendor = {c.name for c, _ in same_vendor_pairs(nodes)}  # loaded only with the override
         # Reserved artifact keys and the nodes allowed to write each (review defect 6): a runner
         # declares `produces`, just as it declares `requires`; no other node may write those keys.
         self.producers: dict[str, list[str]] = {}
@@ -102,8 +194,11 @@ class Orchestrator:
             for key in sorted(getattr(n.runner, "produces", None) or ()):
                 self.producers.setdefault(key, []).append(n.name)
         self.clock = limits.clock
-        self.store = Store(db_path, self.clock)
         runs_db = runs_db or os.path.join(os.path.dirname(os.path.abspath(db_path)), "runs.db")
+        _check_data_outside_workdirs(nodes, [db_path, runs_db])
+        self.state_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "state")
+        register_secret_file(os.path.join(os.path.dirname(os.path.abspath(db_path)), TOKEN_FILE))
+        self.store = Store(db_path, self.clock)
         self.records = RunRecords(runs_db, self.clock)
         self.control = Control(self.store)
         with self.store.tx() as db:
@@ -145,6 +240,14 @@ class Orchestrator:
                 self._tasks.append(asyncio.create_task(self._worker(node), name=f"{node.name}#{i}"))
         self._tasks.append(asyncio.create_task(self._watchdog(), name="watchdog"))
 
+    def close(self) -> None:
+        """Close both databases, mailbox and run records, so their files can be deleted, also on Windows.
+        Call it after stop()."""
+        try:
+            self.store.close()
+        finally:
+            self.records.close()
+
     async def stop(self):
         for ctx in list(self._inflight):  # shutdown: tell every runner to stop and kill its process tree
             ctx.cancel.set()
@@ -162,22 +265,37 @@ class Orchestrator:
         """Lease every ready message for the oldest pending run in this agent's inbox.
         Each claim bumps `attempts`, which is the batch's fencing token (design D4)."""
         now = self.clock()
+        cap = self.limits.max_attempts
         with self.store.tx() as db:
+            # An expired lease on the last attempt is dead, not reclaimed: its worker died without reporting
+            # (a crash mid-call), and reclaiming it on every restart would never end (mailbox review, 1).
+            why = f"lease expired on attempt {cap} of {cap}: the worker stopped without reporting"
+            dead = db.execute(
+                "UPDATE messages SET status='dead', error=? WHERE recipient=? AND status='leased'"
+                " AND lease_until<? AND attempts>=? AND run_id IN (SELECT id FROM runs WHERE status='running')"
+                " RETURNING id, run_id",
+                (why, agent, now, cap),
+            ).fetchall()
+            for d in dead:  # a dead worker ends in a recorded failure, not silence (steering: stop the line)
+                db.execute(
+                    "INSERT INTO events(run_id,ts,agent,kind,detail) VALUES(?,?,?,?,?)",
+                    (d["run_id"], now, agent, "dead_letter", f"message {d['id']}: {why}"),
+                )
             row = db.execute(
                 "SELECT m.run_id FROM messages m JOIN runs r ON r.id=m.run_id"
                 " WHERE m.recipient=? AND r.status='running' AND"
-                " (m.status='queued' OR (m.status='leased' AND m.lease_until<?))"
+                " (m.status='queued' OR (m.status='leased' AND m.lease_until<?)) AND m.attempts<?"
                 " ORDER BY m.id LIMIT 1",
-                (agent, now),
+                (agent, now, cap),
             ).fetchone()
             if not row:
                 return []
             return db.execute(
                 "UPDATE messages SET status='leased', lease_until=?, attempts=attempts+1"
                 " WHERE recipient=? AND run_id=? AND"
-                " (status='queued' OR (status='leased' AND lease_until<?))"
+                " (status='queued' OR (status='leased' AND lease_until<?)) AND attempts<?"
                 " RETURNING *",
-                (now + self.limits.lease_seconds, agent, row["run_id"], now),
+                (now + self.limits.lease_seconds, agent, row["run_id"], now, cap),
             ).fetchall()
 
     async def _worker(self, node: Node):
@@ -195,30 +313,60 @@ class Orchestrator:
             except Exception as e:  # noqa: BLE001 - a bug in one batch must not kill the worker for good
                 self.store.log(batch[0]["run_id"], node.name, "worker_error", repr(e)[:500])
 
-    async def _heartbeat(self, run_id: str, fence: list[tuple[int, int]], ctx: RunContext, why: dict):
+    def _log_quietly(self, run_id: str, agent: str, kind: str, detail: str) -> None:
+        """Log an event, or say on stderr that it could not: for paths that must go on even when the database
+        is locked (re-verification of 9c7b703, item 4)."""
+        try:
+            self.store.log(run_id, agent, kind, detail)
+        except Exception as e:  # noqa: BLE001 - the caller's work must go on
+            print(f"agentgraph: could not log {kind} for run {run_id} ({agent}): {e!r}"[:300], file=sys.stderr)
+
+    async def _heartbeat(self, run_id: str, fence: list[tuple[int, int]], ctx: RunContext, why: dict, until: float):
         """Extend the lease every lease/3 while the runner works; stop the runner if the run
         ended or the lease was reclaimed by someone else."""
         every = self.limits.lease_seconds / 3
+        valid_until = until  # when the lease from the claim, or the last renewal that worked, runs out
         while True:
             await asyncio.sleep(every)
-            now = self.clock()
-            with self.store.tx() as db:
-                st = db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()["status"]
-                if st not in LIVE:
-                    why["reason"] = "cancelled"
-                    ctx.cancel.set()
-                    return
-                renewed = sum(
-                    db.execute(
-                        "UPDATE messages SET lease_until=? WHERE id=? AND status='leased' AND attempts=?",
-                        (now + self.limits.lease_seconds, mid, token),
-                    ).rowcount
-                    for mid, token in fence
+            started = self.clock()
+            try:  # in a thread: SQLite can block for its busy timeout (re-verification of 9c7b703, item 2)
+                renewed, ended = await asyncio.wait_for(  # never past the lease it renews (item E)
+                    asyncio.to_thread(self._renew, run_id, fence), max(0.0, valid_until - started)
                 )
+            except Exception as e:  # noqa: BLE001 - a lease we cannot renew is a lease we may have lost (review, 2)
+                t = self.clock()  # after the call, which may have blocked past the lease (re-verification, item 1)
+                if t + every < valid_until:  # the next try still lands before it runs out (verification, item 2)
+                    self._log_quietly(run_id, ctx.agent, "heartbeat_error", f"{e!r}; retrying"[:500])
+                    continue
+                why["reason"] = "lease_lost"  # cancel before logging: the log can fail too (verification, item 1)
+                ctx.cancel.set()
+                self._log_quietly(run_id, ctx.agent, "heartbeat_error", repr(e)[:500])
+                return
+            valid_until = started + self.limits.lease_seconds  # the renewal set at least this
+            if ended:
+                why["reason"] = "cancelled"
+                ctx.cancel.set()
+                return
             if renewed < len(fence):
                 why["reason"] = "lease_lost"
                 ctx.cancel.set()
                 return
+
+    def _renew(self, run_id: str, fence: list[tuple[int, int]]) -> tuple[int, bool]:
+        """Extend the batch's leases; returns (messages renewed, whether the run has ended)."""
+        now = self.clock()
+        with self.store.own_tx() as db:
+            st = db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()["status"]
+            if st not in LIVE:
+                return 0, True
+            renewed = sum(
+                db.execute(
+                    "UPDATE messages SET lease_until=? WHERE id=? AND status='leased' AND attempts=?",
+                    (now + self.limits.lease_seconds, mid, token),
+                ).rowcount
+                for mid, token in fence
+            )
+        return renewed, False
 
     async def _handle(self, node: Node, batch: list[sqlite3.Row]):
         run_id = batch[0]["run_id"]
@@ -244,13 +392,21 @@ class Orchestrator:
             node.can_finish,
             "\n".join(dict.fromkeys(m["error"] for m in batch if m["error"])),
         )
-        gpu_left = None if self.limits.max_gpu_hours is None else self.limits.max_gpu_hours - (run["gpu_hours"] or 0)
-        ctx = RunContext(run_id, node.name, max(t for _, t in fence), node.workdir, gpu_left)
+        pool = self._gpu_pool(run_id)
+        ctx = RunContext(
+            run_id,
+            node.name,
+            max(t for _, t in fence),
+            node.workdir,
+            pool.left,
+            state_dir=self.state_dir,
+            gpu_pool=pool,
+        )
         self.store.log(run_id, node.name, "invoke", json.dumps([m["sender"] for m in batch]))
 
         why: dict[str, str] = {}
         self._inflight.add(ctx)
-        hb = asyncio.create_task(self._heartbeat(run_id, fence, ctx, why))
+        hb = asyncio.create_task(self._heartbeat(run_id, fence, ctx, why, min(m["lease_until"] for m in batch)))
         t0 = time.monotonic()
         meta: dict = {}
         action: dict = {}
@@ -261,12 +417,19 @@ class Orchestrator:
             if not isinstance(res, RunResult):
                 raise InvalidAction(f"runner returned {type(res).__name__}, not a RunResult")
             meta = dict(res.meta or {})
+            capped = node.name in self.same_vendor and meta.get("verdict") == "pass"
+            if capped:  # at most inconclusive: in the record, the final gate and the verdict artifact
+                meta["verdict"] = SAME_VENDOR_VERDICT
+            if meta.get("gate_result") == "pass":  # what it counts as, in the record and the final gate
+                meta["gate_result"] = self._gate_pass(node)
             action = self._validate(node, res.action, run_id, meta)
+            if capped:
+                action = _cap_verdict_artifact(action)
             outcome = "ok"
-        except RunnerFailure as e:
-            outcome, err = e.outcome, f"{type(e).__name__}: {e}"
+        except RunnerFailure as e:  # redacted: a CLI may echo a token in its error (runner hardening 4.1)
+            outcome, err = e.outcome, f"{type(e).__name__}: {redact(str(e))}"
         except Exception as e:  # noqa: BLE001 - an unexpected runner crash is a retryable runner error
-            outcome, err = "runner_error", repr(e)
+            outcome, err = "runner_error", redact(repr(e))
         except asyncio.CancelledError:  # workers stopping: record the call, then let the task end
             outcome, err, stopping = "cancelled", "workers stopped while the runner was working", True
         finally:
@@ -281,11 +444,11 @@ class Orchestrator:
 
         woken: set[str] = set()
         hops = run["hops"]
-        if outcome == "ok":
+        if why.get("reason"):  # we stopped this runner (run ended, lease lost or unrenewable): never apply
+            outcome = why["reason"]
+        elif outcome == "ok":
             outcome, woken, hops = self._apply(node, run_id, fence, action)
-        elif why.get("reason"):
-            outcome = why["reason"]  # the failure was caused by our own cancel or a lost lease
-        self._account(run_id, meta)
+        self._account(run_id, meta, ctx)
         self.records.append(
             run_id=run_id,
             agent=node.name,
@@ -309,6 +472,13 @@ class Orchestrator:
         """Everything that follows a recorded call: retry or dead-letter, or log, finish and wake."""
         if outcome in ("cancelled", "lease_lost"):
             return
+        if outcome == HOP_LIMIT:
+            return self._finish(
+                run_id, "failed", f"hop limit ({self.limits.max_hops}) reached: the last action was not applied"
+            )
+        if outcome == BudgetExceeded.outcome:  # a budget kill is never retried: a retry spends more (item E)
+            self._fail_batch(node, run_id, fence, err, False)
+            return self._finish(run_id, "failed", self._over_budget(run_id) or err)
         if outcome != "ok":
             return self._fail_batch(node, run_id, fence, err, retry=outcome != PreconditionMissing.outcome)
 
@@ -325,11 +495,23 @@ class Orchestrator:
             ),
         )
         if action.get("final"):
+            mark = action.get(NO_GATE)
+            if mark == SAME_VENDOR_END:
+                self.store.log(run_id, "orchestrator", "note", "final accepted on a same-vendor checker's verdict")
+                return self._finish(run_id, "inconclusive", f"{SAME_VENDOR_END} {action['final']}")
+            if mark == INCONCLUSIVE:
+                self.store.log(
+                    run_id, "orchestrator", "note", "final accepted without a test gate (verifier had no test command)"
+                )
+                return self._finish(run_id, "ungated", f"{INCONCLUSIVE} {action['final']}")
+            if mark == DOGFOOD_END:
+                self.store.log(run_id, "orchestrator", "note", "final accepted for dogfood on a gate not isolated")
+                return self._finish(run_id, ACCEPTED, f"{DOGFOOD_END} {action['final']}")
+            if mark == AWAITING:
+                return self._await_acceptance(run_id, action["final"])
             return self._finish(run_id, "done", action["final"])
         if over := self._over_budget(run_id):
             return self._finish(run_id, "failed", over)
-        if hops > self.limits.max_hops:
-            return self._finish(run_id, "failed", f"hop limit ({self.limits.max_hops}) exceeded")
         for t in woken:
             self._wake[t].set()
 
@@ -366,13 +548,35 @@ class Orchestrator:
                     if s["to"] in self._wake:
                         woken.add(s["to"])
                 hops = db.execute("SELECT hops FROM runs WHERE id=?", (run_id,)).fetchone()["hops"]
+                if hops > self.limits.max_hops:  # checked before the commit: none of the action lands
+                    raise _OverHops()
         except _LeaseLost:
             return "lease_lost", set(), 0
+        except _OverHops:
+            return HOP_LIMIT, set(), 0
         return "ok", woken, hops
 
-    def _account(self, run_id: str, meta: dict) -> None:
+    def _gpu_pool(self, run_id: str) -> GpuPool:
+        """The run's GPU-hours in the database: shared by its parallel calls and by every orchestrator on
+        this mailbox, and kept when a call fails (item E). A charge is a write on its own connection, as
+        it comes from the runner's thread."""
+
+        def add(hours: float) -> float:
+            with self.store.own_tx() as db:
+                if hours:
+                    db.execute("UPDATE runs SET gpu_hours=gpu_hours+? WHERE id=?", (hours, run_id))
+                return float(db.execute("SELECT gpu_hours FROM runs WHERE id=?", (run_id,)).fetchone()["gpu_hours"])
+
+        used = self.store.db.execute("SELECT gpu_hours FROM runs WHERE id=?", (run_id,)).fetchone()["gpu_hours"]
+        return GpuPool(self.limits.max_gpu_hours, float(used or 0), add)
+
+    def _account(self, run_id: str, meta: dict, ctx: RunContext | None = None) -> None:
         tokens = int(meta.get("tokens_in") or 0) + int(meta.get("tokens_out") or 0)
         gpu = float(meta.get("gpu_hours") or 0.0)
+        if ctx is not None and ctx.gpu_pool is not None:  # what it charged as it ran is in the run already
+            if gpu > ctx.gpu_charged:
+                ctx.gpu_pool.charge(gpu - ctx.gpu_charged)  # reported but not charged while it ran
+            gpu = ctx.gpu_pool.take_unwritten()  # a charge no write recorded goes in with the call's tokens
         if tokens or gpu:
             self.store.db.execute(
                 "UPDATE runs SET tokens=tokens+?, gpu_hours=gpu_hours+? WHERE id=?", (tokens, gpu, run_id)
@@ -391,28 +595,29 @@ class Orchestrator:
         rows = self.store.db.execute("SELECT key, content FROM artifacts WHERE run_id=?", (run_id,))
         return {r["key"]: r["content"] for r in rows}
 
-    def _unverified(self, node: Node, run_id: str, meta: dict) -> str:
+    def _unverified(self, node: Node, run_id: str, meta: dict) -> tuple[str, str | None]:
         """Why a `final` must wait (review risk 7), or "" when it may go: in a graph with a verifier,
-        the latest verdict must be `pass`, its gate not failed, and its SHA the current handoff's."""
+        the latest verdict must be `pass`, its gate `pass` or `none`, and its SHA the current handoff's.
+        Also returns that verdict's gate, so a run that ends without one can say so."""
         verifiers = [n for n in self.nodes.values() if _role(n) == "verifier"]
         if not verifiers:
-            return ""
+            return "", None
         if node in verifiers and meta.get("verdict"):  # a verifier finishing on its own verdict
             got = {k: meta.get(k) for k in ("verdict", "gate_result", "sha")}
         else:
             names = [v.name for v in verifiers]
             row = self.records.db.execute(
                 f"SELECT verdict, gate_result, sha FROM run_records WHERE run_id=? AND verdict IS NOT NULL "
-                f"AND agent IN ({','.join('?' * len(names))}) ORDER BY rowid DESC LIMIT 1",
+                f"AND outcome='ok' AND agent IN ({','.join('?' * len(names))}) ORDER BY rowid DESC LIMIT 1",
                 (run_id, *names),
             ).fetchone()
             if row is None:
-                return "no verifier verdict yet"
+                return "no verifier verdict yet", None
             got = dict(row)
-        if got["verdict"] != "pass":
-            return f"the latest verdict is {got['verdict']!r}, not 'pass'"
-        if got["gate_result"] not in (None, "pass"):
-            return f"the latest verdict's test gate is {got['gate_result']!r}"
+        if got["verdict"] not in ("pass", SAME_VENDOR_VERDICT):
+            return f"the latest verdict is {got['verdict']!r}, not 'pass'", None
+        if got["gate_result"] not in PASSABLE:  # NULL: the verifier never said whether a gate ran
+            return f"the latest verdict's test gate is {got['gate_result']!r}, not a pass or inconclusive", None
         board = self._artifacts(run_id)
         for v in verifiers:
             for key in _requires(v):
@@ -422,8 +627,59 @@ class Orchestrator:
                     want = None
                 have = got["sha"] or ""
                 if want and not (have and (have.startswith(want) or want.startswith(have))):
-                    return f"the latest verdict is for {have[:12] or 'no commit'}, but {key!r} now names {want[:12]}"
-        return ""
+                    return (
+                        f"the latest verdict is for {have[:12] or 'no commit'}, but {key!r} now names {want[:12]}",
+                        None,
+                    )
+        return "", self._final_gate_mark(got["verdict"], got["gate_result"])
+
+    @staticmethod
+    def _final_gate_mark(verdict: str, gate: str) -> str | None:
+        """How a run whose final passed the gate ends, strongest reason first (a failed gate never gets
+        here): a same-vendor verdict ends inconclusive and is never offered to the human; no test gate ends
+        ungated; a gate proven isolated ends done; a dogfood gate ends accepted for dogfood; anything else,
+        a plain `pass` from a record made before isolation was recorded included, waits for the human."""
+        if verdict == SAME_VENDOR_VERDICT:
+            return SAME_VENDOR_END
+        if gate in NO_GATE_RAN:
+            return INCONCLUSIVE
+        if gate == GATE_ISOLATED_PASS:
+            return None
+        if gate == GATE_DOGFOOD:
+            return DOGFOOD_END
+        return AWAITING
+
+    def _gate_pass(self, node: Node) -> str:
+        """What a passing test gate counts as: a pass only from a gate whose isolation proof is recorded."""
+        if getattr(node.runner, "gate_isolation", None) in ISOLATED_GATES:
+            return GATE_ISOLATED_PASS
+        return GATE_DOGFOOD if self.limits.dogfood else GATE_NOT_ISOLATED
+
+    def _await_acceptance(self, run_id: str, final: str) -> None:
+        """Stop the run and ask the human whether to accept it: nothing is claimed while it waits, and only
+        `Control.accept` or `reject` (the operator, never an action) ends it. The question records what was
+        verified, so an acceptance is void if it changed."""
+        verifiers = [n for n in self.nodes.values() if _role(n) == "verifier"]
+        board = self._artifacts(run_id)
+        asked = {"final": final, "artifacts": {k: board.get(k) for v in verifiers for k in sorted(_requires(v))}}
+        question = (
+            f"The verifier passed this run, but its test gate is not isolated, so the pass counts only as "
+            f"{GATE_NOT_ISOLATED!r}. Accept the run (`graph accept {run_id}`) or reject it "
+            f"(`graph reject {run_id}`). Its final: {final}"
+        )
+        with self.store.tx() as db:
+            if db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()["status"] not in LIVE:
+                return
+            db.execute("UPDATE runs SET status=?, updated=? WHERE id=?", (AWAITING, self.clock(), run_id))
+            db.execute(
+                "UPDATE messages SET status='cancelled' WHERE run_id=? AND status IN ('queued','leased')", (run_id,)
+            )
+            _enqueue(db, run_id, "orchestrator", HUMAN, question, now=self.clock())
+            db.execute(
+                "INSERT INTO events(run_id,ts,agent,kind,detail) VALUES(?,?,?,?,?)",
+                (run_id, self.clock(), "orchestrator", AWAITING, json.dumps(asked)),
+            )
+        self._done.setdefault(run_id, asyncio.Event()).set()
 
     def _validate(self, node: Node, action, run_id: str, meta: dict | None = None) -> dict:
         if not isinstance(action, dict):
@@ -431,6 +687,12 @@ class Orchestrator:
         for key, kind in (("send", list), ("artifacts", list)):
             if not isinstance(action.get(key, []), kind):
                 raise InvalidAction(f"{key!r} must be a list")
+        for key, most in (
+            ("send", self.limits.max_sends_per_action),
+            ("artifacts", self.limits.max_artifacts_per_action),
+        ):
+            if len(action.get(key, [])) > most:
+                raise InvalidAction(f"{key!r} has {len(action[key])} entries; one action may have at most {most}")
         for s in action.get("send", []):
             if not isinstance(s, dict) or not isinstance(s.get("to"), str) or not isinstance(s.get("content"), str):
                 raise InvalidAction("each send needs string 'to' and 'content'")
@@ -444,8 +706,12 @@ class Orchestrator:
                 raise EdgeViolation(f"{node.name} may not message {s['to']!r}; allowed: {node.can_message}")
         if action.get("final") and not node.can_finish:
             raise EdgeViolation(f"{node.name} is not allowed to finish the run")
-        if action.get("final") and (why := self._unverified(node, run_id, meta or {})):
-            raise InvalidAction(f"{node.name} may not finish the run yet: {why}")
+        if action.get("final"):
+            why, mark = self._unverified(node, run_id, meta or {})
+            if why:
+                raise InvalidAction(f"{node.name} may not finish the run yet: {why}")
+            if mark:
+                action = {**action, NO_GATE: mark}
         for a in action.get("artifacts", []):
             owners = self.producers.get(a["key"])
             if owners and node.name not in owners:
@@ -479,6 +745,8 @@ class Orchestrator:
                     )
 
     def _finish(self, run_id, status, result):
+        if status not in RUN_ENDS:
+            raise ValueError(f"a run cannot end {status!r}; add it to RUN_ENDS, and to notify and the console")
         with self.store.tx() as db:
             cur = db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()["status"]
             if cur not in LIVE:

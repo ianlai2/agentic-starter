@@ -548,6 +548,14 @@ def _act(
     }
 
 
+def state_worktrees(repo: Path, registry: Registry, ctx: RunContext | None = None) -> Worktrees:
+    """agentgraph's worktrees for repo, their record in agentgraph's state directory for the
+    run (the one its own handoff uses), else beside the registry: outside any work tree, where
+    an implementer can't forge entries for cleanup to remove."""
+    state = getattr(ctx, "state_dir", None) or registry.path.parent
+    return Worktrees(repo, state)
+
+
 class Gate:
     """Base wrapper: strips reserved artifacts, drops sends the graph wouldn't allow."""
 
@@ -559,7 +567,10 @@ class Gate:
         self.edges = list(edges)
         self.can_finish = can_finish
         self.name: str = getattr(inner, "name", type(inner).__name__)
-        self.vendor: str = getattr(inner, "vendor", "local")
+        # No fallback: a wrapped runner that names no vendor has none, and agentgraph's
+        # vendor gate refuses it as an implementer or checker (runner-hardening).
+        self.vendor: str | None = getattr(inner, "vendor", None)
+        self.vendor_why: str = str(getattr(inner, "vendor_why", "its runner names no vendor"))
         self.permission: str | None = getattr(inner, "permission", None)
         # agentgraph never invokes a node, nor accepts a message to it, while an artifact
         # or field it `requires` is missing (dead-lettered, no retry, no call spent).
@@ -572,6 +583,25 @@ class Gate:
 
     def command(self, ctx: RunContext, scratch: str) -> Any:
         return self.inner.command(ctx, scratch)
+
+    # What agentgraph's `check_graph` reads, forwarded from the wrapped runner; a runner
+    # that doesn't declare one gets the unsafe answer, as upstream's own wrappers do.
+    @property
+    def unprobed(self) -> bool:
+        return bool(getattr(self.inner, "unprobed", True))
+
+    @property
+    def unprobed_why(self) -> str:
+        return str(getattr(self.inner, "unprobed_why", "it does not declare `unprobed`"))
+
+    @property
+    def runs_agent_code(self) -> bool:
+        return bool(getattr(self.inner, "runs_agent_code", True))
+
+    @property
+    def refused_why(self) -> str | None:
+        why = getattr(self.inner, "refused_why", None)
+        return str(why) if why else None
 
     def check_needs(self, artifacts: dict[str, str]) -> None:
         """Raise PreconditionMissing unless every artifact and field in `needs` is there."""
@@ -778,13 +808,16 @@ class ImplementerGate(Gate):
         _add_send(action, "job", f"run the experiment at {sha}")
         return action, meta
 
+    def worktrees(self, ctx: RunContext | None = None) -> Worktrees:
+        return state_worktrees(self.repo, self.registry, ctx)
+
     def head(self, ctx: RunContext) -> tuple[str, str]:
         """The handoff, read from the implementer's worktree, not from what the agent said."""
         change = getattr(self.inner, "change_id", None)
         if not isinstance(change, str):
             return "none", "none"
         try:
-            return Worktrees.handoff(Worktrees(self.repo).implementer(change))
+            return Worktrees.handoff(self.worktrees(ctx).implementer(change))
         except Exception:  # no worktree, no commit: nothing to hand off
             return "none", "none"
 
@@ -860,6 +893,8 @@ class ExperimentJob:
     vendor = "local"
     name = "job:verify"
     permission = "edit"
+    unprobed = False  # code, no agent CLI: no permission flags to probe
+    runs_agent_code = True  # verify runs the implementer's commit: its scripts, imports, tests
 
     def __init__(
         self, repo: Path, change: str, python: str, registry: Registry, timeout: float = 3600.0
@@ -999,6 +1034,9 @@ class VerifierGate(Gate):
         why = take_call(self.registry, ctx.run_id, inp.artifacts, "verifier")
         return _act([("finisher", f"FAIL: {why}")]) if why else None
 
+    def worktrees(self, ctx: RunContext | None = None) -> Worktrees:
+        return state_worktrees(self.repo, self.registry, ctx)
+
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         self.check_needs(inp.artifacts)
         evidence = _json(inp.artifacts, EVIDENCE) or {}
@@ -1010,7 +1048,7 @@ class VerifierGate(Gate):
             return RunResult(refused, {"vendor": self.vendor})
         # The agent reads upstream's verifier checkout, stripped of agent-tool config;
         # the gate's own kit runs read a plain checkout of the same commit (gate_checkout).
-        checkout = Worktrees(self.repo).verifier(str(evidence["evidence_sha"]))
+        checkout = self.worktrees(ctx).verifier(str(evidence["evidence_sha"]))
         approval = approved(inp.artifacts) or {}
         gate = self._gate(
             gate_checkout(self.repo, str(evidence["evidence_sha"])),
@@ -1061,11 +1099,15 @@ class VerifierGate(Gate):
                 _add_send(
                     action, "finisher", f"FAIL: gate {gate['result']}, verdict {gate['verdict']}"
                 )
+        # Every check passed on a gate not proven isolated: the record carries the agent's
+        # pass with the gate's NOT_ISOLATED result, which agentgraph hands to its human gate
+        # (the run ends awaiting acceptance, then accepted or rejected, never done).
+        undecided = gate["verdict"] == NOT_ISOLATED
         meta = {
             **(res.meta or {}),
             "sha": gate["sha"],
-            "verdict": gate["verdict"],
-            "gate_result": gate["result"],
+            "verdict": "pass" if undecided else gate["verdict"],
+            "gate_result": NOT_ISOLATED if undecided else gate["result"],
         }
         return RunResult(action, meta)
 
@@ -1261,14 +1303,15 @@ class FinisherGate(Gate):
             return action, meta
         if undecided:
             # Every check passed, but the gate can't prove it was isolated: no PASS and no
-            # pass record. The run stalls for the human gate, like a failed one.
-            action["final"] = ""
+            # pass record. The final goes to agentgraph's human gate: the run ends awaiting
+            # acceptance, and only `Control.accept` (or `reject`) ends it.
             why = (
                 f"INCONCLUSIVE (gate not isolated): every check passed at"
                 f" {str(gate.get('code_sha'))[:12]}, but {'; '.join(gate.get('isolation') or [])};"
                 f" {end_state(NOT_ISOLATED, None)}, which alone can accept it."
                 f" | finisher said: {said}"
             )
+            action["final"] = why
             _set_artifact(action, OUTCOME, why)
             return action, meta
         self.registry.record(
@@ -1287,3 +1330,14 @@ class FinisherGate(Gate):
         )
         _set_artifact(action, OUTCOME, action["final"])
         return action, meta
+
+
+def run_end(row: Any, artifacts: dict[str, str | None]) -> str:
+    """How a run ended, telling a run the gate blocked from one that died: agentgraph ends both
+    `stalled` (or `failed`), and only the finisher's `outcome` (a FAIL it wrote) says a gate
+    stopped it. `awaiting_acceptance`, `accepted` and every other status are returned as is."""
+    status = str(row["status"])
+    if status not in ("stalled", "failed"):
+        return status
+    outcome = artifacts.get("outcome") or ""
+    return "blocked" if outcome.startswith("FAIL") else "dead"

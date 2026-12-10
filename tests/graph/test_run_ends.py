@@ -1,12 +1,11 @@
-"""Pending: the run end states that land with the re-vendor (steering's item 2).
+"""How a template run ends with the re-vendored graph (design.md, "Run end states").
 
-Not collected (the name doesn't start with `test_`), because they fail on the graph
-vendored today and an xfail would fail CI. Run them by hand to see them fail:
+A run whose checks all pass on a gate not proven isolated stops at agentgraph's human gate
+(`awaiting_acceptance`) and ends `accepted`, never `done` and never a pass; a run the gate
+blocked ends differently from a run whose agent died, read from the finisher's outcome.
 
-    python -m pytest tests/graph/pending_test_run_ends.py
-
-At the re-vendor, rename this file to `test_run_ends.py`: it must then pass. The design
-is in design.md, "Run end states (lands with the re-vendor)".
+Can't observe: a gate proven isolated (no probe exists, so upstream's ISOLATED_GATES is empty),
+or a human answering through agentgraph's console rather than `Control`.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from experiment_graph import gates
 
 
 @pytest.mark.not_isolated
+@pytest.mark.scenario("A run whose gate is not isolated waits for the human gate")
 def test_a_run_whose_gate_is_not_isolated_ends_awaiting_acceptance(
     toy: Project,  # noqa: F811
     tmp_path: Path,
@@ -39,8 +39,7 @@ def test_a_run_whose_gate_is_not_isolated_ends_awaiting_acceptance(
         copy_project(toy, tmp_path / "p"), tmp_path, cooperative(), _approve_when_asked()
     )
     assert run.row["status"] == "awaiting_acceptance", dict(run.row)
-    control: Any = run.orc.control  # `accept` lands with the re-vendor
-    control.accept(run.run_id)
+    run.orc.control.accept(run.run_id)
     row = run.orc.store.db.execute("SELECT * FROM runs WHERE id=?", (run.run_id,)).fetchone()
     assert row["status"] == "accepted", dict(row)
     assert "accepted by the human gate (test gate inconclusive)" in row["result"]
@@ -51,6 +50,7 @@ def _crash(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
     raise RuntimeError("the implementer's CLI died")
 
 
+@pytest.mark.scenario("A blocked run ends differently from a dead one")
 def test_a_run_the_gate_blocked_ends_differently_from_one_that_died(
     toy: Project,  # noqa: F811
     tmp_path: Path,
@@ -70,6 +70,5 @@ def test_a_run_the_gate_blocked_ends_differently_from_one_that_died(
         cooperative(implementer=_crash),
         _approve_when_asked(),
     )
-    run_end = gates.run_end  # type: ignore[attr-defined]  # lands with the re-vendor
-    ends = [run_end(r.row, {"outcome": r.artifact("outcome")}) for r in (blocked, dead)]
+    ends = [gates.run_end(r.row, {"outcome": r.artifact("outcome")}) for r in (blocked, dead)]
     assert ends == ["blocked", "dead"], ends

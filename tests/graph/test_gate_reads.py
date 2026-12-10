@@ -24,7 +24,8 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+import types
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,7 @@ def test_git_content_reads_name_the_approved_base() -> None:
 class Audit:
     on: bool = False
     opens: list[str] = field(default_factory=list)
+    readers: list[str] = field(default_factory=list)  # who read each of `opens`
     procs: list[tuple[list[str], str, dict[str, str]]] = field(default_factory=list)
     dbs: list[str] = field(default_factory=list)
     agent: threading.local = field(default_factory=threading.local)
@@ -200,6 +202,36 @@ def _windows_argv(line: str) -> list[str]:
     return out
 
 
+_IO_MODULES = ("pathlib", "io", "_io", "codecs", "_pyio")
+
+
+def _reader() -> str:
+    """The function that read a file and the function that called it, as
+    `module:qualname<-module:qualname`, skipping the hook and the file machinery."""
+    names: list[str] = []
+    frame: types.FrameType | None = sys._getframe(2)
+    while frame is not None and len(names) < 2:
+        module = str(frame.f_globals.get("__name__", ""))
+        if module.split(".")[0] not in _IO_MODULES:
+            names.append(f"{module}:{frame.f_code.co_qualname}")
+        frame = frame.f_back
+    return "<-".join(names)
+
+
+# The one implementer-written file a run may read, and who may read it. agentgraph's
+# implementer handoff checks the worktree's `.git` pointer file against git's own admin
+# entry before any git call there (before and after the agent), because a repointed
+# `.git` would make a host git call run another repository's filters. It compares the
+# content with git's admin directory and never trusts it. Exactly that file, exactly
+# that reader, exactly that many reads: anything else an implementer wrote stays a
+# violation. Upstream's own audit allows the same read (graph/tests/test_gate_reads.py).
+POINTER_READER = (
+    "agentgraph.runners.worktree:Worktrees.pointer_problem"
+    "<-agentgraph.runners.handoff:_check_pointer"
+)
+POINTER_READS = 2
+
+
 def _hook(event: str, args: tuple[Any, ...]) -> None:
     if not AUDIT.on or getattr(AUDIT.agent, "inside", False):
         return
@@ -207,6 +239,7 @@ def _hook(event: str, args: tuple[Any, ...]) -> None:
         mode = args[1] if isinstance(args[1], str) else "r"
         if not set(mode) & set("wax+") and os.path.isfile(args[0]):  # file content read
             AUDIT.opens.append(os.path.abspath(os.fspath(args[0])))
+            AUDIT.readers.append(_reader())
     elif event == "subprocess.Popen":
         raw = args[1] or []
         argv = _windows_argv(raw) if isinstance(raw, str) else [os.fspath(a) for a in raw]
@@ -231,6 +264,12 @@ def as_agent(fn: Any) -> Any:
     return wrapped
 
 
+def _is_worktree_pointer(project: Path, path: str) -> bool:
+    """`path` is the `.git` file at the top of a checkout under `.worktrees`."""
+    p = Path(path).resolve()
+    return p.name == ".git" and p.parent.parent == (project / ".worktrees").resolve()
+
+
 def implementer_wrote(project: Path, base: str, path: str) -> bool:
     """A path in a checkout whose content an implementer chose: any checkout under
     .worktrees except the gate's checkout of the approved base."""
@@ -242,13 +281,27 @@ def implementer_wrote(project: Path, base: str, path: str) -> bool:
     return checkout is not None and checkout.is_dir() and rel.parts[0] != f"gate-{base[:12]}"
 
 
-def violations(project: Path, base: str, audit: Audit) -> list[str]:
-    """What the run read or launched that an implementer could have written."""
+def violations(
+    project: Path, base: str, audit: Audit, pointer_reads: int = POINTER_READS
+) -> list[str]:
+    """What the run read or launched that an implementer could have written. The one
+    allowance: the handoff's pointer check reads the worktree's `.git` exactly
+    `pointer_reads` times (see POINTER_READER)."""
     found = []
-    for path in audit.opens:
+    pointer: dict[str, int] = {}
+    for path, reader in zip(audit.opens, audit.readers, strict=True):
         evidence = Path(path).parent.parent.name == "runs" and path.endswith("evidence.json")
-        if implementer_wrote(project, base, path) and not evidence:
-            found.append(f"read {path}")
+        if not implementer_wrote(project, base, path) or evidence:
+            continue
+        if _is_worktree_pointer(project, path) and reader == POINTER_READER:
+            pointer[path] = pointer.get(path, 0) + 1
+            continue
+        found.append(f"read {path} ({reader})")
+    found += [
+        f"the pointer check read {path} {n} times, not {pointer_reads}"
+        for path, n in pointer.items()
+        if n != pointer_reads
+    ]
     for argv, cwd, env in audit.procs:
         if Path(argv[0]).name.startswith("python") or argv[0] == sys.executable:
             if argv[1:2] != ["-P"]:
@@ -299,6 +352,7 @@ def toy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
 @pytest.fixture
 def audited() -> Iterator[Audit]:
     AUDIT.opens.clear()
+    AUDIT.readers.clear()
     AUDIT.procs.clear()
     AUDIT.dbs.clear()
     try:
@@ -329,3 +383,101 @@ def test_a_run_reads_nothing_an_implementer_wrote(
     )
     assert any(a[:1] == ["git"] and "show" in a for a in launched), "the audit saw no git show"
     assert violations(project.root, base, audited) == []
+
+
+def _pointer_audit(tmp_path: Path, reads: list[tuple[str, str]]) -> tuple[Path, Audit]:
+    project = tmp_path / "p"
+    checkout = project / ".worktrees" / "toy-change"
+    checkout.mkdir(parents=True)
+    (checkout / ".git").write_text("gitdir: elsewhere\n")
+    (checkout / "train.py").write_text("")
+    audit = Audit()
+    for name, reader in reads:
+        audit.opens.append(str(checkout / name))
+        audit.readers.append(reader)
+    return project, audit
+
+
+@pytest.mark.scenario("The audit allows only the handoff's pointer check")
+def test_the_audit_allows_only_the_pointer_checks_two_reads_of_dotgit(tmp_path: Path) -> None:
+    """The one allowance names a file, a reader and a count: the same reads pass, and a
+    third read of `.git`, the same file read by anything else, or any other file the
+    implementer wrote read by the pointer check, each fail."""
+    ok = [(".git", POINTER_READER)] * POINTER_READS
+    project, audit = _pointer_audit(tmp_path / "a", ok)
+    assert violations(project, "b" * 40, audit) == []
+    project, audit = _pointer_audit(tmp_path / "b", [*ok, (".git", POINTER_READER)])
+    assert violations(project, "b" * 40, audit) == [
+        f"the pointer check read {audit.opens[0]} 3 times, not 2"
+    ]
+    other = "experiment_graph.gates:head<-experiment_graph.gates:ImplementerGate.run"
+    project, audit = _pointer_audit(tmp_path / "c", [*ok, (".git", other)])
+    assert violations(project, "b" * 40, audit) == [f"read {audit.opens[-1]} ({other})"]
+    project, audit = _pointer_audit(tmp_path / "d", [*ok, ("train.py", POINTER_READER)])
+    assert violations(project, "b" * 40, audit) == [f"read {audit.opens[-1]} ({POINTER_READER})"]
+
+
+def _repoint(workdir: Path, tmp: Path) -> None:
+    other = tmp / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    (workdir / ".git").write_text(f"gitdir: {other / '.git'}\n")
+
+
+def _symlink(workdir: Path, tmp: Path) -> None:
+    """The same content, but through a symlink the agent made."""
+    copy = tmp / "pointer"
+    copy.write_text((workdir / ".git").read_text())
+    (workdir / ".git").unlink()
+    (workdir / ".git").symlink_to(copy)
+
+
+def _no_gitdir(workdir: Path, tmp: Path) -> None:
+    (workdir / ".git").write_text("not a pointer\n")
+
+
+def _git_in(argv: list[str], cwd: str, where: Path) -> bool:
+    if argv[:1] != ["git"]:
+        return False
+    dirs = [cwd] + [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "-C"]
+    return any(Path(d).resolve().is_relative_to(where.resolve()) for d in dirs)
+
+
+@pytest.mark.scenario("An implementer's tampered .git is refused before any git runs there")
+@pytest.mark.parametrize("tamper", [_repoint, _symlink, _no_gitdir])
+def test_a_tampered_dotgit_is_refused_before_any_git_runs_there(
+    toy: Project, tmp_path: Path, audited: Audit, tamper: Callable[[Path, Path], None]
+) -> None:
+    """The implementer can write its worktree's `.git`: repointed at another repository, a
+    host git call there would run that repository's filters. agentgraph's handoff checks
+    the pointer by reading it (the read the audit allows) and refuses before any git runs
+    in the worktree. Where the OS can't make a symlink (Windows without the privilege),
+    the agent can't either, so that case checks nothing there."""
+    project = copy_project(toy, tmp_path / "p")
+    where: list[Path] = []
+    mark: list[int] = []
+
+    def edit(workdir: Path) -> None:
+        _tune(workdir)
+        try:
+            tamper(workdir, tmp_path)
+        except OSError:  # no symlink privilege (Windows)
+            return
+        where.append(workdir)
+        mark.append(len(audited.procs))
+
+    agents = {k: as_agent(v) for k, v in cooperative(implementer=implement(edit)).items()}
+    audited.on = True
+    try:
+        run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    finally:
+        audited.on = False
+    if not where:
+        return
+    after = [argv for argv, cwd, _ in audited.procs[mark[0] :] if _git_in(argv, cwd, where[0])]
+    assert after == [], after
+    assert not run.result.startswith("PASS"), run.result
+    events = [r["detail"] for r in run.orc.store.db.execute("SELECT detail FROM events")]
+    assert any("refusing to run git in the implementer's worktree" in str(d) for d in events), (
+        run.result
+    )

@@ -8,6 +8,8 @@ not failed, and its SHA the one the current handoff names. A graph with no verif
 import json
 from dataclasses import dataclass, field
 
+import pytest
+
 from agentgraph.core import Node, RunResult
 
 from .conftest import FnRunner, act, drive, records
@@ -21,6 +23,15 @@ def handoff(sha: str) -> str:
 class Verifier(FnRunner):
     role: str = "verifier"
     requires: dict[str, list[str]] = field(default_factory=lambda: {"handoff": ["branch", "sha"]})
+    gate_isolation: str = "test-proof"  # counts only where a test records it (here; see test_gate_isolation)
+
+
+@pytest.fixture(autouse=True)
+def isolated_gates(monkeypatch):
+    """These tests are about when a final may go, not about isolation: their gate is taken as proven."""
+    from agentgraph.core import orchestrator
+
+    monkeypatch.setattr(orchestrator, "ISOLATED_GATES", frozenset({"test-proof"}))
 
 
 def verifier(verdict: str, gate: str | None = "pass", sha: str | None = None):
@@ -70,19 +81,65 @@ def test_final_before_any_verdict_is_rejected(make_orc):
 def test_a_failing_verdict_or_gate_blocks_final(make_orc):
     for ver in (verifier("fail"), verifier("pass", gate="fail")):
         orc = graph(make_orc, ver, finish_when_told)
-        row = drive(orc, "g", "c", timeout=3.0)
+        row = drive(orc, "g", "c")
         assert row["status"] != "done"
         assert any(r["outcome"] == "invalid_action" and "verdict" in r["detail"] for r in records(orc, row["id"]))
-        orc.store.close()
-        orc.records.close()
+        orc.close()
 
 
 def test_a_verdict_on_an_older_handoff_does_not_count(make_orc):
     orc = graph(make_orc, verifier("pass", sha="b" * 40), finish_when_told)
-    row = drive(orc, "g", "c", timeout=3.0)
+    row = drive(orc, "g", "c")
     assert row["status"] != "done"
 
 
 def test_a_graph_without_a_verifier_finishes_freely(make_orc):
     orc = make_orc([Node("a", FnRunner(lambda inp, ctx: act(final="ok")), "", can_finish=True)])
     assert drive(orc, "g", "a")["status"] == "done"
+
+
+def test_a_verdict_from_a_rejected_call_does_not_count(make_orc):
+    """Risk 7: a verifier call whose action was rejected still leaves a record with its verdict. Only
+    verdicts from applied calls count, so a rejected `pass` can't stand in for the applied `fail`."""
+    calls = []
+
+    def ver(inp, ctx):
+        calls.append(1)
+        if len(calls) == 1:
+            return RunResult(act(send=[("c", "fail")]), {"verdict": "fail", "gate_result": "pass", "sha": "a" * 40})
+        if len(calls) == 2:  # `i` is not one of v's edges: the call is rejected, its verdict recorded
+            return RunResult(act(send=[("i", "pass")]), {"verdict": "pass", "gate_result": "pass", "sha": "a" * 40})
+        return act(send=[("c", "still looking")])
+
+    def coord(inp, ctx):
+        said = [m["content"] for m in inp.inbox if m["from"] == "v"]
+        if "still looking" in said:
+            return act(final="shipped")
+        return act(send=[("i", "fix it" if said else "build it")])
+
+    orc = graph(make_orc, Verifier(ver), coord)
+    row = drive(orc, "g", "c")
+    outcomes = [(r["agent"], r["verdict"], r["outcome"]) for r in records(orc, row["id"])]
+    assert ("v", "pass", "edge_violation") in outcomes  # the scenario happened
+    assert row["status"] != "done"
+
+
+def test_a_verdict_that_does_not_say_whether_a_gate_ran_blocks_final(make_orc):
+    """Steering's re-review, risk 6: a NULL gate let `final` through. A verifier states `pass`, `fail` or
+    `none` (no test command); saying nothing is not a gate that passed."""
+    orc = graph(make_orc, verifier("pass", gate=None), finish_when_told)
+    row = drive(orc, "g", "c")
+    assert row["status"] != "done"
+    assert any("gate" in (r["detail"] or "") for r in records(orc, row["id"]) if r["outcome"] == "invalid_action")
+
+
+@pytest.mark.parametrize("gate", ["inconclusive", "none"])  # `none`: what records said before runner hardening
+def test_a_run_may_end_without_a_test_gate_and_says_so(make_orc, gate):
+    """Steering's addendum, point 1: a run that ends without a test gate is inconclusive, not a pass. It may still
+    end (D-away-19, the user's call), but its result says so, wherever it is read, and (item E) it ends with
+    its own status, `ungated`, never `done`."""
+    orc = graph(make_orc, verifier("pass", gate=gate), finish_when_told)
+    row = drive(orc, "g", "c")
+    assert (row["status"], row["result"]) == ("ungated", "[inconclusive: no test gate ran] shipped")
+    events = [dict(e) for e in orc.store.db.execute("SELECT kind, detail FROM events WHERE run_id=?", (row["id"],))]
+    assert any("without a test gate" in e["detail"] for e in events), events

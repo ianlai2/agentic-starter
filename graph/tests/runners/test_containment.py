@@ -6,17 +6,11 @@ scripts/containment_probe.py; see openspec/changes/runner-containment/evidence/.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 from agentgraph.runners import cli_specs
+from agentgraph.runners.cli_specs import SHELL_TOOLS, scope_problems
 
-FILE_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob", "LS"}
-SHELL_TOOLS = {"Bash", "PowerShell"}
-# A program whose first argument can widen what it does (`git -c`, `sh -c`, `python -c`) is no scope.
-NO_SCOPE_PROGRAMS = {"git", "sh", "bash", "zsh", "cmd", "pwsh", "powershell", "env", "sudo"}
-RULE = re.compile(r"^(?P<tool>[A-Za-z]+)(?:\((?P<scope>.*)\))?$")
 TEST = "python -m pytest -q tests/test_x.py"
 
 
@@ -32,24 +26,6 @@ def _claude_settings(permission: str, test_command: str | None, tmp_path) -> tup
     import json
 
     return inv.argv, json.loads(next(iter(inv.files.values())))
-
-
-def scope_problems(rule: str) -> str | None:
-    """Why an allow rule is too wide, or None. Used on every allow rule every runner generates."""
-    m = RULE.match(rule)
-    if not m:
-        return f"{rule!r} is not a rule this check understands"
-    tool, scope = m["tool"], m["scope"]
-    if tool in FILE_TOOLS:
-        if not scope or not scope.startswith("./") or ".." in scope:
-            return f"{rule!r}: a file tool needs a path scope inside the working directory (./...)"
-        return None
-    if tool in SHELL_TOOLS:
-        words = (scope or "").removesuffix(":*").removesuffix(" *").split()
-        if len(words) < 2 or words[0] in NO_SCOPE_PROGRAMS or "*" in " ".join(words):
-            return f"{rule!r}: a shell tool needs a fixed program and subcommand, not a bare or widening one"
-        return None
-    return f"{rule!r}: {tool} is neither a file nor a shell tool; allow it only with a reviewed scope check"
 
 
 @pytest.mark.parametrize("permission", ["read-only", "edit"])
@@ -102,3 +78,168 @@ def test_full_is_not_restricted(tmp_path):
     """`full` is the explicit opt-in for no sandbox; it must still differ from the contained levels."""
     argv, settings = _claude_settings("full", None, tmp_path)
     assert "--restricted" not in argv and argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+
+
+# What makes a vendor CLI skip its own approvals or sandbox, or allow tools by name without a scope.
+BYPASS = {"bypassPermissions", "--dangerously-bypass-approvals-and-sandbox", "yolo", "--yolo", "--auto"}
+BYPASS |= {"--full-auto", "danger-full-access", "sandbox_mode=danger-full-access", "--dangerously-skip-permissions"}
+ALLOW_FLAGS = {"--allowedTools", "--allowed-tools", "--allowedtools"}
+
+
+def _allow_rules(blob) -> list[str]:
+    """Every string under an `allow` key, anywhere in a generated config file."""
+    if isinstance(blob, dict):
+        found = [r for k, v in blob.items() if k == "allow" for r in (v if isinstance(v, list) else [v])]
+        return found + [r for v in blob.values() for r in _allow_rules(v)]
+    if isinstance(blob, list):
+        return [r for v in blob for r in _allow_rules(v)]
+    return []
+
+
+SESSIONS = {"claude-cli": "0" * 8 + "-0000-0000-0000-" + "0" * 12, "codex-cli": "0" * 8 + "-0000-0000-0000-" + "0" * 12}
+SESSIONS["opencode-cli"] = "ses_abcdef123456"
+
+
+@pytest.mark.parametrize("cli", sorted(cli_specs.SPECS))
+@pytest.mark.parametrize("permission", ["read-only", "edit"])
+@pytest.mark.parametrize("test_command", [None, TEST])
+@pytest.mark.parametrize("resume", [False, True])
+def test_no_contained_runner_bypasses_its_sandbox_or_allows_unscoped_tools(
+    tmp_path, cli, permission, test_command, resume
+):
+    """The scope check over every runner spec, not just claude's: below `full`, no CLI is told to skip its
+    approvals or sandbox, names tools on the command line, or gets an allow rule without a scope."""
+    import json
+
+    if resume and cli not in SESSIONS:
+        pytest.skip(f"{cli} can't resume by id")
+    inv = cli_specs.build(
+        cli,
+        exe=[cli],
+        scratch=str(tmp_path),
+        workdir=str(tmp_path),
+        permission=permission,
+        test_command=test_command,
+        session_id=SESSIONS.get(cli) if resume else None,
+    )
+    assert inv.resumed == resume
+    assert not BYPASS & set(inv.argv), f"{cli} {permission}: {sorted(BYPASS & set(inv.argv))}"
+    assert not ALLOW_FLAGS & set(inv.argv), f"{cli} {permission}: {sorted(ALLOW_FLAGS & set(inv.argv))}"
+    rules = []
+    for content in inv.files.values():
+        try:
+            rules += _allow_rules(json.loads(content))
+        except ValueError:
+            continue
+    problems = [p for p in map(scope_problems, rules) if p]
+    assert not problems, "\n".join(problems)
+
+
+def test_full_is_what_the_bypass_check_catches(tmp_path):
+    """The check itself: each CLI's `full` level is caught."""
+    for cli in cli_specs.SPECS:
+        argv = cli_specs.build(cli, exe=[cli], scratch=str(tmp_path), workdir=str(tmp_path), permission="full").argv
+        assert BYPASS & set(argv), cli
+
+
+INLINE = [
+    'python -c "import os"',
+    "Python3 -c x",
+    r"C:\Python\python.exe -c x",
+    "/bin/sh -c x",
+    "CMD.EXE /c x",
+    "cmd /k x",
+    "pwsh -Command x",
+    "powershell.exe -EncodedCommand x",
+    "node -e x",
+    "ruby -e x",
+    "perl -e x",
+    "bash x.sh",
+    "env FOO=1 pytest",
+    "sudo pytest",
+    "git status",
+    "pytest *",
+    # runner hardening 1.4: every word is checked, not only the first two
+    "python -u -c x",
+    "python -W ignore -c x",
+    "uv run python -c x",
+    "npx node -e x",
+    "uv run bash x.sh",
+    "uv run env pytest",
+]
+
+
+@pytest.mark.parametrize("cmd", INLINE)
+def test_a_test_command_that_widens_its_shell_rule_is_refused_when_built(tmp_path, cmd):
+    """Steering's re-review, risk 13: the lint ran only in this file, on one fixed command, so a node could
+    still generate `Bash(python -c:*)`. The runner now refuses it when it builds the rule."""
+    with pytest.raises(ValueError, match="test command"):
+        cli_specs.build(
+            "claude-cli",
+            exe=["claude"],
+            scratch=str(tmp_path),
+            workdir=str(tmp_path),
+            permission="edit",
+            test_command=cmd,
+        )
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        TEST,
+        "uv run pytest -q",
+        "npm test",
+        "python -m pytest tests/test_x.py",
+        "python -m pytest -p no:randomly -c pytest.ini",  # the module's own -p and -c are not python's
+        "uv run python tests/run.py -c cfg",  # nor are a script's
+    ],
+)
+def test_an_ordinary_test_command_still_builds(tmp_path, cmd):
+    cli_specs.build(
+        "claude-cli", exe=["claude"], scratch=str(tmp_path), workdir=str(tmp_path), permission="edit", test_command=cmd
+    )
+
+
+def test_an_inline_code_flag_attached_or_bundled_is_still_refused():
+    """Item E, attached inline flags (cli_specs._inline_flag): only a flag standing alone was found, so
+    `python -cimport os`, `python -Ic code`, `node --eval=code` and `perl -le code` passed as scoped.
+    Cannot observe: an interpreter's own option that takes an argument and is not in the list."""
+    for wide in (
+        "Bash(python -cprint pytest)",
+        "Bash(python3 -Ic x)",
+        "Bash(node --eval=x tests)",
+        "Bash(node --print=x tests)",
+        "Bash(perl -le x)",
+        "Bash(ruby -rjson x)",
+        "Bash(python -W ignored.py -c x)",  # codex round 6, row 6: -W's own argument taken for the script
+        "Bash(python -X dev.py -c x)",
+        # codex round 7, row 4: the parser knows which options take an argument, so neither an attached
+        # argument nor an option it does not know can pass for the script
+        "Bash(python -Wignored.py -c x)",
+        "Bash(python -IXdev.py -c x)",
+        "Bash(python --check-hash-based-pycs ignored.py -c x)",
+        "Bash(python -Z ignored.py -c x)",
+        "Bash(python --unknown ignored.py -c x)",
+        "Bash(python - pytest)",
+        "Bash(node --import ignored.js -e x)",
+        "Bash(ruby --verbose x.rb)",
+    ):
+        assert scope_problems(wide), wide
+    # an inline flag is named as one, not only as an option the table lacks
+    for inline in ("Bash(python -cprint pytest)", "Bash(python3 -Ic x)", "Bash(node --eval=x tests)"):
+        assert "inline" in (scope_problems(inline) or ""), inline
+    for fine in (
+        "Bash(python -m pytest)",
+        "Bash(python -Wignore -m pytest)",
+        "Bash(python -B -m pytest)",
+        "Bash(python -W ignore -m pytest)",
+        "Bash(python -IWignore -m pytest)",
+        "Bash(python -X dev -mpytest)",
+        "Bash(python3.12 -OO -m pytest)",
+        "Bash(py -3.12 -m pytest)",
+        "Bash(python tests/run.py -c conf)",
+        "Bash(node --test tests)",
+        "Bash(node --import=tsx tests)",
+    ):
+        assert scope_problems(fine) is None, fine

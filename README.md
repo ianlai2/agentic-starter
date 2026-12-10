@@ -43,8 +43,9 @@ This also installs:
 - the orchestrator: `graph/` (vendored from agentgraph, recorded in `vendor/graph.json`) and `experiment_graph/`, the experiment lifecycle on top of it, with `reflect` (`python -m experiment_graph.reflect --runs data/runs.db`)
 
 > **Don't run the graph with real agent CLIs yet.** `graph/` is vendored at
-> upstream's `runner-containment`, which confines agents more tightly, but its
-> review cleared only `claude` on Linux; the other CLIs and Windows are unverified.
+> upstream's `runner-hardening` with open findings (a FAIL verdict at that commit,
+> vendored on the owner's decision); only `claude` on Linux was ever cleared, and the
+> other CLIs and Windows are unverified.
 > Use scripted or replay runners until a human clears live agents; unless you pass
 > `live_agents=True`, `build` refuses every runner not marked scripted or replay.
 

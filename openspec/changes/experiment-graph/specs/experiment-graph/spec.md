@@ -36,6 +36,37 @@ The template SHALL contain `graph/` exactly as the upstream tree at the commit r
 - **WHEN** `check` runs
 - **THEN** it fails and says which
 
+### Requirement: The wrappers answer agentgraph's runner checks truthfully
+Every gate wrapper SHALL forward the wrapped runner's `unprobed`, `unprobed_why`, `runs_agent_code`, `refused_why`, `vendor` and `vendor_why`; a runner that declares none of them SHALL get the unsafe answer (unprobed, runs agent code) and no vendor, never "local". The job node SHALL declare that it runs agent-written code, so a graph with it needs `Limits(allow_full=True)`; nothing in `experiment_graph` SHALL pass `allow_unprobed`, and only the bounded live run's child passes `allow_full`. agentgraph's worktrees SHALL keep their record in the registry's state directory, outside any work tree.
+
+#### Scenario: The wrappers forward what the runner declares
+- **GIVEN** a runner declaring `unprobed`, `runs_agent_code`, `refused_why` and a vendor, and one declaring nothing
+- **WHEN** a gate wraps each, and a graph is built with an unprobed verifier or an implementer with no vendor
+- **THEN** the gate reports what the first declared and the unsafe answer with no vendor for the second, and agentgraph refuses both graphs
+
+#### Scenario: The job node declares that it runs agent-written code
+- **GIVEN** a graph built with scripted runners
+- **WHEN** it is loaded without `allow_full`, and with it
+- **THEN** the first is refused because the job runs code an agent wrote, the second loads, and no module but the live run's child opts in
+
+#### Scenario: Worktrees keep their record outside the repo
+- **GIVEN** an implementer gate with a registry in a state directory
+- **WHEN** it opens agentgraph's worktrees
+- **THEN** their record is under the state directory and not under the repo
+
+### Requirement: A run ends in a state that says what happened
+A run whose checks all pass on a gate not proven isolated SHALL stop at agentgraph's human gate (`awaiting_acceptance`): the verifier's record carries the agent's pass with the gate's not-isolated result, and the finisher returns its INCONCLUSIVE final. Only `Control.accept` or `reject` SHALL end it, as `accepted` or `failed`, never `done`, and no pass is recorded. `gates.run_end` SHALL report a stalled or failed run with the finisher's FAIL outcome as `blocked`, one without an outcome as `dead`, and every other status as it is.
+
+#### Scenario: A run whose gate is not isolated waits for the human gate
+- **GIVEN** a cooperative run on the toy project and no isolation probe
+- **WHEN** it finishes and the human gate accepts it
+- **THEN** it stopped at `awaiting_acceptance`, ends `accepted` with upstream's "accepted by the human gate (test gate inconclusive)", and the registry holds no pass
+
+#### Scenario: A blocked run ends differently from a dead one
+- **GIVEN** a run whose leaky split the gate blocks, and a run whose implementer dies
+- **WHEN** `gates.run_end` reads each
+- **THEN** the first is `blocked` and the second `dead`
+
 ### Requirement: The lifecycle is a strict pipeline
 The experiment graph SHALL have exactly these edges: coordinator → proposer; proposer → human, implementer, finisher; implementer → job; job → verifier, finisher; verifier → finisher, implementer. Only the finisher can finish. The proposer's edge to the finisher carries a declined proposal, and the job's carries a refused handoff or a failed `verify` launch; neither can pass a gate, because the finisher's PASS needs a passing gate. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. Unless `live_agents=True` is passed, `build` SHALL allow only offline runners: upstream's `ScriptedRunner`, or an instance of a class the caller names in `offline_runners`, and never a runner that starts a CLI. A runner's own claim to be offline SHALL count for nothing. Every other runner SHALL be refused, including one `build` doesn't recognise. Vendoring `runner-containment` doesn't lift this: live agents stay off until a human clears them for each CLI and OS.
 
@@ -121,7 +152,17 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 #### Scenario: Nothing a gate reads is the implementer's
 - **GIVEN** a clean scripted run, start to end, with an audit hook on the gate's process
 - **WHEN** the gates and the job read files, open databases and start processes
-- **THEN** none of what they read or launch lies in a checkout an implementer wrote, except the evidence file the trusted kit wrote there, and every read site in `experiment_graph` is listed with what makes its input safe
+- **THEN** none of what they read or launch lies in a checkout an implementer wrote, except the evidence file the trusted kit wrote there and the worktree's `.git` read by agentgraph's pointer check, and every read site in `experiment_graph` is listed with what makes its input safe
+
+#### Scenario: The audit allows only the handoff's pointer check
+- **GIVEN** the audit's one allowance: the implementer worktree's `.git`, read by `Worktrees.pointer_problem` called from the handoff's pointer check, which compares it with git's own admin entry and never trusts it
+- **WHEN** a run reads that file a third time, anything else reads it, or the pointer check reads another file the implementer wrote
+- **THEN** each is reported as a violation
+
+#### Scenario: An implementer's tampered .git is refused before any git runs there
+- **GIVEN** an implementer that repoints its worktree's `.git` at another repository, replaces it with a symlink, or writes it without a gitdir line
+- **WHEN** it hands off
+- **THEN** the run is refused before any git command runs in that worktree, and does not pass (where the OS can't make a symlink, the agent can't either, and that case checks nothing)
 
 #### Scenario: Implementer rewrites the judge
 - **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass

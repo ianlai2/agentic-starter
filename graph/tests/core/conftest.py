@@ -27,6 +27,21 @@ class FakeClock:
         self.offset += seconds
 
 
+class StepClock:
+    """A clock that only moves when the test advances it: no lease expires because the machine was slow
+    (steering's review of mailbox-invariants, risk 4). For tests that call the mailbox directly; async
+    tests that sleep need `FakeClock`, which follows real time."""
+
+    def __init__(self, start: float = 1_000_000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 def act(send: list[tuple[str, str]] | None = None, final: str = "", artifacts: dict[str, str] | None = None) -> dict:
     return {
         "notes": "",
@@ -43,6 +58,8 @@ class FnRunner:
     fn: Callable[[AgentInput, RunContext], Any]
     vendor: str = "test"
     name: str = "fn"
+    unprobed: bool = False  # declared: core treats an undeclared runner as unsafe
+    runs_agent_code: bool = False
     calls: list[AgentInput] = field(default_factory=list)
     meta: dict = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -73,8 +90,7 @@ def make_orc(tmp_path):
 
     yield _make
     for orc in made:
-        orc.store.close()
-        orc.records.close()
+        orc.close()
 
 
 def drive(orc: Orchestrator, goal: str, entry: str, timeout: float = 10.0, during=None):

@@ -204,7 +204,7 @@ def act(handoff: dict[str, str]) -> dict[str, Any]:
 
 def test_the_handoff_is_the_worktree_head_not_what_the_agent_says(repo: Path) -> None:
     base = git(repo, "rev-parse", "HEAD")
-    worktree = Worktrees(repo).implementer("c1")
+    worktree = Worktrees(repo, repo.parent).implementer("c1")
     head = commit(worktree, {"train.py": "x = 3\n"})
     gate = gates.ImplementerGate(
         Inner(), EDGES["implementer"], repo, registry=Registry(repo.parent / "runs.db")

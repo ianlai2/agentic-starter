@@ -263,6 +263,7 @@ def supervise(
     tree = ProcessTree(
         argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log
     )
+    proc: subprocess.Popen[bytes] = tree.proc  # type: ignore[has-type]  # set in a branch upstream
     start, waited, reason, calls, requests = clock(), 0.0, None, 0, []
     try:
         while True:
@@ -279,21 +280,21 @@ def supervise(
                 requests.append(write_request(ask, evidence, clone_sha).name)
                 print(f"human gate: {request_path(evidence, ask)}", flush=True)
                 reply = None
-                while tree.proc.poll() is None and now - asked <= reply_seconds:
+                while proc.poll() is None and now - asked <= reply_seconds:
                     if (reply := read_reply(evidence, ask)) is not None:
                         break
                     time.sleep(poll)
                     now = clock()
                 waited += now - asked
                 if reply is None:
-                    reason = "not approved" if tree.proc.poll() is None else "child exited"
+                    reason = "not approved" if proc.poll() is None else "child exited"
                     break
                 enter_reply(state, ask, reply)
                 continue
             if clock() - start - waited > limit_seconds:
                 reason = "wall"
                 break
-            if tree.proc.poll() is not None:
+            if proc.poll() is not None:
                 reason = "child exited"
                 break
             time.sleep(poll)

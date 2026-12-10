@@ -107,7 +107,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # measured: 3.4 min (run 48395131090)
+    # agentgraph's own checks at 56005bb took 644 s; about twice that. Re-measured after the copy.
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -124,6 +125,11 @@ jobs:
           git init -q .
           uv sync --locked
           bash scripts/check.sh  # graph/scripts/check.sh
+      - name: vendor/graph.json still holds against upstream (commit, tree, verdict field)
+        run: |
+          up="$RUNNER_TEMP/agentgraph"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/ianlai2/agentgraph "$up"
+          python3 scripts/vendor_graph.py check --upstream "$up"
 
   test:
     needs: changes

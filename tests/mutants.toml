@@ -381,3 +381,24 @@ file = "scripts/vendor_graph.py"
 find = "    ours = _out(root, \"rev-parse\", \"HEAD:graph\")"
 replace = "    ours = tree"
 test = "tests/test_vendor_graph.py::test_the_check_fails_when_the_tree_does_not_match"
+
+[[mutant]]
+name = "a wrapped runner with no vendor falls back to local"
+file = "experiment_graph/gates.py"
+find = '        self.vendor: str | None = getattr(inner, "vendor", None)'
+replace = '        self.vendor: str | None = getattr(inner, "vendor", "local")'
+test = "tests/graph/test_runner_flags.py::test_an_undeclared_runner_gets_the_unsafe_answer_and_no_vendor"
+
+[[mutant]]
+name = "the job hides that it runs the implementer's commit"
+file = "experiment_graph/gates.py"
+find = "    runs_agent_code = True  # verify runs the implementer's commit"
+replace = "    runs_agent_code = False  # verify runs the implementer's commit"
+test = "tests/graph/test_runner_flags.py::test_the_job_node_declares_that_it_runs_agent_written_code"
+
+[[mutant]]
+name = "a blocked run is reported dead"
+file = "experiment_graph/gates.py"
+find = '    return "blocked" if outcome.startswith("FAIL") else "dead"'
+replace = '    return "dead"'
+test = "tests/graph/test_run_ends.py::test_a_run_the_gate_blocked_ends_differently_from_one_that_died"

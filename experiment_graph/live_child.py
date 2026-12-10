@@ -50,8 +50,13 @@ def main(argv: list[str] | None = None) -> int:
         python=sys.executable,
         live_agents=True,
     )
+    # allow_full, and only here: the job node runs the implementer's commit (verify), which
+    # agentgraph counts as full permission. The live run itself happens only on a human's yes.
     limits = Limits(
-        max_calls=args.calls, lease_seconds=300, allow_same_vendor=args.allow_same_vendor
+        max_calls=args.calls,
+        lease_seconds=300,
+        allow_same_vendor=args.allow_same_vendor,
+        allow_full=True,
     )
     orc = Orchestrator(nodes, str(state / "mailbox.db"), limits, runs_db=str(state / "runs.db"))
 

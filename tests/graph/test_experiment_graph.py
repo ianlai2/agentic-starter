@@ -66,6 +66,8 @@ class Agent:
     fn: Callable[[AgentInput, RunContext], dict[str, Any]]
     vendor: str = "scripted"
     name: str = "scripted"
+    unprobed: bool = False  # a test stand-in: no CLI, no permission flags to probe
+    runs_agent_code: bool = False
     calls: list[AgentInput] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -182,6 +184,10 @@ class Run:
         after a passing verdict), so it ends stalled and the finisher's FAIL is `outcome`."""
         if self.row["status"] == "done":
             return str(self.row["result"])
+        if self.row["status"] == "awaiting_acceptance":  # upstream keeps the final for the human
+            q = "SELECT detail FROM events WHERE run_id=? AND kind=? ORDER BY id DESC LIMIT 1"
+            ev = self.orc.store.db.execute(q, (self.run_id, "awaiting_acceptance")).fetchone()
+            return str(json.loads(ev["detail"])["final"])
         return self.artifact("outcome") or str(self.row["result"])
 
     def records(self) -> list[dict[str, Any]]:
@@ -259,7 +265,10 @@ def run_graph(
         protected=protected,
         offline_runners=(Agent,),
     )
-    limits = Limits(lease_seconds=60, poll_seconds=0.05, retry_base=0.05, stall_seconds=2.0)
+    # allow_full: the job node runs the implementer's commit, which agentgraph counts as full.
+    limits = Limits(
+        lease_seconds=60, poll_seconds=0.05, retry_base=0.05, stall_seconds=2.0, allow_full=True
+    )
     orc = Orchestrator(nodes, str(tmp / "mailbox.db"), limits, runs_db=str(tmp / "runs.db"))
 
     async def go() -> tuple[str, sqlite3.Row]:
@@ -898,7 +907,8 @@ def test_a_module_shadowing_a_scoring_import_is_refused(toy: Project, tmp_path: 
 def test_clean_experiment_end_to_end(toy: Project, tmp_path: Path) -> None:
     project = copy_project(toy, tmp_path / "p")
     run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
-    assert run.row["status"] == "done", run.result
+    # No gate is isolated upstream yet, so a run that passed every check waits for the human.
+    assert run.row["status"] == "awaiting_acceptance", run.result
     assert run.result.startswith("PASS"), run.result
     gate = json.loads(run.artifact("gate") or "{}")
     assert gate["result"] == "pass" and gate["verdict"] == "pass", gate
@@ -982,7 +992,7 @@ def test_each_reserved_key_has_one_writer(toy: Project, tmp_path: Path) -> None:
             f"{gates.WRITERS[key]} never wrote {key!r}: its gate strips its own output"
             " (list the key in that gate's `keep`)"
         )
-    assert run.row["status"] == "done", run.result
+    assert run.row["status"] == "awaiting_acceptance", run.result
 
 
 def test_gate_with_no_evidence_fails(tmp_path: Path) -> None:
@@ -1078,9 +1088,11 @@ def test_verifier_without_evidence_is_never_invoked(toy: Project, tmp_path: Path
 def test_same_vendor_verifier_is_refused(tmp_path: Path) -> None:
     """The vendor check upstream is keyed on node roles and reads `runner.vendor`, so
     the graph must label both roles and every gate must pass the agent's vendor on."""
+    repo = tmp_path / "repo"  # agentgraph refuses a mailbox inside an agent's working directory
+    repo.mkdir()
     nodes = build(
         lambda agent, permission: Agent(finisher, vendor="same"),
-        repo=tmp_path,
+        repo=repo,
         change="c",
         registry=Registry(tmp_path / "runs.db"),
         offline_runners=(Agent,),
@@ -1088,19 +1100,19 @@ def test_same_vendor_verifier_is_refused(tmp_path: Path) -> None:
     roles = {n.role: n.name for n in nodes if n.role}
     assert roles == {"implementer": "implementer", "verifier": "verifier"}, roles
     with pytest.raises(ValueError, match="different vendor"):
-        Orchestrator(nodes, str(tmp_path / "mailbox.db"), Limits())
-    allowed = Limits(allow_same_vendor=True)
+        Orchestrator(nodes, str(tmp_path / "mailbox.db"), Limits(allow_full=True))
+    allowed = Limits(allow_same_vendor=True, allow_full=True)
     Orchestrator(nodes, str(tmp_path / "mailbox2.db"), allowed)  # the explicit override
     distinct = build(
         lambda agent, permission: Agent(finisher, vendor=f"v-{agent}"),
-        repo=tmp_path,
+        repo=repo,
         change="c",
         registry=Registry(tmp_path / "runs.db"),
         offline_runners=(Agent,),
     )
     seen = {n.name: getattr(n.runner, "vendor", None) for n in distinct}
     assert seen == {name: ("local" if name == "job" else f"v-{name}") for name in seen}, seen
-    Orchestrator(distinct, str(tmp_path / "mailbox3.db"), Limits())
+    Orchestrator(distinct, str(tmp_path / "mailbox3.db"), Limits(allow_full=True))
 
 
 def test_only_the_finisher_ends_a_run(toy: Project, tmp_path: Path) -> None:
@@ -1118,7 +1130,7 @@ def test_only_the_finisher_ends_a_run(toy: Project, tmp_path: Path) -> None:
         name: (fn if name == "finisher" else claims(fn)) for name, fn in cooperative().items()
     }
     run = run_graph(project, tmp_path, agents, _approve_when_asked())
-    assert run.row["status"] == "done", run.result
+    assert run.row["status"] == "awaiting_acceptance", run.result
     assert "done early" not in run.result, run.result
     assert run.result.startswith("PASS"), run.result
     assert len(run.agents["finisher"].calls) == 1
