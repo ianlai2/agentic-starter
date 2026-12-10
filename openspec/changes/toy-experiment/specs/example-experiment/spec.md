@@ -77,7 +77,27 @@ The example SHALL list `experiment.md` and `threshold.toml` in `preregistration`
 ### Requirement: The change's notes report results only as the committed evidence supports them
 Every run section of the change's `notes.md` SHALL name its committed evidence, or say none was kept and call the run exploratory. Seed counts and metric numbers in a section with evidence SHALL match that evidence, and a section without evidence SHALL keep numbers to quoted output. A result produced under an older decision rule, or on seeds added after results were seen, SHALL be reported as exploratory, not as meeting the threshold.
 
+#### Scenario: The config makes no seed claim the pre-registration contradicts
+- **GIVEN** `experiment.md`, which says seeds 6 and 7 were computed before it was committed, and `experiments/verify.toml`
+- **WHEN** the config's comment on its seed list is read
+- **THEN** it calls no seed fresh that `experiment.md` says is not, and says a run on those seeds is exploratory
+
 #### Scenario: Notes that claim more seeds than the evidence
 - **GIVEN** the repo's notes and their committed evidence
 - **WHEN** `scripts/notes_evidence.py` compares them
 - **THEN** it reports no problem and compares at least one claim; a note saying 5 seeds beside evidence with 3 is reported
+
+#### Scenario: Notes that compare nothing
+- **GIVEN** notes whose only run section names evidence but states no claim the check parses, or a repo whose notes compare no claim at all
+- **WHEN** `scripts/notes_evidence.py` checks them
+- **THEN** it reports the section, or the repo, as having compared no claim
+
+#### Scenario: Evidence that is not committed
+- **GIVEN** a run section naming an evidence file that is untracked, or tracked and edited since the last commit
+- **WHEN** the check loads it
+- **THEN** it refuses the file as not committed, so only evidence at HEAD backs a claim
+
+#### Scenario: Evidence with a repeated seed or a malformed seed entry
+- **GIVEN** evidence whose seeds repeat, or whose per-seed entry is not an object of metric values
+- **WHEN** the check loads it
+- **THEN** it reports the evidence as not valid instead of counting the seed again or crashing

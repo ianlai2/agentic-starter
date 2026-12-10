@@ -4,7 +4,9 @@ A run section is a heading (``##`` to ``######``) with the word "run" in it. Eac
 says where its numbers come from, on a line of its own:
 
 * ``Evidence: `<path>``` names a committed ``evidence.json`` (relative to the repo
-  root). Every claim in the section is recomputed from it.
+  root), read as committed at HEAD; an untracked or edited file is refused, and so are
+  repeated seeds. Every claim in the section is recomputed from it, and a section
+  that compares no claim is reported, as is a repo whose notes compare none.
 * ``Evidence: none kept`` says there is none. The heading must then call the run
   exploratory, and numbers may appear only in quoted output (a code block): a claim
   in prose has nothing behind it and is reported.
@@ -34,6 +36,7 @@ import json
 import math
 import re
 import statistics
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,14 +88,33 @@ def _count(word: str) -> int:
     return int(word) if word.isdigit() else WORDS[word.lower()]
 
 
+def _committed(root: Path, rel: str) -> bytes | str:
+    """The file's contents at HEAD when the work tree matches them, or why not. Git
+    judges "matches" (`git diff`), so a CRLF checkout of an LF blob still matches."""
+
+    def git(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, check=False)
+
+    shown = git("show", f"HEAD:{rel}")
+    if shown.returncode != 0 or git("ls-files", "--error-unmatch", "--", rel).returncode:
+        return f"`{rel}` is not a committed file in this repo"
+    if git("diff", "--quiet", "HEAD", "--", rel).returncode != 0:
+        return f"`{rel}` has changes not committed: commit the evidence the notes cite"
+    return shown.stdout
+
+
 def load_evidence(root: Path, rel: str) -> Evidence | str:
-    """The evidence at ``rel`` under ``root``, or why it can't be used."""
+    """The evidence at ``rel`` under ``root``, as committed at HEAD, or why it can't be
+    used: read from git, so an untracked or edited file is not evidence."""
     base = root.resolve()
     path = (base / rel).resolve()
     if base not in path.parents or not path.is_file():
         return f"`{rel}` is not a committed file in this repo"
+    committed = _committed(base, path.relative_to(base).as_posix())
+    if isinstance(committed, str):
+        return committed
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(committed.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as err:
         return f"`{rel}` is not valid evidence: {err}"
     seeds = data.get("seeds") if isinstance(data, dict) else None
@@ -111,6 +133,15 @@ def load_evidence(root: Path, rel: str) -> Evidence | str:
         or not all(isinstance(b, dict) for b in blocks)
     ):
         return f"`{rel}` is not valid evidence: needs seeds and per-seed metrics and baseline"
+    if len(set(seeds)) != len(seeds):
+        return f"`{rel}` is not valid evidence: seeds repeat ({seeds}), so they count once each"
+    for block in blocks:
+        bad = [k for k, v in block.items() if not isinstance(v, dict)]  # type: ignore[union-attr]
+        if bad:
+            return (
+                f"`{rel}` is not valid evidence: per-seed entries {bad} are not objects"
+                " of metric values"
+            )
     return Evidence(rel, seeds, blocks[0], blocks[1])  # type: ignore[arg-type]
 
 
@@ -219,10 +250,17 @@ def check_notes(text: str, root: Path) -> tuple[list[str], int]:
             if isinstance(ev, str):
                 problems.append(f"{where}: {ev}")
             else:
+                here = 0
                 for line in body:
                     found, n = _claims(line, ev)
                     problems += [f"{where}: {p}" for p in found]
-                    compared += n
+                    here += n
+                if here == 0:
+                    problems.append(
+                        f"{where} names evidence but compared no claim with it: state its"
+                        " seed count or quote the judge's line"
+                    )
+                compared += here
         i = end
     return problems, compared
 
@@ -242,6 +280,11 @@ def check_repo(root: Path) -> tuple[list[str], int]:
         if (path.parent / "evidence").is_dir() and n == 0:
             problems.append(f"{rel}: has an evidence/ folder but compared no claim with it")
         total += n
+    if total == 0:
+        problems.append(
+            "the notes under openspec/changes compared no claim with any evidence:"
+            " nothing was checked"
+        )
     return problems, total
 
 

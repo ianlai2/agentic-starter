@@ -13,6 +13,7 @@ fabricated but consistent evidence; that waits on gate isolation); and other rep
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import notes_evidence as ne
@@ -21,7 +22,26 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _evidence(root: Path, seeds: list[int], cand: list[float], base: list[float]) -> str:
+def commit(root: Path, *paths: str) -> None:
+    """Commit ``paths`` in ``root``, making it a git repo first if it isn't one."""
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+
+    if not (root / ".git").exists():
+        git("init", "-q")
+    git("add", "--", *paths)
+    git("commit", "-qm", "evidence")
+
+
+def _evidence(
+    root: Path, seeds: list[int], cand: list[float], base: list[float], *, committed: bool = True
+) -> str:
     path = root / "ev" / "evidence.json"
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -30,6 +50,8 @@ def _evidence(root: Path, seeds: list[int], cand: list[float], base: list[float]
 
     data = {"seeds": seeds, "metrics": block(cand), "baseline": block(base)}
     path.write_text(json.dumps(data), encoding="utf-8")
+    if committed:
+        commit(root, "ev/evidence.json")
     return "ev/evidence.json"
 
 
@@ -119,6 +141,7 @@ def test_an_exploratory_run_without_evidence_keeps_numbers_to_its_quoted_output(
 def test_unparseable_evidence_is_reported(good: tuple[Path, str]) -> None:
     root, text = good
     (root / "ev" / "evidence.json").write_text("{not json", encoding="utf-8")
+    commit(root, "ev/evidence.json")
     problems, compared = ne.check_notes(text, root)
     assert compared == 0
     assert any("not valid evidence" in p for p in problems), problems
@@ -132,6 +155,67 @@ def test_a_repo_with_no_notes_or_no_claims_fails(tmp_path: Path) -> None:
     notes.write_text("# notes\n", encoding="utf-8")
     (notes.parent / "evidence").mkdir()
     assert any("compared no claim" in p for p in ne.check_repo(tmp_path)[0])
+
+
+@pytest.mark.scenario("Notes that compare nothing")
+def test_notes_that_compare_nothing_fail_without_an_evidence_folder(tmp_path: Path) -> None:
+    """Codex, next round, row 2 on PR 2: with no `evidence/` folder beside the notes, a
+    repo whose notes compared nothing passed. Evidence can live anywhere, so the repo as
+    a whole must compare at least one claim."""
+    notes = tmp_path / "openspec" / "changes" / "c" / "notes.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("# notes\n", encoding="utf-8")
+    problems, compared = ne.check_repo(tmp_path)
+    assert compared == 0
+    assert any("compared no claim" in p for p in problems), problems
+
+
+@pytest.mark.scenario("Notes that compare nothing")
+def test_a_run_section_with_evidence_that_compares_nothing_is_reported(
+    good: tuple[Path, str],
+) -> None:
+    """Row 3: comparisons were totalled across sections, so a second evidence-backed
+    section whose claims the checker can't parse passed beside a good one."""
+    root, text = good
+    second = "\n## Second run\n\nEvidence: `ev/evidence.json`\n\nIt clearly beat the bar.\n"
+    problems, compared = ne.check_notes(text + second, root)
+    assert compared == 5  # the first section's claims still count
+    assert any("'Second run'" in p and "compared no claim" in p for p in problems), problems
+
+
+@pytest.mark.scenario("Evidence that is not committed")
+def test_evidence_not_committed_or_changed_since_is_refused(tmp_path: Path) -> None:
+    """Row 4: the checker read the file on disk, so untracked evidence, or a tracked file
+    edited and not committed, counted as committed evidence."""
+    rel = _evidence(tmp_path, [3, 4, 5], [0.9, 0.9, 0.9], [0.5, 0.5, 0.5], committed=False)
+    (tmp_path / "README").write_text("x\n", encoding="utf-8")
+    commit(tmp_path, "README")
+    assert "not a committed file" in str(ne.load_evidence(tmp_path, rel))
+    commit(tmp_path, rel)
+    assert not isinstance(ne.load_evidence(tmp_path, rel), str)  # the control
+    path = tmp_path / rel
+    path.write_text(path.read_text(encoding="utf-8").replace("0.9", "0.95"), encoding="utf-8")
+    assert "not committed" in str(ne.load_evidence(tmp_path, rel))
+
+
+@pytest.mark.scenario("Evidence with a repeated seed or a malformed seed entry")
+def test_evidence_with_a_repeated_seed_is_refused(tmp_path: Path) -> None:
+    """Row 5: seeds [3, 3, 3, 3, 3] made a note claiming five seeds pass."""
+    rel = _evidence(tmp_path, [3, 3, 3, 3, 3], [0.9] * 5, [0.5] * 5)
+    assert "repeat" in str(ne.load_evidence(tmp_path, rel))
+
+
+@pytest.mark.scenario("Evidence with a repeated seed or a malformed seed entry")
+def test_a_per_seed_value_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
+    """Row 6: `per_seed["3"] = 0.9` raised AttributeError instead of being reported."""
+    data = {
+        "seeds": [3],
+        "metrics": {"per_seed": {"3": 0.9}},
+        "baseline": {"per_seed": {"3": {"accuracy": 0.5}}},
+    }
+    (tmp_path / "evidence.json").write_text(json.dumps(data), encoding="utf-8")
+    commit(tmp_path, "evidence.json")
+    assert "not valid evidence" in str(ne.load_evidence(tmp_path, "evidence.json"))
 
 
 @pytest.mark.scenario("Notes that claim more seeds than the evidence")

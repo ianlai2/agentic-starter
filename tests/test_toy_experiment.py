@@ -404,6 +404,23 @@ def test_threshold_is_preregistered_in_experiment_md() -> None:
     assert f"**Seeds:** {', '.join(map(str, seeds))}." in prereg
 
 
+@pytest.mark.scenario("The config makes no seed claim the pre-registration contradicts")
+def test_the_config_makes_no_seed_claim_the_preregistration_contradicts() -> None:
+    """Codex, next round, row 8 on PR 2: verify.toml called seeds 3 to 7 fresh while
+    experiment.md says 6 and 7 were computed before it was committed, and 3 to 5 have
+    run since. Any seed experiment.md calls not fresh is not called fresh in the
+    config's comments, and the config says a run on its seeds is exploratory."""
+    import re
+
+    prereg = (EXAMPLE / "experiment.md").read_text(encoding="utf-8")
+    assert "they are not fresh" in prereg, "the control: experiment.md states the seeds' status"
+    config = (EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8")
+    seeds_line = next(line for line in config.splitlines() if line.startswith("seeds ="))
+    comment = seeds_line.partition("#")[2]
+    assert not re.search(r"(?<!not )\bfresh\b", comment), seeds_line
+    assert "exploratory" in comment, seeds_line
+
+
 def _stated_seed_floors(text: str) -> list[int]:
     import re
 

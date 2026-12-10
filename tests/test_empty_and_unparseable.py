@@ -107,8 +107,8 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("notes_evidence.main", "empty"): CLI,
     ("notes_evidence.main", "unparseable"): CLI,
     ("notes_evidence.check_notes", "empty"): (
-        "an empty notes file makes no claim; check_repo fails a change whose evidence/ folder"
-        " was compared with nothing (its own cases below)"
+        "an empty notes file makes no claim; check_repo fails a repo whose notes compare"
+        " nothing (its own cases below)"
     ),
 }
 
@@ -141,7 +141,11 @@ def reports(run: Callable[[Path], Any]) -> Case:
 
 
 def _notes_evidence_file(tmp: Path, text: str) -> object:
+    """Evidence is read as committed, so the file is committed first."""
     (tmp / "evidence.json").write_text(text, encoding="utf-8")
+    from test_notes_evidence import commit
+
+    commit(tmp, "evidence.json")
     return notes_evidence.load_evidence(tmp, "evidence.json")
 
 

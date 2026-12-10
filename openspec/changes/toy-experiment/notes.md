@@ -17,6 +17,10 @@
 - [masked-failure] The notes said the run "used 5 fresh seeds, so the stricter judge gives the same verdict", beside committed evidence with seeds 3, 4 and 5, which today's judge refuses (codex round 2 on PR 2, item 2 of steering's brief) → `scripts/notes_evidence.py` recomputes every seed count and metric number in a run section from the evidence it names, and the batch-2 result is labelled exploratory; `tests/test_notes_evidence.py`, `tests/test_toy_experiment.py::test_the_committed_three_seed_result_is_not_a_pass`.
 - [prereg-order] `experiment.md` kept "at least 3 distinct seeds" after the judge moved to 5, and seeds 6 and 7 were added after results on the listed seeds had been seen → the decision rule and the judge's header state 5, `experiment.md` says why results on the old rule or on seeds 6 and 7 are exploratory; `test_the_judge_and_the_preregistration_state_its_seed_rule`.
 - [masked-failure] The judge counted a boolean metric as a number (`true` read as 1, a +0.5 gain), reported a `metrics` list as "no baseline", accepted a string of digits as five seeds, and crashed on a per-seed value that wasn't an object (codex round 2, found again by the item 1 sweep) → each is refused with its own message; `test_judge_fails_closed[boolean-metric]`, `[metrics-not-an-object]`, `[seed-block-not-an-object]`, `[seeds-a-string]`, `[boolean-seed]`.
+- [prereg-order] Codex, next round, row 8 on PR 2: `experiments/verify.toml` called seeds 3 to 7 "fresh" while `experiment.md` says 6 and 7 were computed before it was committed (and 3 to 5 have run since) → the config's comment says none is fresh and a run on them is exploratory (`tests/test_toy_experiment.py::test_the_config_makes_no_seed_claim_the_preregistration_contradicts`).
+- [masked-failure] Codex, next round, rows 2 and 3 on PR 2: the notes check failed a repo that compared nothing only when an `evidence/` folder sat beside the notes, and totalled comparisons across sections, so an evidence-backed section that compared nothing passed beside a good one → each evidence-backed section must compare a claim, and so must the repo (`tests/test_notes_evidence.py::test_notes_that_compare_nothing_fail_without_an_evidence_folder`, `tests/test_notes_evidence.py::test_a_run_section_with_evidence_that_compares_nothing_is_reported`).
+- [masked-failure] Row 4 on PR 2: "committed evidence" was any file on disk, untracked or edited → evidence is read as committed at HEAD, and git must see no change in the work tree (`tests/test_notes_evidence.py::test_evidence_not_committed_or_changed_since_is_refused`).
+- [masked-failure] Rows 5 and 6 on PR 2: seeds `[3, 3, 3, 3, 3]` let a note claim five seeds, and a per-seed value that is not an object raised `AttributeError` → repeated seeds and non-object entries are invalid evidence (`tests/test_notes_evidence.py::test_evidence_with_a_repeated_seed_is_refused`, `tests/test_notes_evidence.py::test_a_per_seed_value_that_is_not_an_object_is_refused`).
 
 ## Proofs that checks fail
 
@@ -30,6 +34,7 @@
 - **Seed floor:** the new judge cases with the old `judge.py`: `2 failed` (`test_judge_fails_closed[four-seeds]`, `[repeated-seed]`).
 - **Notes against the evidence** (10 Dec), on the notes as they stood at `06cac9e`: `test_the_repo_notes_match_their_committed_evidence` failed with 4 problems: the three run sections named no evidence, and the change's `evidence/` folder was compared with no claim. With only the `Evidence:` lines added, the check compared the batch-2 judge line (it matched) and reported the by-hand section: not labelled exploratory; "Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n = 3)" and "The run used 5 fresh seeds, so the stricter judge gives the same verdict on it" state numbers no committed evidence backs. The current judge on the committed evidence: `CheckFailed: evidence has seeds [3, 4, 5]: at least 5 distinct seeds are needed to judge`.
 - **Judge types** (10 Dec), the new cases with the old `judge.py`: `7 failed, 12 passed` (`boolean-metric` passed with +1.0000 per seed, `metrics-not-an-object` said "no baseline", `seed-block-not-an-object` raised `AttributeError`, `seeds-a-string` and `boolean-seed` were not refused for their own reason; the seed-rule test found 3 in the judge's header and in `experiment.md`; the notes had no exploratory heading).
+- **Codex next round, PR 2** (10 Dec), the new tests against the code before each fix: the seed-claim test failed on `seeds = [3, 4, 5, 6, 7]  # fresh: 0-2 were …`; the notes check returned `[]` for a repo whose only notes compared nothing and for a second evidence-backed section that compared nothing (`AssertionError: []`), loaded an untracked file, seeds `[3, 3, 3, 3, 3]` and a per-seed `0.9` as `Evidence(...)` (`5 failed, 15 passed`). After: `85 passed` with the empty-and-unparseable meta tests.
 
 ## First confirmatory run (batch-2, item 13), now exploratory
 
@@ -93,6 +98,11 @@ PASS: mean paired improvement in accuracy over 3 seeds: +0.3542 (per seed +0.325
 
 This run's evidence was not committed, so the output above is a record of what was seen. Nothing in the skill or README was wrong or confusing on this path.
 - Corrected on 10 Dec: an earlier line here claimed more seeds than either run had, and that the stricter judge gives the same verdict. Both runs above used the seed count of their time (three each), which today's judge refuses. `experiment.md` now states the 5-seed rule and this history.
+
+## Spec gaps not closed
+
+- Codex, next round, row 1 on PR 2: `judge.py` runs from, and imports from, the tree the implementer writes, so a replaced judge can print PASS. Not fixed here: no caller of the toy judge is trusted until the gate is isolated, and the owner decided on 10 December that a gate not proven isolated is inconclusive.
+- Row 7 on PR 2: the notes check doesn't know the judge's current seed rule, so a three-seed result headed "Confirmatory" passes it. The toy's own test pins the real heading (`tests/test_toy_experiment.py::test_the_committed_three_seed_result_is_not_a_pass`); making the checker read the judge's rule is open.
 
 ## Decisions made while user away
 
