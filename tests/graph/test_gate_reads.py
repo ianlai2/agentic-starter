@@ -8,6 +8,12 @@ is listed in SOURCES with what makes it safe from the implementer; a new read si
 until someone says where its input comes from. A scripted end-to-end run then shows the
 list holds: with an audit hook on, nothing the gate process reads or launches lies in a
 checkout an implementer wrote, except the evidence file the trusted kit wrote there.
+
+What this can't observe: reads by the processes the gate starts (the audit hook sees
+only the gate's own process, so a child's reads rest on trusted_python and on the
+SOURCES entry for the launch); reads through a C extension or an mmap that skips the
+audit events; and a read site the AST walk doesn't recognise as one (a call through a
+variable holding `open`, or a read in code outside `experiment_graph`).
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ SOURCES = {
     "gates._exists: git cat-file": "git objects at the approved base",
     "gates._git: process": "git itself, with fixed arguments",
     "gates._tree: git ls-tree": "modes and names of a commit's tree, no file content",
+    "gates._unprotected_imports: git ls-tree": "names under a protected folder at the base",
     "gates._unprotected_imports: git show": "the protected scripts at the approved base",
     "gates.declared_protected: git show": "experiments/verify.toml at the approved base",
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",

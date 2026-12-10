@@ -13,6 +13,7 @@ reflection, and writes nothing when there is nothing to reflect on.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import sqlite3
 import sys
@@ -128,6 +129,16 @@ def _new_folder(repo: Path, date: str) -> Path:
     return changes / name
 
 
+def _recorded_passes(runs_db: Path) -> int:
+    """Rows in the registry's `experiments` table, read-only: 0 if it has none yet.
+    Opening a `Registry` would create its tables, and reflect writes nothing there."""
+    with contextlib.closing(_connect(runs_db)) as db:
+        q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiments'"
+        if db.execute(q).fetchone() is None:
+            return 0
+        return int(db.execute("SELECT COUNT(*) FROM experiments").fetchone()[0])
+
+
 def reflect(
     repo: Path, runs_db: Path, registry: Registry | None, *, date: str | None = None
 ) -> Path | None:
@@ -136,7 +147,7 @@ def reflect(
     if not found:
         return None
     date = date or datetime.date.today().isoformat()
-    passes = len(registry.rows()) if registry is not None else 0
+    passes = len(registry.rows()) if registry is not None else _recorded_passes(runs_db)
     folder = _new_folder(repo, date)
     folder.mkdir(parents=True)
     (folder / ".openspec.yaml").write_text(
@@ -153,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=Path("."), type=Path)
     args = parser.parse_args(argv)
     try:
-        path = reflect(args.repo, args.runs, Registry(args.runs) if args.runs.is_file() else None)
+        path = reflect(args.repo, args.runs, None)  # passes are counted read-only
     except FileNotFoundError as err:
         print(f"✗ {err}", file=sys.stderr)
         return 1

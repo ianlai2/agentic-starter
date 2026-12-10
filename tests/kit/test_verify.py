@@ -903,7 +903,8 @@ def test_interrupt_kills_the_running_command(
         v._run(tmp_path, f"{Path(sys.executable).as_posix()} {script.as_posix()}", 30, "eval")
     assert started and pid_file.exists()
     proc = started[0]
-    proc.wait(timeout=10)  # TimeoutExpired: the command kept running after Ctrl-C
+    # Bounded wait for the exit (a state); TimeoutExpired: it kept running after Ctrl-C.
+    assert proc.wait(timeout=10) is not None
 
 
 # --- delta review at 2046de4 -----------------------------------------------------
@@ -1024,7 +1025,7 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
         until_sync("the smoke command wrote its pid", pid_file.exists)
         child = int(pid_file.read_text())
         proc.send_signal(signal.SIGTERM)
-        proc.wait(timeout=20)
+        assert proc.wait(timeout=20) is not None  # bounded wait for the exit
 
         def gone() -> bool:
             try:

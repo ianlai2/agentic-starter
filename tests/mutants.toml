@@ -311,3 +311,17 @@ file = "experiment_graph/gates.py"
 find = "        if key not in BUDGET_KEYS:"
 replace = "        if False:"
 test = "tests/graph/test_experiment_graph.py::test_an_unenforceable_budget_is_refused"
+
+[[mutant]]
+name = "a gate not proven isolated passes"
+file = "experiment_graph/gates.py"
+find = "    return NOT_ISOLATED if result == \"pass\" and problems else result"
+replace = "    return result"
+test = "tests/graph/test_isolation.py::test_a_run_whose_checks_pass_ends_inconclusive_when_the_gate_is_not_isolated"
+
+[[mutant]]
+name = "the human gate's acceptance ends a run passed"
+file = "experiment_graph/gates.py"
+find = "    if result == \"pass\":\n        return \"passed\""
+replace = "    if result == \"pass\" or human == \"accepted\":\n        return \"passed\""
+test = "tests/graph/test_isolation.py::test_the_run_end_state_is_never_passed_without_an_isolated_pass"

@@ -15,10 +15,12 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import itertools
 import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import time
 import tomllib
@@ -273,19 +275,39 @@ def _unprotected_imports(repo: Path, base: str, paths: tuple[str, ...]) -> list[
         f = _fold(path)
         return any(f == c or (c.endswith("/") and (f + "/").startswith(c)) for c in covered)
 
+    scripts = [p for p in paths if p.endswith(".py")]
+    for folder in (p for p in paths if p.endswith("/")):  # codex round 3, row 2
+        listed = _git(repo, "ls-tree", "-r", "--name-only", base, "--", folder)
+        scripts += [f for f in listed.splitlines() if f.endswith(".py")]
     found = []
-    for script in (p for p in paths if p.endswith(".py")):
+    for script in scripts:
         try:
             source = _git(repo, "show", f"{base}:{script}")
             names = _local_imports(source)
         except (RuntimeError, SyntaxError, UnicodeDecodeError, ValueError):
             continue  # not Python the gate can read: the job will fail on it
-        folder = next(iter(_dirs([script])))
-        for name in sorted(names):
-            for local in (f"{folder}{name}.py", f"{folder}{name}/"):
-                if _exists(repo, base, local) and not is_covered(local):
-                    found.append(f"{script} imports {local}")
+        # Beside the script (`python dir/x.py`) and at the root (`python -m dir.x`).
+        for folder in sorted({next(iter(_dirs([script]))), ""}):
+            for name in sorted(names):
+                for local in (f"{folder}{name}.py", f"{folder}{name}/"):
+                    if _exists(repo, base, local) and not is_covered(local):
+                        found.append(f"{script} imports {local}")
     return found
+
+
+def _command_files(repo: Path, base: str, command: str) -> list[str]:
+    """The repo files a verify command runs: each argument that is a file at the base,
+    and the module of `-m`. `{placeholders}` are left as written."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return []
+    files = [w for w in words if not w.startswith("-") and _exists(repo, base, w) == "blob"]
+    for flag, module in itertools.pairwise(words):
+        if flag == "-m":
+            stem = module.replace(".", "/")
+            files += [f for f in (f"{stem}.py", f"{stem}/__init__.py") if _exists(repo, base, f)]
+    return files
 
 
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
@@ -299,6 +321,7 @@ def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
         table = tomllib.loads(text).get("verify", {})
         paths = table.get("protected")
         prereg = table.get("preregistration") or []
+        commands = {k: table.get(k) for k in ("eval", "baseline")}
     except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise ValueError(f"can't read {SETTINGS} at the approved base: {e}") from e
     if (
@@ -324,6 +347,15 @@ def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
             raise ValueError(f"{SETTINGS}: {entry!r} is a directory: write it as {entry + '/'!r}")
         if kind != "tree" and entry.endswith("/"):
             raise ValueError(f"{SETTINGS}: {entry!r} is a file: drop the trailing '/'")
+    covered = [_fold(p) for p in out]
+    for key, command in commands.items():  # codex round 3, row 3
+        for file in _command_files(repo, base, command) if isinstance(command, str) else []:
+            f = _fold(file)
+            if not any(f == c or (c.endswith("/") and f.startswith(c)) for c in covered):
+                raise ValueError(
+                    f"{SETTINGS}: `{key}` runs {file}, which is unprotected: add it to"
+                    " `protected`, or a candidate could change how it is scored"
+                )
     if loose := _unprotected_imports(repo, base, out):
         raise ValueError(
             f"{SETTINGS}: {'; '.join(loose)}, which is unprotected: add it to `protected`,"
@@ -967,12 +999,21 @@ class VerifierGate(Gate):
         said = next((a["content"] for a in action["artifacts"] if a["key"] == VERDICT), "")
         gate["agent_verdict"] = agent_word(said)
         gate["verdict"] = (
-            "pass" if gate["result"] == "pass" and gate["agent_verdict"] == "pass" else "fail"
+            gate["result"]
+            if gate["result"] in ("pass", NOT_ISOLATED) and gate["agent_verdict"] == "pass"
+            else "fail"
         )
         _set_artifact(action, GATE, json.dumps(gate))
         if gate["verdict"] == "pass":
             _drop_sends(action, "implementer", "the gate passed")
             _add_send(action, "finisher", f"gate passed for {evidence['code_sha'][:12]}")
+        elif gate["verdict"] == NOT_ISOLATED:
+            _drop_sends(action, "implementer", "every check passed; a human decides")
+            _add_send(
+                action,
+                "finisher",
+                f"{NOT_ISOLATED} for {evidence['code_sha'][:12]}: a human decides",
+            )
         else:
             rework = any(s["to"] == "implementer" for s in action["send"])
             if rework and REWORK not in inp.artifacts:
@@ -1030,6 +1071,8 @@ class VerifierGate(Gate):
         gate.update(judge(checkout, evidence, prereg))
         parts = ("checkout", "check_evidence", "bound_to_base", "judge")
         gate["result"] = overall([gate[k] for k in parts])
+        gate["isolation"] = isolation_problems(self.repo)
+        gate["result"] = with_isolation(gate["result"], gate["isolation"])
         return gate
 
     def _links(self, checkout: Path, base: str) -> tuple[str, str]:
@@ -1053,6 +1096,41 @@ def agent_word(said: str) -> str:
     head = said.strip().lower().split(":", 1)[0].split()
     word = head[0] if head else ""
     return word if word in ("pass", "fail") else "unclear"
+
+
+NOT_ISOLATED = "inconclusive (gate not isolated)"
+
+
+def isolation_problems(repo: Path) -> list[str]:
+    """Why this gate can't be trusted to pass or fail (checklist item 34): empty only when
+    a canary probe proves the candidate's code can't write the trusted tree, registry,
+    evidence or scoring code, has no user credentials and no network. That probe is
+    agentgraph's work (the owner, 10 Dec); until it lands and is re-vendored here, there
+    is always a reason. Tests stand in a probe (tests/graph/conftest.py); product code
+    never replaces this function (`test_nothing_outside_the_tests_replaces_the_isolation_probe`)."""
+    return [
+        "no isolation probe: gate isolation and its canary probe are agentgraph's work and"
+        " have not landed; the candidate's code ran with this process's files, credentials"
+        " and network"
+    ]
+
+
+def with_isolation(result: str, problems: list[str]) -> str:
+    """A pass from a gate not proven isolated is NOT_ISOLATED; any other result stands (a
+    failing check still fails, and too few seeds stay plain inconclusive)."""
+    return NOT_ISOLATED if result == "pass" and problems else result
+
+
+def end_state(result: str, human: str | None) -> str:
+    """How a run ends, from its gate result and the human gate's decision ("accepted",
+    "rejected" or None). Only an isolated pass ends "passed"; the human gate decides only a
+    NOT_ISOLATED result, and never turns it into a pass."""
+    if result == "pass":
+        return "passed"
+    if result == NOT_ISOLATED:
+        decided = {"accepted": "accepted by", "rejected": "rejected by"}.get(str(human))
+        return f"{decided or 'waiting for'} the human gate (test gate inconclusive)"
+    return "inconclusive" if result == "inconclusive" else "failed"
 
 
 def state(returncode: int | None, timed_out: bool = False, *, inconclusive: bool = True) -> str:
@@ -1108,7 +1186,8 @@ class FinisherGate(Gate):
         evidence = _json(inp.artifacts, EVIDENCE) or {}
         said = action.get("final") or "(no summary)"
         problems = []
-        if gate.get("result") != "pass" or gate.get("verdict") != "pass":
+        undecided = gate.get("result") == NOT_ISOLATED and gate.get("verdict") == NOT_ISOLATED
+        if not undecided and (gate.get("result") != "pass" or gate.get("verdict") != "pass"):
             problems.append(
                 f"no passing gate (gate {gate.get('result')}, verdict {gate.get('verdict')})"
             )
@@ -1122,6 +1201,18 @@ class FinisherGate(Gate):
             # without one, stalled for a human, with the finisher's FAIL as `outcome`.
             action["final"] = ""
             why = "FAIL: " + "; ".join(problems + reasons) + f" | finisher said: {said}"
+            _set_artifact(action, OUTCOME, why)
+            return action, meta
+        if undecided:
+            # Every check passed, but the gate can't prove it was isolated: no PASS and no
+            # pass record. The run stalls for the human gate, like a failed one.
+            action["final"] = ""
+            why = (
+                f"INCONCLUSIVE (gate not isolated): every check passed at"
+                f" {str(gate.get('code_sha'))[:12]}, but {'; '.join(gate.get('isolation') or [])};"
+                f" {end_state(NOT_ISOLATED, None)}, which alone can accept it."
+                f" | finisher said: {said}"
+            )
             _set_artifact(action, OUTCOME, why)
             return action, meta
         self.registry.record(

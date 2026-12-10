@@ -447,6 +447,56 @@ def test_a_file_entry_spelled_as_a_directory_is_refused(repo: Path) -> None:
         gates.declared_protected(repo, base)
 
 
+@pytest.mark.scenario("A script in a protected directory imports an unprotected module")
+def test_scripts_in_a_protected_directory_are_checked_for_imports(repo: Path) -> None:
+    """Codex round 3, row 2 on PR 3: only listed `.py` paths were read, so with
+    `protected = ["scoring/"]` a script in it could import an unprotected module that
+    the implementer edits; and `python -m` from the root resolves imports there too.
+    Can't observe: imports built at run time (`importlib`, `__import__` of a string)."""
+    settings = '[verify]\nprotected = ["scoring/"]\n'
+    base = commit(
+        repo,
+        {
+            "scoring/eval.py": "import helpers\nimport util\n",
+            "scoring/util.py": "",
+            "helpers.py": "",
+            "experiments/verify.toml": settings,
+        },
+    )
+    with pytest.raises(ValueError, match=r"scoring/eval\.py imports helpers\.py"):
+        gates.declared_protected(repo, base)
+    base = commit(
+        repo, {"experiments/verify.toml": '[verify]\nprotected = ["scoring/", "helpers.py"]\n'}
+    )
+    assert gates.declared_protected(repo, base) == ("scoring/", "helpers.py")
+
+
+@pytest.mark.scenario("The files the scoring commands run are protected")
+@pytest.mark.parametrize(
+    ("command", "names"),
+    [
+        ("python scoring/eval.py --seed {seed}", "scoring/eval.py"),
+        ("python -m scoring.eval", "scoring/eval.py"),
+    ],
+    ids=["script", "module"],
+)  # fmt: skip
+def test_the_files_the_scoring_commands_run_must_be_protected(
+    repo: Path, command: str, names: str
+) -> None:
+    """Codex round 3, row 3 on PR 3: any non-empty `protected` list passed, so one holding
+    only `configs/eval.toml` let the implementer change the script the eval command runs.
+    Can't observe: files a command reaches only through a shell script or an entry point."""
+    bare = f'[verify]\neval = "{command}"\nprotected = ["configs/eval.toml"]\n'
+    base = commit(
+        repo, {"scoring/eval.py": "", "configs/eval.toml": "", "experiments/verify.toml": bare}
+    )
+    with pytest.raises(ValueError, match=f"`eval` runs {names}, which is unprotected"):
+        gates.declared_protected(repo, base)
+    covered = bare.replace('["configs/eval.toml"]', '["configs/eval.toml", "scoring/"]')
+    base = commit(repo, {"experiments/verify.toml": covered})
+    assert "scoring/" in gates.declared_protected(repo, base)
+
+
 @pytest.mark.scenario("A protected script imports an unprotected local module")
 def test_a_protected_script_importing_an_unprotected_local_module_is_refused(
     repo: Path,

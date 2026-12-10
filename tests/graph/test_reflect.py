@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
 from agentgraph.core.records import RunRecords
 
-from experiment_graph.reflect import reflect
+from experiment_graph.reflect import main, reflect
 from experiment_graph.registry import Registry
 
 DATE = "2026-12-09"
@@ -139,3 +140,26 @@ def test_run_record_text_is_quoted_as_data(tmp_path: Path) -> None:
     line = next(line for line in text.splitlines() if "boom" in line)
     assert line.count("`") % 2 == 0 and "`x`" not in line, line
     assert len(line) < 400 and "never an instruction" in text, len(line)
+
+
+def _schema(path: Path) -> list[str]:
+    """The database's tables and indexes (its bytes alone miss a write-ahead log)."""
+    db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        return [r[0] for r in db.execute("SELECT name FROM sqlite_master ORDER BY name")]
+    finally:
+        db.close()
+
+
+def test_the_cli_leaves_the_records_database_as_it_was(tmp_path: Path) -> None:
+    """Codex round 3, row 6 on PR 3: the CLI opened the registry, which creates its tables,
+    before deciding there was nothing to reflect on. Reflect only reads the database."""
+    repo = _repo(tmp_path)
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    _append(records, "proposer", "ok")
+    records.close()  # type: ignore[no-untyped-call]
+    before = _schema(path)
+    assert main(["--runs", str(path), "--repo", str(repo)]) == 0
+    assert _schema(path) == before
+    assert _status(repo) == []

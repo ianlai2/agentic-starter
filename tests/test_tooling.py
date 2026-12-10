@@ -419,18 +419,38 @@ def clock_calls(source: str) -> list[str]:
 
     tree = ast.parse(source)
     aliases: dict[str, tuple[str, str]] = {}  # `from time import sleep as nap`
+    modules: dict[str, str] = {}  # `import time as t`
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
             for a in node.names:
                 aliases[a.asname or a.name] = (node.module.split(".")[-1], a.name)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                modules[a.asname or a.name] = a.name.split(".")[-1]
     found: list[tuple[int, int, str]] = []
     for node in ast.walk(tree):
+        # A wait whose result is thrown away, with a timeout, is a sleep: `Event().wait(2)`.
+        call = (
+            node.value.value
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Await)
+            else getattr(node, "value", None)
+            if isinstance(node, ast.Expr)
+            else None
+        )
+        if (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "wait"
+            and (call.args or any(k.arg == "timeout" for k in call.keywords))
+        ):
+            found.append((call.lineno, call.col_offset, "a discarded wait with a timeout"))
         if not isinstance(node, ast.Call):
             continue
         f = node.func
         if isinstance(f, ast.Attribute):
             owner = f.value
             name = owner.attr if isinstance(owner, ast.Attribute) else getattr(owner, "id", "")
+            name = modules.get(name, name)
             pair = (aliases.get(name, ("", name))[1], f.attr)
         elif isinstance(f, ast.Name) and f.id in aliases:
             pair = aliases[f.id]
@@ -444,7 +464,8 @@ def clock_calls(source: str) -> list[str]:
 def test_tests_never_sleep_or_read_the_clock() -> None:
     """[nondeterminism] Three graph tests waited `asyncio.sleep(2.0)` and then cancelled,
     so on a slow machine they could pass without the gate ever running. A test waits on a
-    state through tests/waits.py, or bounds a subprocess with its own timeout."""
+    state through tests/waits.py, or bounds a subprocess with its own timeout and keeps
+    what the wait returns. Can't observe: helpers outside `tests/`, or code a child runs."""
     from paths import REPO_ROOT
 
     found = []
@@ -469,3 +490,26 @@ def test_the_clock_rule_catches_the_old_sleeps() -> None:
         "5: asyncio.sleep", "6: time.monotonic", "6: time.monotonic", "6: datetime.now"
     ]  # fmt: skip
     assert clock_calls("print('time.sleep(60)')\n") == []  # text a child runs is not a wait
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import time as t\nt.sleep(2)\n", ["2: time.sleep"]),
+        ("import datetime as dt\nx = dt.datetime.now()\n", ["2: datetime.now"]),
+        ("import threading\nthreading.Event().wait(2)\n", ["2: a discarded wait with a timeout"]),
+        ("async def f(e):\n    await e.wait(timeout=1)\n", ["2: a discarded wait with a timeout"]),
+    ],
+    ids=["module-alias", "module-alias-datetime", "event-wait", "awaited-wait"],
+)
+def test_the_clock_rule_catches_aliases_and_timed_waits(source: str, expected: list[str]) -> None:
+    """Codex round 3, row 7 on PR 3 (open since round 2): `import time as t; t.sleep(2)`
+    and a discarded `Event().wait(n)` slept unseen. Can't observe: sleeps inside helpers
+    outside `tests/` that a test calls, or a wait whose result is kept but ignored."""
+    assert clock_calls(source) == expected
+
+
+def test_a_bounded_wait_for_a_state_is_not_a_sleep() -> None:
+    """Control: waiting on a state, with a bound, keeps its result and is allowed."""
+    ok = "async def f(orc, r):\n    row = await orc.wait(r, timeout=5)\n    return row\n"
+    assert clock_calls(ok) == []

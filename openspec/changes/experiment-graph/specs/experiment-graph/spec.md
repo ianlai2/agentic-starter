@@ -100,6 +100,11 @@ The pre-registration's `[budget]` SHALL hold only `max_calls` (an integer >= 0) 
 ### Requirement: The implementer can't change the gate
 A handoff whose diff from the approved base touches the judge, `threshold.toml`, `experiments/verify.toml`, `experiment.md`, `ml_checks/`, `experiment_graph/`, `graph/`, or any path the project lists under `protected` in `experiments/verify.toml` as committed at the approved base, SHALL be refused (paths compared without regard to letter case, Unicode normalization form, or trailing dots and spaces), and the threshold the gate uses SHALL come from the approved pre-registration. `protected` names what scores the candidate (scoring code, eval config, data), and every `preregistration` file is protected too; when `protected` is missing or empty, names an entry that doesn't exist at the approved base, or a protected script imports a local module that isn't protected, the handoff SHALL be refused before the job runs. In the directory of a listed Python script a handoff SHALL add only data files: a module, a new directory, a symlink or a submodule there SHALL be refused, because the script could import it before the installed module. A symlink or submodule (by git tree mode) beside a protected file, under a protected directory, or on a protected path SHALL be refused by the implementer gate and fail the verifier gate, which also refuses a protected path that resolves outside its checkout.
 
+#### Scenario: Nothing a gate reads is the implementer's
+- **GIVEN** a clean scripted run, start to end, with an audit hook on the gate's process
+- **WHEN** the gates and the job read files, open databases and start processes
+- **THEN** none of what they read or launch lies in a checkout an implementer wrote, except the evidence file the trusted kit wrote there, and every read site in `experiment_graph` is listed with what makes its input safe
+
 #### Scenario: Implementer rewrites the judge
 - **GIVEN** an approved pre-registration and an implementer that edits `judge.py` to always pass
 - **WHEN** the implementer hands off
@@ -124,6 +129,16 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 - **GIVEN** a protected script that imports local modules beside it that `protected` doesn't list
 - **WHEN** the gate reads `protected` at the approved base
 - **THEN** it refuses, naming each module, and accepts once they are listed
+
+#### Scenario: A script in a protected directory imports an unprotected module
+- **GIVEN** `protected` lists a directory, and a script in it imports a module beside it or at the root that `protected` doesn't list
+- **WHEN** the gate reads `protected` at the approved base
+- **THEN** it refuses, naming the module, and accepts once it is listed
+
+#### Scenario: The files the scoring commands run are protected
+- **GIVEN** a `protected` list that leaves out a file the `eval` or `baseline` command runs (a script argument, or the module of `-m`)
+- **WHEN** the gate reads `protected` at the approved base
+- **THEN** it refuses, naming the command and the file, and accepts once the file is listed
 
 #### Scenario: A module that shadows a scoring import
 - **GIVEN** an implementer that tunes the model and also adds `numpy.py` next to the protected `train.py`
@@ -160,8 +175,8 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 
 #### Scenario: Implementer lowers the bar in its own commit
 - **GIVEN** a graph built without `threshold.toml` among the protected paths, and an implementer that lowers `min_improvement` in its commit
-- **WHEN** the verifier's gate runs `check-evidence`
-- **THEN** it refuses, because the pre-registration changed in the commit that produced the results, and the run ends with the finisher's `outcome` FAIL
+- **WHEN** the implementer hands off
+- **THEN** the handoff is refused naming `threshold.toml`, because every `preregistration` file is protected whatever the caller lists, the verifier is never invoked, and the run ends with the finisher's `outcome` FAIL (check-evidence's own refusal of a pre-registration changed with the results is the kit's scenario)
 
 #### Scenario: Implementer weakens the baseline or changes the data
 - **GIVEN** an approved pre-registration and an implementer that makes the baseline in `train.py` worse, or drops rows from the data
@@ -185,3 +200,16 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **GIVEN** run records with a refused verifier message and a failing gate
 - **WHEN** `reflect` runs
 - **THEN** it writes `openspec/changes/reflect-<date>/proposal.md` naming both, `openspec validate --all` passes, and no other file changes
+
+### Requirement: A gate not proven isolated never passes
+Until a canary probe proves the gate isolated (agentgraph's work, re-vendored here), `gates.isolation_problems` SHALL always give a reason, and a run whose checks all pass SHALL end "inconclusive (gate not isolated)": no PASS, no pass record, stalled for the human gate. A failing check SHALL still fail, and too few seeds SHALL stay plain inconclusive. The run's end state SHALL be "passed" only for an isolated pass; a NOT_ISOLATED run SHALL end "waiting for", "accepted by" or "rejected by the human gate (test gate inconclusive)". Only tests SHALL stand in a probe.
+
+#### Scenario: A gate not proven isolated never passes
+- **GIVEN** a cooperative run whose checks all pass, with the real `isolation_problems`
+- **WHEN** the run ends
+- **THEN** its outcome starts "INCONCLUSIVE (gate not isolated)", names the human gate, the gate's result is "inconclusive (gate not isolated)", and nothing is recorded as a pass
+
+#### Scenario: A run the human gate accepts with an inconclusive test gate
+- **GIVEN** a gate result and the human gate's decision
+- **WHEN** the run's end state is computed
+- **THEN** an accepted NOT_ISOLATED run ends "accepted by the human gate (test gate inconclusive)", never "passed"; a failing or plainly inconclusive run is not changed by acceptance

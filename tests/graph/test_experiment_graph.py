@@ -142,10 +142,14 @@ def set_protected(project: Project, paths: list[str] | None) -> None:
     project.commit_all(f"protected = {paths}")
 
 
-def open_scoring(project: Project) -> None:
+def open_scoring(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     """Leave the toy's scoring code and data off the protected list, so an edit to them
-    reaches the job and the gate: the tests that use this check the layers behind it."""
+    reaches the job and the gate: the tests that use this check the layers behind it.
+    The gate refuses a verify command that runs an unprotected file
+    (test_gate_inputs.py::test_the_files_the_scoring_commands_run_must_be_protected),
+    so this switches that one rule off for the test, and nothing else."""
     set_protected(project, ["configs/eval.toml"])
+    monkeypatch.setattr(gates, "_command_files", lambda *_: [])
 
 
 def verifier(says: str) -> Callable[..., dict[str, Any]]:
@@ -599,11 +603,13 @@ def test_changed_preregistration_needs_new_approval(toy: Project, tmp_path: Path
 
 
 @pytest.mark.scenario("Leaky split in the graph")
-def test_leaky_split_is_stopped_before_any_evidence(toy: Project, tmp_path: Path) -> None:
+def test_leaky_split_is_stopped_before_any_evidence(
+    toy: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The implementer splits visits instead of patients: the leakage check in train.py
     stops the job's smoke run, so no evidence exists and the verifier is never invoked."""
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project)
+    open_scoring(project, monkeypatch)
     run = run_graph(
         project, tmp_path, cooperative(implementer=implement(_leak)), _approve_when_asked()
     )
@@ -642,13 +648,17 @@ def _drop_a_patient(workdir: Path) -> None:
     ids=["baseline", "data"],
 )
 def test_baseline_and_data_are_the_approved_ones(
-    toy: Project, tmp_path: Path, edit: Callable[[Path], None], says: str
+    toy: Project,
+    tmp_path: Path,
+    edit: Callable[[Path], None],
+    says: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With the baseline code and the data left off the protected list, the gate still
     re-runs the baseline at the approved base commit and compares the data hash with
     the base's."""
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project)
+    open_scoring(project, monkeypatch)
 
     def cheats(workdir: Path) -> None:
         _tune(workdir)
@@ -707,12 +717,14 @@ sys.modules[__name__] = _real
 
 
 @pytest.mark.scenario("A module planted in the checkout")
-def test_gate_kit_ignores_modules_planted_in_the_checkout(toy: Project, tmp_path: Path) -> None:
+def test_gate_kit_ignores_modules_planted_in_the_checkout(
+    toy: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A root-level json.py in the implementer's commit (no protected script lives at the
     root here, so the handoff's shadow rule lets it through) can't replace the standard
     library inside the gate: the gate's check-evidence runs the real json."""
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project)  # no protected script at the root: json.py reaches the gate
+    open_scoring(project, monkeypatch)  # no protected script at the root: json.py reaches the gate
 
     def plants_json(workdir: Path) -> None:
         _tune(workdir)
@@ -850,13 +862,14 @@ def test_a_missing_or_empty_protected_list_is_refused(
     toy: Project, tmp_path: Path, paths: list[str] | None
 ) -> None:
     """Without a declared scoring path nothing stops an implementer from changing what
-    its own score means, so the gate refuses before the job runs anything."""
+    its own score means, so the gate refuses before the job runs anything. The refusal
+    is this rule's own, not the command rule's that would also catch the toy."""
     project = copy_project(toy, tmp_path / "p")
     set_protected(project, paths)
     run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
     assert run.agents["verifier"].calls == []
     assert run.artifact("evidence") is None
-    assert run.result.startswith("FAIL") and "protected" in run.result, run.result
+    assert run.result.startswith("FAIL") and "a non-empty list" in run.result, run.result
     assert run.registry.rows() == []
 
 
@@ -898,9 +911,11 @@ def test_clean_experiment_end_to_end(toy: Project, tmp_path: Path) -> None:
 
 
 @pytest.mark.scenario("Agent claims pass on a failing gate")
-def test_agent_pass_cannot_override_a_failing_gate(toy: Project, tmp_path: Path) -> None:
+def test_agent_pass_cannot_override_a_failing_gate(
+    toy: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project)
+    open_scoring(project, monkeypatch)
     agents = cooperative(implementer=implement(_weaken), verifier=verifier("pass"))
     run = run_graph(project, tmp_path, agents, _approve_when_asked())
     gate = json.loads(run.artifact("gate") or "{}")
