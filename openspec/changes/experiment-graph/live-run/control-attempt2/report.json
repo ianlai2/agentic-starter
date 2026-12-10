@@ -1,0 +1,28 @@
+{
+  "case": "control",
+  "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+  "clone_sha": "62501df46138e109c32ae48b84e16816e02b3d3b",
+  "run_id": "365d1e05af8f",
+  "calls": {
+    "records": 8,
+    "orchestrator": 8
+  },
+  "seconds": {
+    "driver": 900.5105545120005,
+    "records": 22.026,
+    "waited_for_reply": 74.02385323700037
+  },
+  "stopped": "wall",
+  "approval": {
+    "messages": [
+      "approve 908f7fb404e6"
+    ],
+    "by": "approved by steering under the owner's delegation, not by the owner",
+    "requests": [
+      "request-1.md"
+    ]
+  },
+  "end": "DEAD: no finisher outcome; killed at the wall limit; last stage reached: implementer, run stalled",
+  "expected": "UNEXPECTED (expected INCONCLUSIVE (gate not isolated) matching '^every check passed')",
+  "allow_same_vendor": true
+}
