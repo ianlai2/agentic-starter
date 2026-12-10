@@ -280,7 +280,7 @@ VENDOR_NAMES = {
 }  # fmt: skip
 
 
-def vendor_of(text: str) -> str:
+def _vendor_of(text: str) -> str:
     """The vendor a Review line names: the first known name in it, else its first word."""
     words = re.findall(r"[a-z0-9]+", text.lower())
     known = [VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES]
@@ -397,7 +397,7 @@ def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> l
         return problems
     if not values["Verdict (PASS/FAIL)"].strip("*_ ").upper().startswith("PASS"):
         problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
-    implementer, reviewer = (vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
+    implementer, reviewer = (_vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
     if "same vendor" in values["Reviewing vendor"].lower() or implementer == reviewer:
         problems.append(
             "'Ready to merge: yes' needs a review by a different vendor (implementing:"
