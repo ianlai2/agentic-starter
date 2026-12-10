@@ -60,6 +60,11 @@ SOURCES = {
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
     "gates.protected_changes: git diff": "names that differ, base to handoff; no content",
     "gates.shadowing_additions: git diff": "names and modes the handoff adds; no content",
+    "live_run._git: process": "git itself on the repo or the driver's clone, fixed arguments",
+    "live_run._ro: sqlite3.connect": "the run's databases, read-only, outside the clone",
+    "live_run.prepare: process": "git clone of the commit the caller named",
+    "live_run.read_reply: read_text": "steering's reply file, outside the clone; entered as is",
+    "live_run.supervise: open": "the child's log, written, never read",
     "reflect._connect: sqlite3.connect": "the registry, read-only; reflect only proposes",
     "registry.Registry._connect: sqlite3.connect": "the registry, outside the project",
 }

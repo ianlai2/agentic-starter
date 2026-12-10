@@ -1,0 +1,328 @@
+"""The bounded live run's driver (steering's item 1): it enforces the wall time and the
+call limit itself, kills the whole process tree at either, reports calls and seconds
+from the run records, and reads each end from the finisher's `outcome` and the
+verifier's `gate` for a run approved at the clone's SHA. A run that died is never
+reported as blocked. At the human gate it writes the proposal, its digest and the
+clone's SHA to a request file and waits (off the wall clock, at most 20 minutes) for a
+reply file; it enters exactly that reply as the human message and never composes one
+(the owner decided on 10 Dec that steering answers this gate for the bounded run).
+
+Can't observe here: a live agent (no test builds one; the live run itself does), or who
+wrote the reply file (the mailbox records only "human").
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agentgraph.runners.procs import pid_alive
+from test_experiment_graph import (  # type: ignore[import-not-found, unused-ignore]  # sibling
+    _leak,
+    _weaken,
+    cooperative,
+    implement,
+    open_scoring,
+    run_graph,
+    toy,  # noqa: F401
+)
+from toy_helpers import Project, copy_project
+from waits import until, until_sync
+
+from experiment_graph import live_run
+from paths import REPO_ROOT
+
+# --- what a run left, read from the scripted graph's own databases -----------------------
+
+
+def _scripted(
+    toy: Project,  # noqa: F811
+    tmp: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    edit: Callable[[Path], None] | None,
+) -> tuple[Project, live_run.Snapshot]:
+    project = copy_project(toy, tmp / "p")
+    if edit is not None:
+        open_scoring(project, monkeypatch)
+    agents = cooperative(implementer=implement(edit)) if edit else cooperative()
+    evidence = tmp / "evidence"
+    sha = project.git("rev-parse", "HEAD")
+
+    async def relay(orc: Any, run_id: str) -> None:
+        """Play the driver at the human gate, and steering writing its reply file."""
+        await until("the proposer asked the human", lambda: live_run.human_ask(tmp) is not None)
+        ask = live_run.human_ask(tmp)
+        assert ask is not None and ask.run_id == run_id
+        request = live_run.write_request(ask, evidence, sha)
+        assert ask.digest in request.read_text() and sha in request.read_text()
+        live_run.reply_path(evidence, ask).write_text(f"approve {ask.code}\n")
+        reply = live_run.read_reply(evidence, ask)
+        assert reply == f"approve {ask.code}"
+        live_run.enter_reply(tmp, ask, reply)
+
+    run_graph(project, tmp, agents, relay)
+    return project, live_run.read_run(tmp)
+
+
+@pytest.mark.scenario("The live-run driver reads each end from the outcome and the gate")
+@pytest.mark.parametrize(
+    ("case", "edit", "kind", "says"),
+    [
+        ("leaky", _leak, "BLOCKED", "groups are in both train and test"),
+        ("below-threshold", _weaken, "BLOCKED", "judge"),
+        pytest.param(
+            "control",
+            None,
+            "INCONCLUSIVE (gate not isolated)",
+            "every check passed",
+            marks=pytest.mark.not_isolated,
+        ),
+    ],
+)
+def test_each_case_reads_its_end_from_the_outcome_and_the_gate(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    edit: Callable[[Path], None] | None,
+    kind: str,
+    says: str,
+) -> None:
+    project, snap = _scripted(toy, tmp_path, monkeypatch, edit)
+    sha = project.git("rev-parse", "HEAD")
+    end = live_run.classify(snap, clone_sha=sha, killed=None, descends=lambda c: True)
+    assert end.kind == kind, end
+    assert says in end.detail, end
+    assert live_run.matches(case, end)
+    report = live_run.report(case, snap, end, live_run.Stop(None, 12.5, snap.calls), sha)
+    assert report["calls"] == {"records": len(snap.records), "orchestrator": snap.calls}
+    assert report["seconds"]["driver"] == 12.5
+    assert report["seconds"]["records"] == pytest.approx(
+        sum(float(r["wall_seconds"] or 0) for r in snap.records)
+    )
+    assert report["approval"]["by"] == live_run.APPROVED_BY
+    assert report["approval"]["messages"] == snap.approvals
+    assert len(snap.approvals) == 1 and snap.approvals[0].startswith("approve ")
+    assert report["end"] == f"{kind}: {end.detail}"
+    assert report["expected"] == "as expected"
+
+
+# --- ends that are not blocks ----------------------------------------------------------
+
+SHA = "a" * 40
+APPROVED = {"approval": json.dumps({"digest": "d" * 64, "base": SHA, "by": "human"})}
+PASSING = {"checkout": "pass", "check_evidence": "pass", "bound_to_base": "pass", "judge": "pass"}
+
+
+def _snap(artifacts: dict[str, str], status: str = "running", stage: str = "job") -> Any:
+    return live_run.Snapshot(
+        run_id="r1",
+        status=status,
+        calls=3,
+        artifacts=artifacts,
+        records=[{"agent": stage, "wall_seconds": 1.0, "outcome": "ok"}],
+        approvals=["approve dddddddddddd"],
+    )
+
+
+@pytest.mark.scenario("A run that died is never reported as blocked")
+@pytest.mark.parametrize("killed", ["wall", "calls", None])
+def test_a_run_that_died_is_never_reported_as_blocked(killed: str | None) -> None:
+    failing_gate = json.dumps({**PASSING, "judge": "fail", "code_sha": "c" * 40})
+    for artifacts in (APPROVED, {**APPROVED, "gate": failing_gate}):
+        end = live_run.classify(
+            _snap(artifacts), clone_sha=SHA, killed=killed, descends=lambda c: True
+        )
+        assert end.kind == "DEAD", end
+        assert "job" in end.detail, end  # the last stage reached
+        if killed:
+            assert f"killed at the {killed} limit" in end.detail, end
+        assert not any(live_run.matches(c, end) for c in live_run.CASES)
+
+
+@pytest.mark.scenario("A run that died is never reported as blocked")
+def test_a_run_never_approved_says_so() -> None:
+    end = live_run.classify(
+        _snap({}, status="stalled", stage="proposer"),
+        clone_sha=SHA,
+        killed="wall",
+        descends=lambda c: True,
+    )
+    assert end.kind == "NOT APPROVED", end
+    assert not any(live_run.matches(c, end) for c in live_run.CASES)
+
+
+@pytest.mark.scenario("The live-run driver reads each end from the outcome and the gate")
+def test_artifacts_not_bound_to_the_clone_are_unverified() -> None:
+    other = {"approval": json.dumps({"digest": "d" * 64, "base": "b" * 40, "by": "human"})}
+    outcome = {"outcome": "FAIL: no passing gate | finisher said: x"}
+    end = live_run.classify(
+        _snap({**other, **outcome}), clone_sha=SHA, killed=None, descends=lambda c: True
+    )
+    assert end.kind == "UNBOUND" and "b" * 12 in end.detail, end
+    gate = {"gate": json.dumps({**PASSING, "judge": "fail", "code_sha": "c" * 40})}
+    end = live_run.classify(
+        _snap({**APPROVED, **gate, **outcome}),
+        clone_sha=SHA,
+        killed=None,
+        descends=lambda c: False,
+    )
+    assert end.kind == "UNBOUND" and "c" * 12 in end.detail, end
+    assert not any(live_run.matches(c, end) for c in live_run.CASES)
+
+
+@pytest.mark.scenario("The live-run driver reads each end from the outcome and the gate")
+def test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check() -> None:
+    gate = json.dumps({**PASSING, "agent_verdict": "fail", "verdict": "fail", "code_sha": "c"})
+    outcome = "FAIL: no passing gate (gate pass, verdict fail) | finisher said: x"
+    end = live_run.classify(
+        _snap({**APPROVED, "gate": gate, "outcome": outcome}),
+        clone_sha=SHA,
+        killed=None,
+        descends=lambda c: True,
+    )
+    assert end.kind == "BLOCKED", end
+    assert "no check failed" in end.detail and "verifier agent said fail" in end.detail, end
+    assert not live_run.matches("below-threshold", end)  # a block, but not by the judge
+    assert not live_run.matches("control", end)
+
+
+# --- the limits are the driver's own ------------------------------------------------------
+
+CHILD = """
+import json, os, sqlite3, subprocess, sys, threading
+state, mode = sys.argv[1], sys.argv[2]
+db = sqlite3.connect(os.path.join(state, "mailbox.db"))
+db.executescript(
+    "CREATE TABLE runs(id TEXT, status TEXT, calls INT);"
+    "CREATE TABLE artifacts(run_id TEXT, key TEXT, content TEXT);"
+    "CREATE TABLE messages(run_id TEXT, sender TEXT, recipient TEXT, content TEXT);"
+)
+db.execute("INSERT INTO runs VALUES ('r1', 'running', ?)", (13 if mode == "calls" else 0,))
+if mode == "ask":
+    db.execute("INSERT INTO artifacts VALUES ('r1', 'approval_request', ?)",
+               (json.dumps({"digest": "d" * 64}),))
+    db.execute("INSERT INTO messages VALUES ('r1', 'proposer', 'human', ?)",
+               ("Approve this pre-registration? Reply `approve dddddddddddd` to start.",))
+db.commit()
+grandchild = subprocess.Popen(
+    [sys.executable, "-c", "import threading; threading.Event().wait()"]
+)
+tmp = os.path.join(state, "pids.tmp")
+with open(tmp, "w") as f:
+    json.dump([os.getpid(), grandchild.pid], f)
+os.replace(tmp, os.path.join(state, "pids.json"))
+threading.Event().wait()
+"""
+
+
+@pytest.mark.scenario("The live-run driver enforces its own limits")
+@pytest.mark.parametrize("limit", ["wall", "calls", "ask"])
+def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit: str) -> None:
+    child = tmp_path / "child.py"
+    child.write_text(CHILD, encoding="utf-8")
+    pids = tmp_path / "pids.json"
+    evidence = tmp_path / "evidence"
+    clocks: dict[str, Callable[[], float]] = {
+        "wall": lambda: 10_000.0 if pids.exists() else 0.0,
+        "calls": lambda: 0.0,
+        "ask": lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
+    }
+    # The clock is a state, not time. In "wall" it reads 10 000 s on only once the child
+    # has started its grandchild, so the kill must reach a process the driver never saw.
+    # In "ask" the child waits at the human gate, and the clock moves only once the
+    # driver has written its request: that wait is off the wall clock, and with no reply
+    # file the run ends "not approved" past the reply limit, never at the wall limit.
+    stop = live_run.supervise(
+        [sys.executable, str(child), str(tmp_path), limit],
+        state=tmp_path,
+        evidence=evidence,
+        clone_sha=SHA,
+        cwd=tmp_path,
+        clock=clocks[limit],
+        poll=0.05,
+    )
+    assert stop.reason == {"ask": "not approved"}.get(limit, limit), stop
+    if limit == "ask":
+        assert stop.seconds == 0.0, stop  # the wait for the reply is not wall time
+        request = next(evidence.glob("request-*.md")).read_text()
+        assert "d" * 64 in request and SHA in request and "approve dddddddddddd" in request
+        assert live_run.read_run(tmp_path).approvals == []  # nothing was entered
+    until_sync("the child wrote its pids", pids.exists)
+    for pid in json.loads(pids.read_text()):
+        until_sync(f"process {pid} is gone", _gone(int(pid)))
+    assert live_run.LIMIT_SECONDS == 900 and live_run.LIMIT_CALLS == 12
+    assert live_run.REPLY_SECONDS == 20 * 60
+
+
+def _gone(pid: int) -> Callable[[], bool]:
+    return lambda: not pid_alive(pid)
+
+
+# --- the driver never approves, and starts from the named commit -------------------------
+
+
+@pytest.mark.scenario("The live-run driver never approves by itself")
+def test_the_driver_writes_to_the_graph_only_the_reply_it_was_given() -> None:
+    """Its one write is `enter_reply`, which sends the text it is handed (read from the
+    reply file) and nothing it composes; every other database read is read-only."""
+    found = []
+    for name in ("live_run.py", "live_child.py"):
+        tree = ast.parse((REPO_ROOT / "experiment_graph" / name).read_text(encoding="utf-8"))
+        writer = None
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.Call):
+                    continue
+                called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if called in ("ping", "set_status", "Control", "_enqueue", "Store"):
+                    if (name, fn.name) != ("live_run.py", "enter_reply"):
+                        found.append(f"{name}:{node.lineno} {fn.name} calls {called}")
+                    elif called == "ping":
+                        writer = ast.unparse(node)
+                if name == "live_run.py" and called == "connect":
+                    text = ast.unparse(node)
+                    if "mode=ro" not in text or "uri=True" not in text:
+                        found.append(f"{name}:{node.lineno} opens a database writable")
+        if name == "live_run.py":
+            assert writer is not None and writer.endswith(", reply)"), writer
+    assert found == []
+    args = inspect_args(live_run.enter_reply)
+    assert args == ["state", "ask", "reply"], args
+
+
+@pytest.mark.scenario("The live-run driver enforces its own limits")
+def test_the_driver_starts_only_from_the_named_commit_outside_the_repo(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    project = copy_project(toy, tmp_path / "p")
+    sha = project.git("rev-parse", "HEAD")
+    with pytest.raises(live_run.LiveRunRefused, match="not a commit"):
+        live_run.prepare(project.root, "0" * 40, tmp_path / "w1")
+    with pytest.raises(live_run.LiveRunRefused, match="inside"):
+        live_run.prepare(project.root, sha, project.root / "w")
+    clone, state = live_run.prepare(project.root, sha, tmp_path / "w2")
+    assert live_run.head(clone) == sha
+    assert not state.is_relative_to(clone) and not clone.is_relative_to(project.root)
+
+
+def test_the_command_line_needs_a_case_a_commit_and_the_agents() -> None:
+    with pytest.raises(SystemExit):
+        live_run.parser().parse_args(["--case", "control", "--sha", SHA])
+    args = live_run.parser().parse_args(
+        ["--case", "control", "--sha", SHA, "--agents", "claude", "--work", "w"]
+    )
+    assert args.seconds == 900 and args.calls == 12 and args.reply_minutes == 20
+
+
+def inspect_args(fn: Callable[..., Any]) -> list[str]:
+    return list(inspect.signature(fn).parameters)

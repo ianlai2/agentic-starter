@@ -223,3 +223,26 @@ Until a canary probe proves the gate isolated (agentgraph's work, re-vendored he
 - **GIVEN** a gate result and the human gate's decision
 - **WHEN** the run's end state is computed
 - **THEN** an accepted NOT_ISOLATED run ends "accepted by the human gate (test gate inconclusive)", never "passed"; a failing or plainly inconclusive run is not changed by acceptance
+
+### Requirement: The bounded live run has a driver that enforces its own limits
+`experiment_graph.live_run` SHALL run one case (leaky split, below threshold, or a clean control) on a clone of the project at a named commit, outside the repo, and SHALL end the child's whole process tree after 900 s of wall time, when the orchestrator starts a call past 12, or when the run ends. Its report SHALL take calls and seconds from the run records, and the end from the finisher's `outcome` and the verifier's `gate` for a run approved at the clone's SHA; a run with no outcome SHALL be DEAD with the last stage it reached, never BLOCKED. At the human gate it SHALL write the proposal, its digest and the clone's SHA to a request file, wait off the wall clock (at most 20 minutes) for a reply file, and enter exactly that reply as the human message; it SHALL never compose an approval.
+
+#### Scenario: The live-run driver reads each end from the outcome and the gate
+- **GIVEN** scripted runs of the three cases, approved through the driver's request and reply files
+- **WHEN** the driver reads what each run left
+- **THEN** the leaky split is BLOCKED before the verifier by the leakage check, the below-threshold run is BLOCKED by the judge, the control ends "INCONCLUSIVE (gate not isolated)"; a verifier agent that disagrees is named and doesn't count as a failed check, and artifacts not bound to the clone's SHA are UNBOUND
+
+#### Scenario: A run that died is never reported as blocked
+- **GIVEN** an approved run with no finisher outcome (killed at a limit or not), or a run never approved
+- **WHEN** the driver classifies it
+- **THEN** it is DEAD (naming the last stage and the limit) or NOT APPROVED, and matches no case
+
+#### Scenario: The live-run driver enforces its own limits
+- **GIVEN** a child that starts a grandchild and then waits forever, or reports a 13th call, or waits at the human gate with no reply
+- **WHEN** the wall limit passes, the call count passes 12, or 20 minutes pass with no reply
+- **THEN** the driver ends the child and the grandchild and says which limit (or "not approved"); the wait for a reply is not counted as wall time; it starts only from a commit in the repo, into a folder outside it
+
+#### Scenario: The live-run driver never approves by itself
+- **GIVEN** the driver's and the child's code
+- **WHEN** it is read
+- **THEN** the only write to the graph is `enter_reply`, which sends the reply it is handed, and every other database read is read-only
