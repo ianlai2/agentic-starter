@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 5  # stdlib only; under 30 s
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0  # the public-text check reads the PR's diff against its base
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
@@ -43,3 +45,13 @@ jobs:
             args=(--run "$RUNNER_TEMP/run.json" --jobs "$RUNNER_TEMP/jobs.json")
           fi
           python scripts/governance.py --pr-body "$RUNNER_TEMP/body.md" --head "$HEAD" "${args[@]}"
+      - name: public text, the PR's added lines and body name no local path, email or whose machine
+        # scenario: Public text with a local path, an email or a whose-machine phrase
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/public.md"
+          python scripts/public_text.py --body "$RUNNER_TEMP/public.md"
+          python scripts/public_text.py --diff "$BASE...$HEAD"

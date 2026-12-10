@@ -205,9 +205,16 @@ def _answered(answer: str = "pass", evidence: str = "tests/test_x.py::test_y") -
     )
     metrics = "".join(f"- {m}: 0\n" for m in g.PR_METRICS)
     return (
-        f"## Summary\n\nx\n\n## Retro\n\nWhat went well, what didn't.\n\n"
-        f"## Per-phase metrics\n\n{metrics}\n## Checklist\n\n{items}"
+        f"## Summary\n\nx\n\n{NOT_READY}\n\n{REVIEW}\n## Retro\n\nWhat went well, what"
+        f" didn't.\n\n## Per-phase metrics\n\n{metrics}\n## Checklist\n\n{items}"
     )
+
+
+NOT_READY = "**Ready to merge: no (test gate not isolated)**"
+REVIEW = (
+    "## Review\n\n- Reviewing vendor: OpenAI (codex)\n- Verdict (PASS/FAIL): FAIL\n"
+    "- Head SHA: `" + "c" * 40 + "`\n"
+)
 
 
 def test_a_fully_answered_pr_body_passes() -> None:
@@ -292,8 +299,15 @@ HEAD = "c" * 40
 RUN_URL = "https://github.com/o/r/actions/runs/123"
 
 
-def _ready(line: str) -> str:
-    return _answered().replace("## Summary\n\nx\n", f"## Summary\n\nx\n\n{line}\n")
+def _ready(line: str, review: str = REVIEW) -> str:
+    return _answered().replace(NOT_READY, line).replace(REVIEW, review)
+
+
+PASSED = REVIEW.replace(": FAIL", ": PASS")
+
+
+def _all_jobs(**conclusions: str) -> dict[str, object]:
+    return _jobs(**{**{name: "success" for name in g.ci_jobs(REPO_ROOT)}, **conclusions})
 
 
 def _run_json(**over: object) -> dict[str, object]:
@@ -310,8 +324,103 @@ def _jobs(**conclusions: str) -> dict[str, object]:
 
 
 def test_ready_to_merge_no_needs_no_run() -> None:
-    assert g.check_pr_body(_ready("Ready to merge: no, codex round 2 failed")) == []
+    assert (
+        g.check_pr_body(_ready("Ready to merge: no (test gate not isolated); codex failed")) == []
+    )
     assert g.ready_claim(_ready("Ready to merge: no")) is None
+
+
+@pytest.mark.scenario("Ready to merge while the test gate is not isolated")
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"Ready to merge: yes, at {HEAD}, {RUN_URL}", "the test gate is not isolated"),
+        ("Ready to merge: no, codex round 2 failed", "Ready to merge: no (test gate not isolated)"),
+        ("", "Ready to merge: no (test gate not isolated)"),
+    ],
+    ids=["yes", "no-without-the-reason", "no-status-line"],
+)
+def test_only_not_ready_is_allowed_while_the_test_gate_is_not_isolated(
+    line: str, expected: str
+) -> None:
+    """Owner's decision of 10 Dec: until gate isolation lands, every PR ends "Ready to
+    merge: no (test gate not isolated)"; a green run doesn't change that."""
+    body = _ready(line, PASSED)
+    problems = g.check_pr_body(body, head=HEAD, run=_run_json(), jobs=_all_jobs())
+    assert any(expected in p for p in problems), problems
+    assert not g.TEST_GATE_ISOLATED
+
+
+@pytest.mark.scenario("A PR body without a review record")
+@pytest.mark.parametrize(
+    ("review", "expected"),
+    [
+        ("", "## Review"),
+        (REVIEW.replace("OpenAI (codex)", ""), "Reviewing vendor"),
+        (REVIEW.replace(": FAIL", ":"), "Verdict"),
+        (REVIEW.replace("`" + "c" * 40 + "`", ""), "Head SHA"),
+    ],
+    ids=["no-section", "no-vendor", "no-verdict", "no-sha"],
+)
+def test_the_review_section_names_vendor_verdict_and_head(review: str, expected: str) -> None:
+    """Codex round 3, row 7 on PR 1: the body check never read the Review section."""
+    problems = g.check_pr_body(_ready(NOT_READY, review))
+    assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("review", "expected"),
+    [
+        (REVIEW, "verdict is not PASS"),
+        (PASSED.replace("OpenAI (codex)", "same vendor (override), cross-vendor review pending"),
+         "different vendor"),
+        (PASSED.replace("c" * 40, "d" * 40), "reviewed head is not the head"),
+    ],
+    ids=["fail-verdict", "same-vendor", "stale-review"],
+)  # fmt: skip
+def test_ready_to_merge_yes_needs_a_different_vendor_pass_at_the_head(
+    review: str, expected: str
+) -> None:
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) != []
+    problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
+    assert any(expected in p for p in problems), problems
+    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(good, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+
+
+@pytest.mark.scenario("A skipped or missing CI job is not run")
+@pytest.mark.parametrize(
+    ("jobs", "expected"),
+    [
+        (_jobs(lint="skipped"), "job lint was skipped: not run"),
+        ("drop-openspec", "job openspec did not run"),
+    ],
+    ids=["skipped-lint", "missing-openspec"],
+)
+def test_a_skipped_or_missing_job_is_not_run(jobs: object, expected: str) -> None:
+    """Checklist item 31 and codex round 3, row 6 on PR 1: a skipped job counted as green,
+    and only the two test jobs were required."""
+    if jobs == "drop-openspec":
+        listed = _all_jobs()["jobs"]
+        assert isinstance(listed, list)
+        jobs = {"jobs": [j for j in listed if j["name"] != "openspec"]}
+    else:
+        jobs = _all_jobs(**{"lint": "skipped"})
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    problems = g.check_pr_body(body, HEAD, _run_json(), jobs, isolated=True)
+    assert any(expected in p for p in problems), problems
+
+
+def test_the_required_jobs_are_the_ci_workflow_s_jobs() -> None:
+    import yaml
+
+    flow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    expected = set()
+    for key, job in flow["jobs"].items():
+        oses = job.get("strategy", {}).get("matrix", {}).get("os")
+        expected |= {f"{key} ({o})" for o in oses} if oses else {key}
+    assert set(g.ci_jobs(REPO_ROOT)) == expected
 
 
 @pytest.mark.parametrize(
@@ -326,7 +435,9 @@ def test_ready_to_merge_no_needs_no_run() -> None:
 def test_ready_to_merge_yes_names_the_head_and_a_run(line: str, expected: str) -> None:
     """Codex round 2: "Ready to merge" beside an old or cancelled run passed, since the
     check never saw CI state. Checklist item 30 is now enforced by the PR-body workflow."""
-    problems = g.check_pr_body(_ready(line), head=HEAD, run=_run_json(), jobs=_jobs())
+    problems = g.check_pr_body(
+        _ready(line, PASSED), head=HEAD, run=_run_json(), jobs=_all_jobs(), isolated=True
+    )
     assert any(expected in p for p in problems), problems
 
 
@@ -349,9 +460,9 @@ def test_ready_to_merge_yes_names_the_head_and_a_run(line: str, expected: str) -
 def test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head(
     run: dict[str, object] | None, jobs: dict[str, object] | None, expected: str
 ) -> None:
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}")
-    assert g.check_pr_body(body, head=HEAD, run=_run_json(), jobs=_jobs()) == []
-    problems = g.check_pr_body(body, head=HEAD, run=run, jobs=jobs)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+    problems = g.check_pr_body(body, head=HEAD, run=run, jobs=jobs, isolated=True)
     assert any(expected in p for p in problems), problems
 
 

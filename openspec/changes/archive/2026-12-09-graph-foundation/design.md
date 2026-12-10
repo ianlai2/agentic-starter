@@ -167,7 +167,7 @@ isn't read as proof of no leakage:
 
 ### D9. Windows and symlinks
 
-The user's PC is Windows with Git Bash. A Windows checkout without symlink
+The template must work on Windows with Git Bash. A Windows checkout without symlink
 support turns the `.claude/skills/*` symlinks into short text files, and
 Claude Code can't load those skills.
 

@@ -30,6 +30,7 @@ from sklearn.preprocessing import StandardScaler
 
 import corrections
 import governance
+import public_text
 from ml_checks import verify
 from ml_checks.config import RunConfig, load_config
 from ml_checks.errors import CheckFailed
@@ -52,7 +53,12 @@ CHECK_MODULES = [
     "ml_checks.config",
     "ml_checks.regression",
 ]
-PARSER_MODULES = {"verify": verify, "governance": governance, "corrections": corrections}
+PARSER_MODULES = {
+    "verify": verify,
+    "governance": governance,
+    "corrections": corrections,
+    "public_text": public_text,
+}
 
 
 def parsers() -> list[str]:
@@ -88,7 +94,21 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("governance.main", "unparseable"): CLI,
     ("corrections.main", "empty"): CLI,
     ("corrections.main", "unparseable"): CLI,
+    ("public_text.main", "empty"): CLI,
+    ("public_text.main", "unparseable"): CLI,
+    ("public_text.problems", "empty"): "empty text carries nothing private; check_diff and the"
+    " CLI refuse an empty diff or body",
+    ("public_text.added_lines", "empty"): "an empty diff adds no lines; check_diff refuses it",
+    ("public_text.added_lines", "unparseable"): "splits a diff check_diff then checks",
+    ("public_text.problems", "unparseable"): "any text is text: it reports what it finds",
 }
+
+
+def _ci(tmp: Path, text: str) -> list[str]:
+    (tmp / ".github" / "workflows").mkdir(parents=True)
+    (tmp / ".github" / "workflows" / "ci.yml").write_text(text, encoding="utf-8")
+    return governance.ci_jobs(tmp)
+
 
 REPORTS = "reports"  # the call returns a non-empty list of problems
 
@@ -343,6 +363,18 @@ CASES: dict[str, dict[str, Case]] = {
                 {"sha": "c" * 40, "run": 1}, "c" * 40, "\x00 not json", ["x"]
             )
         ),
+    },
+    "governance.check_review": {
+        "empty": reports(lambda t: governance.check_review("", None, None)),
+        "unparseable": reports(lambda t: governance.check_review("## Review\n\x00 |", None, None)),
+    },
+    "governance.ci_jobs": {
+        "empty": raises(ValueError, "no jobs", lambda t: _ci(t, "")),
+        "unparseable": raises(ValueError, "no jobs", lambda t: _ci(t, "jobs: [\x00 not yaml\n")),
+    },
+    "public_text.check_diff": {
+        "empty": reports(lambda t: public_text.check_diff("")),
+        "unparseable": reports(lambda t: public_text.check_diff("+++ b/x\n+mail a" + "@b.io\n")),
     },
     "governance.check_table": {
         "empty": reports(lambda t: _agents(t, "")),

@@ -260,6 +260,25 @@ READY = re.compile(r"^[ \t>*_-]*Ready to merge[*_]*\s*:[*_\s]*(\w+)(.*)$", re.I 
 FULL_SHA = re.compile(r"\b[0-9a-f]{40}\b")
 RUN_LINK = re.compile(r"/actions/runs/(\d+)")
 TEST_OSES = ("ubuntu-latest", "windows-latest")
+# Checklist item 34: False until gate isolation lands (the owner, 10 Dec: isolation and its
+# canary probe green on both systems at agentgraph's top head, a different-vendor review
+# there with nothing open against them, and that commit re-vendored here). Until then the
+# only allowed status line is NOT_ISOLATED_LINE, and "Ready to merge: yes" is refused.
+TEST_GATE_ISOLATED = False
+NOT_ISOLATED_LINE = "Ready to merge: no (test gate not isolated)"
+JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
+REVIEW_FIELDS = ("Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
+
+
+def ci_jobs(root: Path) -> list[str]:
+    """The job names a run of `.github/workflows/ci.yml` lists: each top-level job, and the
+    test job once per system in TEST_OSES. Read without a YAML parser (stdlib only)."""
+    text = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    _, found, after = text.partition("\njobs:\n")
+    keys = [m.group(1) for m in map(JOB_KEY.match, after.splitlines()) if m] if found else []
+    if not keys:
+        raise ValueError("no jobs found under `jobs:` in .github/workflows/ci.yml")
+    return [n for k in keys for n in ([f"{k} ({o})" for o in TEST_OSES] if k == "test" else [k])]
 
 
 def ready_claim(body: str) -> dict[str, Any] | None:
@@ -273,9 +292,17 @@ def ready_claim(body: str) -> dict[str, Any] | None:
     return None
 
 
-def check_ready_run(claim: dict[str, Any], head: str | None, run: Any, jobs: Any) -> list[str]:
-    """Checklist item 30: a PR is ready only beside a full CI run, Windows job included,
-    green at its head SHA. `run` and `jobs` are the GitHub API's JSON for the linked run."""
+def check_ready_run(
+    claim: dict[str, Any],
+    head: str | None,
+    run: Any,
+    jobs: Any,
+    required: list[str] | None = None,
+) -> list[str]:
+    """Checklist items 30 and 31: a PR is ready only beside a full CI run green at its head
+    SHA: every job of the CI workflow (`required`, by default `ci_jobs` of this repo) ran
+    and succeeded, Windows included; a skipped job is 'not run'. `run` and `jobs` are the
+    GitHub API's JSON for the linked run."""
     problems = []
     if not claim["sha"]:
         return ["'Ready to merge: yes' names no full head SHA: add the 40-character SHA"]
@@ -303,13 +330,49 @@ def check_ready_run(claim: dict[str, Any], head: str | None, run: Any, jobs: Any
         ):
             problems.append(f"{where} has no green test job on {os_name}")
     for job in listed:
-        if job.get("conclusion") not in ("success", "skipped"):
+        if job.get("conclusion") == "skipped":
+            problems.append(f"{where}: job {job.get('name')} was skipped: not run (item 31)")
+        elif job.get("conclusion") != "success":
             problems.append(f"{where}: job {job.get('name')} ended {job.get('conclusion')}")
+    names = {str(j.get("name")) for j in listed}
+    for name in required if required is not None else ci_jobs(Path(__file__).parents[1]):
+        if name not in names:
+            problems.append(f"{where}: job {name} did not run (every CI job must run green)")
+    return problems
+
+
+def _field(section: str, name: str) -> str:
+    found = re.search(rf"^[ \t]*[-*]?[ \t]*{re.escape(name)}[ \t]*:[ \t]*(.*)$", section, re.M)
+    return found.group(1).strip() if found else ""
+
+
+def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> list[str]:
+    """The Review section names the reviewing vendor, the verdict and the head it read;
+    for "Ready to merge: yes", a PASS from a different vendor at the head."""
+    review = _section(body, "Review")
+    if review is None:
+        return ["the PR body needs a `## Review` section (vendor, verdict, head SHA)"]
+    values = {name: _field(review, name) for name in REVIEW_FIELDS}
+    problems = [f"`## Review` has no value for '{n}'" for n, v in values.items() if not v]
+    if claim is None or problems:
+        return problems
+    if not values["Verdict (PASS/FAIL)"].strip("*_ ").upper().startswith("PASS"):
+        problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
+    if "same vendor" in values["Reviewing vendor"].lower():
+        problems.append("'Ready to merge: yes' needs a review by a different vendor")
+    want = head or claim["sha"]
+    if not want or want not in values["Head SHA"]:
+        problems.append("'Ready to merge: yes' but the reviewed head is not the head")
     return problems
 
 
 def check_pr_body(
-    body: str, head: str | None = None, run: Any = None, jobs: Any = None
+    body: str,
+    head: str | None = None,
+    run: Any = None,
+    jobs: Any = None,
+    *,
+    isolated: bool = TEST_GATE_ISOLATED,
 ) -> list[str]:
     """What a PR body lacks: an answer with evidence for each checklist item, a retro,
     and a value for each per-phase metric; and, when it says "Ready to merge: yes", the
@@ -351,7 +414,20 @@ def check_pr_body(
                 f"per-phase metric '{metric}' has no value under `## Per-phase metrics`"
             )
     claim = ready_claim(body)
-    if claim is not None:
+    problems += check_review(body, claim, head)
+    if not isolated:
+        if claim is not None:
+            problems.append(
+                f"the test gate is not isolated (checklist item 34): the only allowed status"
+                f" is '{NOT_ISOLATED_LINE}', not 'Ready to merge: yes'"
+            )
+        elif not any(
+            m.group(1).lower() == "no"
+            and m.group(2).strip(" *_").lower().startswith("(test gate not isolated)")
+            for m in READY.finditer(body)
+        ):
+            problems.append(f"the PR body needs the status line '{NOT_ISOLATED_LINE}'")
+    elif claim is not None:
         problems += check_ready_run(claim, head, run, jobs)
     return problems
 

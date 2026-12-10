@@ -49,3 +49,26 @@ AGENTS.md SHALL require that the final review of a change is done by a model fro
 #### Scenario: PR template asks for the verdict
 - **WHEN** a pull request is opened
 - **THEN** the PR template contains a field for the reviewing vendor, the PASS/FAIL verdict and the head SHA
+
+### Requirement: The PR body check holds the merge line
+The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head in which every job ran and succeeded; a skipped job SHALL count as not run. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
+
+#### Scenario: Ready to merge while the test gate is not isolated
+- **GIVEN** a body saying "Ready to merge: yes" beside a green run and a PASS, or "Ready to merge: no" without the reason, or no status line
+- **WHEN** the PR-body check runs while the test gate is not isolated
+- **THEN** it fails, naming the one allowed line
+
+#### Scenario: A PR body without a review record
+- **GIVEN** a body with no `## Review` section, or one missing the vendor, the verdict or the head SHA
+- **WHEN** the PR-body check runs
+- **THEN** it fails naming the missing field; and a "yes" fails on a FAIL verdict, a same-vendor review or a review of another head
+
+#### Scenario: A skipped or missing CI job is not run
+- **GIVEN** a "yes" whose linked run skipped `lint`, or lacks the `openspec` job
+- **WHEN** the PR-body check runs with the test gate isolated
+- **THEN** it fails, saying the job was not run
+
+#### Scenario: Public text with a local path, an email or a whose-machine phrase
+- **GIVEN** added lines or a body with a user's home directory (under home, Users or root's home), an email address, or a phrase saying whose machine something ran on
+- **WHEN** the public-text check runs
+- **THEN** it fails naming the line and what it found; reserved example addresses, decorators and vendored code pass

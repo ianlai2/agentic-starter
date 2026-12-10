@@ -69,6 +69,10 @@
 - [masked-failure] Codex round 2 (PR 1, defect 11): the skip rule counted only `skipped`, so `xfail(run=False)` (never run) and any other xfail kept CI green → xfailed and xpassed fail the run under `FAIL_ON_SKIP` (`test_an_xfail_fails_the_run_when_flag_is_set`).
 - [platform] Codex round 2 (PR 1, defect 4): a symlinked `openspec/config.yaml` to an existing file was accepted, and adopt copied the saved config back through it → refused like a symlinked `.gitignore` (`test_a_file_adopt_rewrites_may_not_be_a_symlink`).
 - [missing-test] Sweep after experiment-graph's non-object baseline in `bind`: `validate_evidence` raised AttributeError on a `metrics` or `baseline` block, or a `per_seed`, that isn't an object, or on non-object per-seed entries → `_metric_block` reads only the shape the checks expect and reports the rest (`test_malformed_metric_blocks_are_reported_not_a_crash`).
+- [masked-failure] Item 31 and codex round 3, row 6 on PR 1 (item 5, 2026-12-10): `check_ready_run` counted a skipped job as green and required only the two test jobs, so a run with lint or OpenSpec skipped or missing passed → every job of `ci.yml` (`ci_jobs`, read from the workflow) must be listed and succeed, and a skipped one is "not run" (`tests/test_governance.py::test_a_skipped_or_missing_job_is_not_run`, `tests/test_governance.py::test_the_required_jobs_are_the_ci_workflow_s_jobs`).
+- [missing-test] Codex round 3, row 7 on PR 1 (third report of this class): the body check never read the Review section → it needs the vendor, the verdict and the head SHA, and a "yes" needs a PASS by a different vendor at the head (`tests/test_governance.py::test_the_review_section_names_vendor_verdict_and_head`, `tests/test_governance.py::test_ready_to_merge_yes_needs_a_different_vendor_pass_at_the_head`).
+- [unstated-mechanism] The owner decided on 10 Dec that until gate isolation lands every PR ends "Ready to merge: no (test gate not isolated)"; the body check didn't know → `TEST_GATE_ISOLATED = False` in `governance.py`, and while it is false the body check refuses "yes" and any other status line (`tests/test_governance.py::test_only_not_ready_is_allowed_while_the_test_gate_is_not_isolated`).
+- [docs-drift] Steering's public-text rule (10 Dec): the archived design said whose machine the template was for (D9) → reworded; `scripts/public_text.py` now fails the PR-body workflow on a local home path, an email address or a phrase saying whose machine something ran on (listed in the script) in the PR's added lines or body (`tests/test_public_text.py`). The script was written before its tests here; its tests were then proven on a broken variant (below).
 
 ## Proofs that checks fail
 
@@ -142,6 +146,8 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 
 - **Seed floor:** with the old `verify.py` and the new tests: `5 failed` (`test_doctor_requires_five_seeds`, `test_drive_rejects_four_seeds`, `test_a_repeated_seed_is_refused[doctor]`, `[drive]`, `test_evidence_with_a_repeated_seed_is_refused`).
 - **Codex round 2, item 1 of steering's brief**, each new test against `c494263`: `test_an_empty_output_compares_nothing` `8 failed, 1 passed` (only `None` was refused); `test_the_ci_rules_catch_a_test_job_that_skips_windows` `5 failed`; the ready-to-merge tests `13 failed` (no `ready_claim`, no `head`/`run`/`jobs`); `test_an_xfail_fails_the_run_when_flag_is_set` `4 failed`; `test_a_file_adopt_rewrites_may_not_be_a_symlink[openspec/config.yaml]` failed (adopt ran and copied through the link; `[.gitignore]` already passed); `test_malformed_metric_blocks_are_reported_not_a_crash` `7 failed` (six AttributeErrors, one malformed baseline unreported).
+- Item 5, PR-body checks (2026-12-10), tests written before the governance change: `26 failed, 43 passed` (the skipped and missing jobs, the review fields, the not-isolated status, and the existing "yes" tests that now need `isolated=True`); after: `144 passed` with the tooling and meta tests.
+- Public-text check, broken variant with the first whose-machine phrase pattern removed: `2 failed, 9 passed` (that phrase's case of `test_public_text_finds_what_should_not_be_public`, and `test_the_cli_checks_a_body_and_a_range`); restored: `11 passed`. Run on this branch's diff against main before the D9 fix, it found the design line.
 
 ## Decisions made while user away
 
@@ -226,7 +232,8 @@ Gaps that remain:
 
 ## Failures not yet prevented
 
-- [masked-failure] `check_ready_run` counts a skipped job as green; checklist item 31 (10 Dec) calls a skipped, cancelled, timed-out or superseded job "not run". Queued test-first for item 5 of steering's brief; the PR bodies answer item 31 "fail" until then.
+- [unstated-mechanism] The public-text check can't catch a name written as plain words, `~` or relative paths, hostnames, tokens, images, commit messages, or comments posted outside the PR body; it runs on PRs only, not on a push to main.
+- [unstated-mechanism] `TEST_GATE_ISOLATED` is a constant a PR could flip; the diff shows it, and the owner's definition of "lands" (10 Dec) is in the comment beside it.
 - [platform] A text file a test writes with `write_text` and a shell reads gets CRLF line ends on Windows. Fixed where it bit (`newline="\n"` in the CI guard test); no check finds the next one.
 - [missing-test] The ready check reads only a line that starts "Ready to merge"; a body that calls the PR ready in other words isn't checked. The PR bodies here say "Ready to merge: no" until a different-vendor review passes.
 - [platform] The CI rules read ci.yml as written: a required-check setting on GitHub, a ruleset, or a reusable workflow it calls isn't seen.
