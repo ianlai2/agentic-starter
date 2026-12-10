@@ -16,6 +16,9 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import os
+import re
+import shutil
 import sys
 import threading
 from collections.abc import Callable
@@ -25,6 +28,7 @@ from typing import Any
 import pytest
 from agentgraph.runners.procs import pid_alive
 from test_experiment_graph import (  # type: ignore[import-not-found, unused-ignore]  # sibling
+    SEEDS,
     cooperative,
     implement,
     run_graph,
@@ -165,6 +169,19 @@ def test_a_run_that_died_is_never_reported_as_blocked(killed: str | None) -> Non
 
 
 @pytest.mark.scenario("A run that died is never reported as blocked")
+@pytest.mark.parametrize("artifacts", [{}, APPROVED], ids=["before approval", "after approval"])
+def test_a_child_that_exited_is_dead_not_unapproved(artifacts: dict[str, str]) -> None:
+    """The old driver called a graph process that died before its run started "NOT
+    APPROVED ... killed at the child exited limit" (the preflight tests, red on it)."""
+    snap = live_run.Snapshot(
+        run_id=None, status=None, calls=0, artifacts=artifacts, records=[], approvals=[]
+    )
+    end = live_run.classify(snap, clone_sha=SHA, killed="child exited", descends=lambda c: True)
+    assert end.kind == "DEAD", end
+    assert "the graph's process exited" in end.detail and "limit" not in end.detail, end
+
+
+@pytest.mark.scenario("A run that died is never reported as blocked")
 def test_a_run_never_approved_says_so() -> None:
     end = live_run.classify(
         _snap({}, status="stalled", stage="proposer"),
@@ -218,11 +235,14 @@ import json, os, sqlite3, subprocess, sys, threading
 state, mode = sys.argv[1], sys.argv[2]
 db = sqlite3.connect(os.path.join(state, "mailbox.db"))
 db.executescript(
-    "CREATE TABLE runs(id TEXT, status TEXT, calls INT);"
+    "CREATE TABLE runs(id TEXT, status TEXT, calls INT, result TEXT);"
     "CREATE TABLE artifacts(run_id TEXT, key TEXT, content TEXT);"
     "CREATE TABLE messages(run_id TEXT, sender TEXT, recipient TEXT, content TEXT);"
 )
-db.execute("INSERT INTO runs VALUES ('r1', 'running', ?)", (13 if mode == "calls" else 0,))
+db.execute("INSERT INTO runs VALUES ('r1', ?, ?, ?)", (
+    "stalled" if mode == "stalled" else "running", 13 if mode == "calls" else 0,
+    "no pending messages and no final answer (1 dead-lettered)" if mode == "stalled" else None,
+))
 if mode == "ask":
     db.execute("INSERT INTO artifacts VALUES ('r1', 'approval_request', ?)",
                (json.dumps({"digest": "d" * 64}),))
@@ -259,7 +279,7 @@ threading.Event().wait()
 
 
 @pytest.mark.scenario("The live-run driver enforces its own limits")
-@pytest.mark.parametrize("limit", ["wall", "calls", "ask"])
+@pytest.mark.parametrize("limit", ["wall", "calls", "ask", "stalled"])
 def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit: str) -> None:
     child = tmp_path / "child.py"
     child.write_text(CHILD, encoding="utf-8")
@@ -269,6 +289,7 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         "wall": lambda: 10_000.0 if pids.exists() else 0.0,
         "calls": lambda: 0.0,
         "ask": lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
+        "stalled": lambda: 10_000.0 if live_run.read_run(tmp_path).status == "stalled" else 0.0,
     }
 
     # The clock is a state, not time. In "wall" it reads 10 000 s on only once the child
@@ -290,7 +311,14 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         clock=clocks[limit],
         poll=0.05,
     )
-    assert stop.reason == {"ask": "not approved"}.get(limit, limit), stop
+    # A stalled run ends the case at once, as dead with its dead-letter reason: never at
+    # the wall clock, which reads past the limit here as soon as the pids exist.
+    assert stop.reason == {"ask": "not approved", "stalled": None}.get(limit, limit), stop
+    if limit == "stalled":
+        end = live_run.classify(
+            live_run.read_run(tmp_path), clone_sha=SHA, killed=stop.reason, descends=lambda c: True
+        )
+        assert end.kind == "DEAD" and "1 dead-lettered" in end.detail, end
     if limit == "ask":
         assert stop.seconds == 0.0, stop  # the wait for the reply is not wall time
         request = next(evidence.glob("request-*.md")).read_text()
@@ -393,3 +421,140 @@ def test_the_command_line_needs_a_case_a_commit_and_the_agents() -> None:
 
 def inspect_args(fn: Callable[..., Any]) -> list[str]:
     return list(inspect.signature(fn).parameters)
+
+
+# --- the rehearsal: the driver's real path, with only the model stood in ------------------
+
+REHEARSAL_PREREG = (
+    f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
+    "[budget]\nmax_calls = 12\n"
+)
+
+
+def fake_cli(bin_dir: Path, case: live_run.Case, version: str = "2.1.340") -> None:
+    """A `claude` on PATH that is `fake_claude.py`: the model's replies, nothing else."""
+    bin_dir.mkdir()
+    script = bin_dir / "fake_claude.py"
+    shutil.copy(Path(__file__).with_name("fake_claude.py"), script)
+    plan = {
+        "preregistration": REHEARSAL_PREREG,
+        **{"file": case.file, "old": case.old, "new": case.new},
+        "version": f"{version} (Claude Code)",
+    }
+    script.with_suffix(".json").write_text(json.dumps(plan), encoding="utf-8")
+    if sys.platform == "win32":
+        launcher = f'@"{sys.executable}" "{script}" %*\r\n'
+        (bin_dir / "claude.cmd").write_text(launcher, encoding="utf-8")
+    else:
+        launcher = f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n'
+        (bin_dir / "claude").write_text(launcher, encoding="utf-8")
+        (bin_dir / "claude").chmod(0o755)
+
+
+@pytest.mark.scenario("The driver's real path is rehearsed with only the model stood in")
+def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`live_run.main` as a person runs it: a clone at a commit, the child process in the
+    trusted environment, agentgraph's CLI check and runner, real git and `Worktrees`, the
+    job and the gates. The one stand-in is the model (`fake_claude.py` as `claude` on PATH),
+    and the test answers the human gate as steering does, from the request file. The
+    control must reach its expected end. It failed on the two defects of the first live run:
+    the child could not import agentgraph, and the clone's branch was the change's name."""
+    project = copy_project(toy, tmp_path / "p")
+    sha = project.git("rev-parse", "HEAD").strip()
+    case = live_run.CASES["control"]
+    fake_cli(tmp_path / "bin", case)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    evidence = tmp_path / "work" / "evidence"
+    request = evidence / "request-1.md"
+
+    def answer() -> None:
+        until_sync("the human gate's request", request.exists, polls=6000)
+        code = re.search(r"`approve ([0-9a-f]{12})`", request.read_text(encoding="utf-8"))
+        assert code, request.read_text(encoding="utf-8")
+        (evidence / "reply-1.txt").write_text(f"approve {code.group(1)}\n", encoding="utf-8")
+
+    steering = threading.Thread(target=answer, daemon=True)
+    steering.start()
+    code = live_run.main(
+        ["--case", "control", "--sha", sha, "--agents", "claude-cli:sonnet",
+         "--work", str(tmp_path / "work"), "--repo", str(project.root),
+         "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"]
+    )  # fmt: skip
+    report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
+    log = (evidence / "child.log").read_text(encoding="utf-8", errors="replace")
+    assert report["expected"] == "as expected", (report, log[-2000:])
+    assert code == 0
+    preflight = json.loads((evidence / "preflight.json").read_text(encoding="utf-8"))
+    assert preflight["problems"] == [] and preflight["check_graph"] == "passes", preflight
+    assert {c["version"] for c in preflight["cli"].values()} == {"2.1.340"}, preflight
+    assert preflight["proposer_bound"] == 12, preflight
+
+
+def graph_left_off(env: dict[str, str]) -> dict[str, str]:
+    """The old driver: the trusted tree alone on the child's path, agentgraph not on it."""
+    return env
+
+
+@pytest.mark.scenario("The preflight refuses to start a run it can't finish, with the reason")
+@pytest.mark.parametrize(
+    "defect, reason",
+    [
+        ("unprobed CLI", "is not one the probe covered"),
+        ("child can't import agentgraph", "No module named 'agentgraph'"),
+        ("clone branch is the change's", "the implementer's worktree"),
+        ("API key reaches the child", "ANTHROPIC_API_KEY"),
+        ("repo is not the case's project", "configs/model.toml is not in the clone"),
+    ],
+)
+def test_the_preflight_refuses_to_start_with_the_reason(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    defect: str,
+    reason: str,
+) -> None:
+    """Each defect the first live run hit, or could have: the preflight runs in the child,
+    as the run would, and refuses before the graph starts, with the reason in its output.
+    The graph's records are never created, and no agent is called."""
+    project = copy_project(toy, tmp_path / "p")
+    if defect == "repo is not the case's project":  # the first live run: the toy inside the starter
+        entries = sorted(p.name for p in project.root.iterdir() if p.name != ".git")
+        (project.root / "examples" / "toy-experiment").mkdir(parents=True)
+        for entry in entries:
+            project.git("mv", entry, f"examples/toy-experiment/{entry}")
+        project.git("commit", "-qm", "the project one folder down")
+    sha = project.git("rev-parse", "HEAD").strip()
+    fake_cli(
+        tmp_path / "bin",
+        live_run.CASES["control"],
+        "2.1.341" if defect == "unprobed CLI" else "2.1.340",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    with_graph = live_run.child_env_with_graph
+    if defect == "child can't import agentgraph":
+        monkeypatch.setattr(live_run, "child_env_with_graph", graph_left_off)
+    if defect == "clone branch is the change's":
+        monkeypatch.setattr(live_run, "BASE_BRANCH", live_run.CHANGE)
+    if defect == "API key reaches the child":
+        key = {"ANTHROPIC_API_KEY": "not-a-key"}
+        monkeypatch.setattr(
+            live_run, "child_env_with_graph", lambda env: {**with_graph(env), **key}
+        )
+    work = tmp_path / "work"
+    code = live_run.main(
+        ["--case", "control", "--sha", sha, "--agents", "claude-cli:sonnet",
+         "--work", str(work), "--repo", str(project.root),
+         "--seconds", "30", "--reply-minutes", "0.05", "--allow-same-vendor"]
+    )  # fmt: skip
+    preflight = json.loads((work / "evidence" / "preflight.json").read_text(encoding="utf-8"))
+    assert code == live_run.REFUSED
+    [problem] = preflight["problems"]  # this defect's reason and no other
+    assert reason in problem, preflight
+    assert (
+        not (work / "state" / "runs.db").exists() and not (work / "state" / "mailbox.db").exists()
+    )
+    assert not (work / "evidence" / "report.json").exists()

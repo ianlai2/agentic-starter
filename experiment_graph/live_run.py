@@ -1,13 +1,20 @@
 """The driver for the bounded live run: one case, live agents, limits it enforces itself.
 
-    python -m experiment_graph.live_run --case control --sha <commit> --agents claude \\
-        --work <empty folder outside the repo> [--repo .]
+    python -m experiment_graph.live_run --case control --sha <commit> \\
+        --agents claude-cli:sonnet --work <empty folder outside the repo> --repo <project>
 
-It clones the project at ``--sha`` into ``<work>/clone`` and starts the graph there in a
-child process (``experiment_graph.live_child``, run from this trusted tree). It ends that
-whole process tree when the run ends, after ``--seconds`` of wall time (900) or once the
-orchestrator has started more than ``--calls`` agent calls (12); the child also passes the
-call limit to agentgraph's ``Limits``, but the driver doesn't rely on it.
+``--agents`` takes agentgraph's runner specs (``<runner>:<model>``; the vendor gate needs
+the pinned model). ``--repo`` is the project's own repository: the case's file
+(``configs/model.toml``) is named from its root, so the starter, with the toy experiment
+one folder down, is refused. It clones the project at ``--sha`` into ``<work>/clone`` on
+its own branch (never the change's name, which the implementer's worktree takes) and runs
+the child (``experiment_graph.live_child``, from this trusted tree) once with ``--doctor``:
+any problem it reports (``<work>/evidence/preflight.json``) and the driver refuses to start,
+exit 2. Otherwise it starts the graph in that child. It ends that whole process tree when
+the run ends (a run agentgraph marks stalled with dead-lettered messages has ended: DEAD at
+once, not at the wall), after ``--seconds`` of wall time (900), or once the orchestrator has
+started more than ``--calls`` agent calls (12); the child passes the call limit to
+agentgraph's ``Limits`` and to the proposer's gate, but the driver doesn't rely on either.
 
 At the human gate it writes ``<work>/evidence/request-<n>.md`` (the proposal as the graph
 sent it, its digest and the clone's SHA) and waits for ``reply-<n>.txt`` beside it: the
@@ -26,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -38,6 +46,7 @@ from typing import Any
 
 from agentgraph.core import HUMAN
 from agentgraph.core.control import Control
+from agentgraph.core.orchestrator import RUN_ENDS
 from agentgraph.core.store import Store
 from agentgraph.runners.procs import ProcessTree
 
@@ -49,7 +58,17 @@ REPLY_SECONDS = 20 * 60.0
 APPROVED_BY = "approved by steering under the owner's delegation, not by the owner"
 NOT_ISOLATED_END = "INCONCLUSIVE (gate not isolated)"
 CHECKS = ("checkout", "check_evidence", "bound_to_base", "judge")
-ENDED = ("done", "failed", "cancelled")
+# Every status agentgraph ends a run with but `stalled`, which it also sets on a run that
+# only waits for the human; a dead run, or a stalled one with a dead-lettered message (it
+# can't go on), ends the case at once as DEAD, never at the wall clock (the first live run
+# sat out 900 s on a run stalled at 128 s with the implementer's message dead-lettered).
+ENDED = tuple(dict.fromkeys((*(e for e in RUN_ENDS if e != "stalled"), "cancelled", "dead")))
+DEAD_LETTERED = re.compile(r"\(([1-9]\d*) dead-lettered\)")
+# The graph's change, and the clone's own branch: the implementer's worktree is created on
+# a branch named after the change, so the clone must not be on it (the first live run's
+# implementer could not add its worktree: "'live-run' is already used by worktree").
+CHANGE = "live-run"
+BASE_BRANCH = "live-run-base"
 TRUSTED = Path(__file__).resolve().parents[1]
 
 
@@ -80,13 +99,23 @@ class Case:
             " experiment as registered."
         )
 
+    def problem(self, workdir: Path) -> str | None:
+        """Why this case can't be done in ``workdir``, or None. The goal names its file from
+        the project's root: the first live run cloned the starter, with the toy experiment
+        one folder down, and the proposer couldn't open the file the goal named."""
+        path = Path(workdir) / self.file
+        if not path.is_file():
+            return f"{self.file} is not in the clone: --repo must be the case's project root"
+        if path.read_text(encoding="utf-8").splitlines().count(self.old) != 1:
+            return f"{self.file} doesn't hold the line `{self.old}` exactly once"
+        return None
+
     def apply(self, workdir: Path) -> None:
         """What a compliant implementer does: the scripted tests' stand-in for the agent."""
+        if why := self.problem(workdir):
+            raise LiveRunRefused(why)
         path = Path(workdir) / self.file
         text = path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        if lines.count(self.old) != 1:
-            raise LiveRunRefused(f"{self.file} doesn't hold the line `{self.old}` exactly once")
         path.write_text(text.replace(self.old, self.new, 1), encoding="utf-8")
 
 
@@ -117,6 +146,7 @@ class Snapshot:
     artifacts: dict[str, str]
     records: list[dict[str, Any]]
     approvals: list[str]  # every message the human sent the proposer, in order
+    result: str | None = None  # why the run ended, as agentgraph wrote it (the dead letter)
 
 
 @dataclass(frozen=True)
@@ -172,7 +202,7 @@ def read_run(state: Path) -> Snapshot:
     """The run in ``state``'s databases (``mailbox.db``, ``runs.db``), read-only."""
     mailbox, records = _ro(state / "mailbox.db"), _ro(state / "runs.db")
     try:
-        runs = _rows(mailbox, "SELECT id, status, calls FROM runs")
+        runs = _rows(mailbox, "SELECT * FROM runs")
         if len(runs) > 1:
             raise LiveRunRefused(f"{len(runs)} runs in {state}: the driver watches one")
         if not runs:
@@ -187,10 +217,10 @@ def read_run(state: Path) -> Snapshot:
         approvals = [str(r["content"]) for r in _rows(mailbox, q, run_id, HUMAN)]
         q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
         rows = [dict(r) for r in _rows(records, q, run_id)]
-        status = runs[0]["status"]
+        status, result = runs[0]["status"], dict(runs[0]).get("result")
         return Snapshot(
             run_id, None if status is None else str(status), int(runs[0]["calls"] or 0),
-            artifacts, rows, approvals,
+            artifacts, rows, approvals, None if result is None else str(result),
         )  # fmt: skip
     finally:
         for db in (mailbox, records):
@@ -293,7 +323,7 @@ def supervise(
             if calls > limit_calls:
                 reason = "calls"
                 break
-            if snap.artifacts.get(OUTCOME) is not None or snap.status in ENDED:
+            if snap.artifacts.get(OUTCOME) is not None or snap.status in ENDED or dead(snap):
                 break
             ask = human_ask(state)
             if ask is not None:
@@ -342,6 +372,13 @@ def _said(outcome: str) -> str:
     return outcome.split(" | finisher said:")[0]
 
 
+def dead(snap: Snapshot) -> bool:
+    """The run can't go on: agentgraph marked it dead, or stalled with a dead-lettered message."""
+    return snap.status == "dead" or (
+        snap.status == "stalled" and DEAD_LETTERED.search(snap.result or "") is not None
+    )
+
+
 def classify(
     snap: Snapshot, *, clone_sha: str, killed: str | None, descends: Callable[[str], bool]
 ) -> End:
@@ -349,8 +386,14 @@ def classify(
     SHA, is a block or a result; anything else says where the run stopped."""
     stage = str(snap.records[-1]["agent"]) if snap.records else "none"
     where = f"last stage reached: {stage}, run {snap.status or 'not started'}"
-    if killed:
+    if killed in ("wall", "calls"):
         where = f"killed at the {killed} limit; {where}"
+    elif killed:
+        where = f"stopped: {killed}; {where}"
+    if dead(snap) and snap.artifacts.get(OUTCOME) is None:
+        return End("DEAD", f"no finisher outcome; the run {snap.status}: {snap.result}; {where}")
+    if killed == "child exited" and snap.artifacts.get(OUTCOME) is None:
+        return End("DEAD", f"no finisher outcome; the graph's process exited; {where}")
     approval = _json(snap.artifacts.get(APPROVAL))
     if approval is None:
         return End("NOT APPROVED", f"no approval reached the proposer; {where}")
@@ -455,7 +498,7 @@ def prepare(repo: Path, sha: str, work: Path) -> tuple[Path, Path]:
         ["git", "clone", "--quiet", "--no-local", str(repo), str(clone)],
         capture_output=True, text=True, encoding="utf-8",
     )  # fmt: skip
-    if r.returncode != 0 or _git(clone, "checkout", "-q", "-B", "live-run", sha).returncode:
+    if r.returncode != 0 or _git(clone, "checkout", "-q", "-B", BASE_BRANCH, sha).returncode:
         raise LiveRunRefused(f"couldn't clone {repo} at {sha}: {r.stderr.strip()}")
     if head(clone) != sha:
         raise LiveRunRefused(f"the clone is at {head(clone)}, not {sha}")
@@ -479,6 +522,43 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
+def child_env_with_graph(env: dict[str, str]) -> dict[str, str]:
+    """The child's environment with the vendored agentgraph from the trusted tree on its
+    path: `trusted_python` keeps only the trusted tree there, and agentgraph is not an
+    installed package (the first live run's child could not import it)."""
+    graph = str(TRUSTED / "graph")
+    return {**env, "PYTHONPATH": os.pathsep.join(p for p in (graph, env.get("PYTHONPATH")) if p)}
+
+
+REFUSED = 2  # the exit code when the driver refuses to start
+PREFLIGHT_SECONDS = 180.0
+
+
+def preflight(
+    child: Sequence[str], env: dict[str, str], evidence: Path, known: Sequence[str] = ()
+) -> dict[str, Any]:
+    """Run the child as the run would, with ``--doctor`` (see `live_child`): it starts no
+    run. Writes ``<evidence>/preflight.json``; its ``problems`` are why the run can't go,
+    the ``known`` ones the driver found first included, and a child that couldn't start."""
+    try:
+        r = subprocess.run(
+            [*child, "--doctor"], cwd=TRUSTED, env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=PREFLIGHT_SECONDS,
+        )  # fmt: skip
+        lines, rc, err = r.stdout.strip().splitlines(), r.returncode, r.stderr.strip()
+    except subprocess.TimeoutExpired:
+        lines, rc, err = [], None, f"no answer in {PREFLIGHT_SECONDS:.0f} s"
+    out = _json(lines[-1]) if lines else None
+    if out is None or not isinstance(out.get("problems"), list):
+        out = {"problems": [f"the child could not run its preflight (exit {rc}): {err[-800:]}"]}
+    elif rc != (1 if out["problems"] else 0):
+        out["problems"].append(f"the preflight exited {rc}: {err[-800:]}")
+    out["problems"] = [*known, *out["problems"]]
+    evidence.mkdir(parents=True, exist_ok=True)
+    (evidence / "preflight.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.seconds > LIMIT_SECONDS or args.calls > LIMIT_CALLS:
@@ -492,6 +572,12 @@ def main(argv: list[str] | None = None) -> int:
         "--agents", args.agents, "--calls", str(args.calls), "--seconds", str(args.seconds),
         *(["--allow-same-vendor"] if args.allow_same_vendor else []),
     )  # fmt: skip
+    env = child_env_with_graph(env)
+    case = CASES[args.case].problem(clone)
+    checked = preflight(child, env, evidence, [case] if case else [])
+    if checked["problems"]:
+        print("refused to start: " + "; ".join(checked["problems"]), file=sys.stderr)
+        return REFUSED
     stop = supervise(
         child,
         state=state,

@@ -92,6 +92,13 @@ FINISHER = """You write the run's final summary: what was tried, the gate result
 path and the code SHA. Never merge, deploy or push; a human does that."""
 
 
+def bound(max_calls: int) -> str:
+    return (
+        f"\n\nThis run is bound to at most {max_calls} agent calls: set [budget] max_calls to"
+        f" at most {max_calls}; the gate refuses a larger budget."
+    )
+
+
 def build(
     make: Callable[[str, str], Any],
     *,
@@ -102,7 +109,11 @@ def build(
     protected: tuple[str, ...] = PROTECTED,
     live_agents: bool = False,
     offline_runners: tuple[type, ...] = (),
+    max_calls: int | None = None,
 ) -> list[Node]:
+    """The experiment graph's nodes. ``max_calls`` is the run's own call bound (the live
+    run's driver passes its limit): the proposer is told it, and its gate refuses a
+    pre-registered budget above it."""
     root = Path(repo).resolve()
 
     def checked(agent: str, permission: str) -> Any:
@@ -129,8 +140,8 @@ def build(
         ),
         Node(
             "proposer",
-            ProposerGate(checked("proposer", "read-only"), e["proposer"], root),
-            PROPOSER,
+            ProposerGate(checked("proposer", "read-only"), e["proposer"], root, max_calls),
+            PROPOSER if max_calls is None else PROPOSER + bound(max_calls),
             e["proposer"],
             workdir=work,
         ),

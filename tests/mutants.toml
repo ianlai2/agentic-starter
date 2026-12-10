@@ -416,3 +416,45 @@ file = "experiment_graph/live_run.py"
 find = 'CONFIG = "configs/model.toml"  # the candidate'
 replace = 'CONFIG = "train.py"  # the candidate'
 test = "tests/graph/test_live_run.py::test_no_case_goal_names_a_protected_path"
+
+[[mutant]]
+name = "a stalled run with dead letters runs on to the wall clock"
+file = "experiment_graph/live_run.py"
+find = " or snap.status in ENDED or dead(snap):"
+replace = " or snap.status in ENDED:"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
+
+[[mutant]]
+name = "a graph process that exited is reported as not approved"
+file = "experiment_graph/live_run.py"
+find = '    if killed == "child exited" and snap.artifacts.get(OUTCOME) is None:'
+replace = "    if False:"
+test = "tests/graph/test_live_run.py::test_a_child_that_exited_is_dead_not_unapproved"
+
+[[mutant]]
+name = "the clone's branch is the change's name"
+file = "experiment_graph/live_run.py"
+find = 'BASE_BRANCH = "live-run-base"'
+replace = 'BASE_BRANCH = "live-run"'
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+
+[[mutant]]
+name = "the driver starts a run its preflight refused"
+file = "experiment_graph/live_run.py"
+find = '    if checked["problems"]:'
+replace = "    if False:"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+
+[[mutant]]
+name = "a clone without the case's file is run"
+file = "experiment_graph/live_run.py"
+find = "    case = CASES[args.case].problem(clone)"
+replace = "    case = None"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+
+[[mutant]]
+name = "a budget above the run's call bound goes to the human"
+file = "experiment_graph/gates.py"
+find = "            if self.max_calls is not None and (calls is None or calls > self.max_calls):"
+replace = "            if False:"
+test = "tests/graph/test_experiment_graph.py::test_the_proposer_gets_the_runs_call_bound"

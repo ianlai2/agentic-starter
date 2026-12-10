@@ -687,20 +687,28 @@ def _set_artifact(action: dict[str, Any], key: str, content: str) -> None:
 
 
 class ProposerGate(Gate):
-    """Pre-registration, and an approval only the human can give (design G4)."""
+    """Pre-registration, and an approval only the human can give (design G4). With
+    ``max_calls``, the run's own call bound: a budget above it is refused before the human
+    is asked (the first live run pre-registered 60 calls in a run bound to 12)."""
 
-    def __init__(self, inner: Any, edges: list[str], repo: Path):
+    def __init__(self, inner: Any, edges: list[str], repo: Path, max_calls: int | None = None):
         super().__init__(inner, edges)
-        self.repo = repo
+        self.repo, self.max_calls = repo, max_calls
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
         board = dict(inp.artifacts)
         written = next((a["content"] for a in action["artifacts"] if a["key"] == PREREG), None)
         if written is not None:
             try:
-                parse_preregistration(written)
+                calls = parse_preregistration(written).budget.max_calls
             except ValueError as err:
                 raise InvalidAction(str(err)) from None
+            if self.max_calls is not None and (calls is None or calls > self.max_calls):
+                said = "sets no max_calls" if calls is None else f"max_calls = {calls}"
+                raise InvalidAction(
+                    f"[budget] {said}, above the run's bound of {self.max_calls} agent calls:"
+                    f" set max_calls to at most {self.max_calls}"
+                )
         replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]
         codes = [m.group(1).lower() for m in map(APPROVE.match, replies) if m]
         current = board.get(PREREG)

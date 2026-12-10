@@ -256,6 +256,7 @@ def run_graph(
     during: Callable[..., Any] | None = None,
     timeout: float = 120,
     protected: tuple[str, ...] = gates.PROTECTED,
+    max_calls: int | None = None,
 ) -> Run:
     scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
     registry = Registry(tmp / "runs.db")
@@ -267,6 +268,7 @@ def run_graph(
         python=sys.executable,
         protected=protected,
         offline_runners=(Agent,),
+        max_calls=max_calls,
     )
     # allow_full: the job node runs the implementer's commit, which agentgraph counts as full.
     limits = Limits(
@@ -405,6 +407,33 @@ def proposing(text: str) -> Callable[..., dict[str, Any]]:
         return act(artifacts={"preregistration": text})
 
     return fn
+
+
+@pytest.mark.scenario("The proposer gets the run's call bound and can't pre-register above it")
+@pytest.mark.parametrize("budget", [5, 30])
+def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, budget: int) -> None:
+    """The first live run's pre-registration said `max_calls = 60` in a run bound to 12:
+    nothing told the proposer the bound, and no gate compared them. The bound is in the
+    proposer's instructions, and a budget above it is refused before the human is asked."""
+    project = copy_project(toy, tmp_path / "p")
+    seen: list[tuple[str, str]] = []
+    propose = proposing(with_budget(f"max_calls = {budget}"))
+
+    def proposer_that_reads(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        seen.append((inp.system, inp.retry_error))
+        return propose(inp, ctx)
+
+    during = _approve_when_asked() if budget <= 5 else None
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=proposer_that_reads), during, max_calls=5
+    )
+    assert seen and all("at most 5 agent calls" in system for system, _ in seen), seen
+    if budget <= 5:
+        assert run.artifact("approval") is not None
+    else:
+        assert _human_asks(run.orc, run.run_id) == []
+        assert run.artifact("approval") is None
+        assert any("max_calls = 30, above the run's bound of 5" in error for _, error in seen), seen
 
 
 def asks_for_rework(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:

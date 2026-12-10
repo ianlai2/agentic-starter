@@ -68,6 +68,18 @@ There is no `gate` or `outcome` artifact: the run never reached the verifier or 
 
 The human gate's review, with its three reservations, is in `control-attempt2/gate-review.md`.
 
+### Found after the run (task 10.4)
+
+- The proposer's "couldn't open `configs/model.toml`" was true: the run cloned the starter,
+  where the toy experiment is one folder down (`examples/toy-experiment/configs/model.toml`),
+  so the file the case's goal names was not in the clone. The proposer's workdir was the
+  clone's root and its read rule covers it. The driver now refuses a clone without the case's
+  file, before the run starts.
+- The `max_calls = 60` the proposer pre-registered was above the run's 12: nothing told it the
+  bound. The proposer is now told it, and its gate refuses a larger budget.
+- Each defect this run met is now refused by the driver's preflight, with the reason, and a
+  rehearsal test runs the driver's whole path with only the model stood in.
+
 ### Not verified
 
 - **The case results.** The leaky split and the below-threshold result were not run, so whether
