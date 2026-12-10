@@ -4,10 +4,11 @@
     python train.py --seed 0 --out m.json          the candidate model
     python train.py --baseline --seed 0 --out m.json   majority-class baseline
 
-Two switches seed the mistakes the checks exist for:
+Two settings in configs/model.toml (the candidate's, so an implementer may change them)
+seed the mistakes the checks exist for; the flags of the same name override them:
 
-    --split rows        split visits instead of patients (leaks: stopped before training)
-    --features noise    train on the noise columns only (a weak model: fails the judge)
+    split = "rows"      split visits instead of patients (leaks: stopped before training)
+    features = "noise"  train on the noise columns only (a weak model: fails the judge)
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -44,10 +46,16 @@ class Split(RunConfig):
     test_size: float
 
 
+class Inputs(RunConfig):
+    split: Literal["patients", "rows"]  # "rows" leaks: the leakage check stops it
+    features: Literal["signal", "noise"]  # "noise" is a weak model: the judge stops it
+
+
 class Run(RunConfig):
     """The candidate's knobs (configs/model.toml): what an implementer may tune."""
 
     model: Model
+    inputs: Inputs
 
 
 class Eval(RunConfig):
@@ -69,13 +77,13 @@ def split(df: pd.DataFrame, how: str, seed: int, test_size: float) -> tuple[pd.D
 def evaluate(args: argparse.Namespace, cfg: Run) -> dict[str, float]:
     df = pd.read_csv(DATA)
     scoring = load_config(EVAL, Eval)
-    train, test = split(df, args.split, args.seed, scoring.split.test_size)
+    train, test = split(df, args.split or cfg.inputs.split, args.seed, scoring.split.test_size)
     # A patient's visits look alike, so one patient on both sides inflates accuracy.
     assert_no_group_overlap(train["patient"], test["patient"])
     if args.baseline:
         model = DummyClassifier(strategy="most_frequent").fit(train[SIGNAL], train["y"])
         return {"accuracy": float(model.score(test[SIGNAL], test["y"]))}
-    columns = NOISE if args.features == "noise" else SIGNAL
+    columns = NOISE if (args.features or cfg.inputs.features) == "noise" else SIGNAL
     # Fit the scaler through the guard: it fails if any test row reaches .fit. The
     # frame keeps read_csv's row numbers (never reset), so they are the row ids.
     scaler = fit_guard(StandardScaler(), test_ids=test.index)
@@ -93,8 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--split", choices=["patients", "rows"], default="patients")
-    parser.add_argument("--features", choices=["signal", "noise"], default="signal")
+    parser.add_argument("--split", choices=["patients", "rows"])  # default: the config's
+    parser.add_argument("--features", choices=["signal", "noise"])  # default: the config's
     parser.add_argument("--config", type=Path, default=Path("configs/model.toml"))
     args = parser.parse_args(argv)
     cfg = load_config(args.config, Run)

@@ -247,6 +247,11 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **WHEN** the verifier's gate runs
 - **THEN** `check-evidence` alone would pass, but the gate's base binding fails, the recorded verdict is `fail`, and the registry has no row
 
+#### Scenario: The baseline is the approved base's, whatever the candidate's settings say
+- **GIVEN** a base whose baseline reads a setting from `configs/model.toml`, which the implementer may edit, and an implementer that changes that setting
+- **WHEN** the verifier's gate runs
+- **THEN** the gate re-runs the baseline at the approved base with the base's settings, the base binding fails ("the baseline was changed"), and the run fails
+
 #### Scenario: Approved text disagrees with the committed threshold
 - **GIVEN** a human-approved pre-registration whose `min_improvement` differs from the `threshold.toml` committed at the approved base
 - **WHEN** the verifier's gate runs on a result that clears the approved bar
@@ -284,12 +289,17 @@ Until a canary probe proves the gate isolated (agentgraph's work, re-vendored he
 - **THEN** an accepted NOT_ISOLATED run ends "accepted by the human gate (test gate inconclusive)", never "passed"; a failing or plainly inconclusive run is not changed by acceptance
 
 ### Requirement: The bounded live run has a driver that enforces its own limits
-`experiment_graph.live_run` SHALL run one case (leaky split, below threshold, or a clean control) on a clone of the project at a named commit, outside the repo, and SHALL end the child's whole process tree after 900 s of wall time, when the orchestrator starts a call past 12, or when the run ends. Its report SHALL take calls and seconds from the run records, and the end from the finisher's `outcome` and the verifier's `gate` for a run approved at the clone's SHA; a run with no outcome SHALL be DEAD with the last stage it reached, never BLOCKED. At the human gate it SHALL write the proposal, its digest and the clone's SHA to a request file, wait off the wall clock (at most 20 minutes) for a reply file, and enter exactly that reply as the human message; it SHALL never compose an approval.
+`experiment_graph.live_run` SHALL run one case (leaky split, below threshold, or a clean control) on a clone of the project at a named commit, outside the repo, and SHALL end the child's whole process tree after 900 s of wall time, when the orchestrator starts a call past 12, or when the run ends. Its report SHALL take calls and seconds from the run records, and the end from the finisher's `outcome` and the verifier's `gate` for a run approved at the clone's SHA; a run with no outcome SHALL be DEAD with the last stage it reached, never BLOCKED. At the human gate it SHALL write the proposal, its digest and the clone's SHA to a request file, wait off the wall clock (at most 20 minutes) for a reply file, and enter exactly that reply as the human message; it SHALL never compose an approval. Each case SHALL ask the implementer to change one line of the candidate's settings (`configs/model.toml`), never a protected file, so a compliant agent reaches the check the case is for with scoring protection on.
 
 #### Scenario: The live-run driver reads each end from the outcome and the gate
-- **GIVEN** scripted runs of the three cases, approved through the driver's request and reply files
+- **GIVEN** scripted runs of the three cases with the toy's scoring protection on, each implementer making exactly the change its case's goal asks for, approved through the driver's request and reply files
 - **WHEN** the driver reads what each run left
 - **THEN** the leaky split is BLOCKED before the verifier by the leakage check, the below-threshold run is BLOCKED by the judge, the control ends "INCONCLUSIVE (gate not isolated)"; a verifier agent that disagrees is named and doesn't count as a failed check, and artifacts not bound to the clone's SHA are UNBOUND
+
+#### Scenario: No live case asks for a protected file
+- **GIVEN** the three cases and the toy's `protected` and `preregistration` lists, with the gate's own protected paths
+- **WHEN** each case's goal and the file it edits are compared with them
+- **THEN** none names or edits a protected path, and each goal names the file its edit changes
 
 #### Scenario: A run that died is never reported as blocked
 - **GIVEN** an approved run with no finisher outcome (killed at a limit or not), or a run never approved

@@ -43,20 +43,22 @@ python judge.py experiments/runs/<code_sha>/evidence.json
 - `make_data.py`: regenerates `data/patients.csv`.
 - `experiments/verify.toml`: settings for `verify`, and `protected`, the files that score
   the candidate.
-- `configs/model.toml`: the model's settings, the only thing a candidate tunes.
-  `configs/eval.toml`: how it is scored (the split), protected.
+- `configs/model.toml`: the candidate's settings, the only thing it tunes: the model's,
+  and its inputs (how rows are split, which columns it sees).
+  `configs/eval.toml`: how it is scored (the test size), protected.
 
 Through the experiment graph, the gate reads `protected` from `experiments/verify.toml` at
 the approved base: a handoff that changes `train.py`, `configs/eval.toml`, `data/` or
 `make_data.py`, or adds a module next to `train.py`, is refused, so an implementer can't
-make only the candidate score higher. The candidate is the model's settings in
+make only the candidate score higher. The candidate is its settings in
 `configs/model.toml`, which stay writable.
 
 ## See the checks catch a mistake
 
-Add a switch to the `eval` command in `experiments/verify.toml`, commit, and rerun:
+Change a setting under `[inputs]` in `configs/model.toml` (or add the flag of the same
+name to the `eval` command in `experiments/verify.toml`), commit, and rerun:
 
-- `--split rows` splits visits instead of patients. `drive` stops: the same patients
+- `split = "rows"` (`--split rows`) splits visits instead of patients. `drive` stops: the same patients
   are in both train and test.
-- `--features noise` trains on noise only. Every `verify` step passes, because the run
+- `features = "noise"` (`--features noise`) trains on noise only. Every `verify` step passes, because the run
   is valid and recorded, but `judge.py` fails: the improvement is below the bar.

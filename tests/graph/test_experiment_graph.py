@@ -101,17 +101,20 @@ def _tune(workdir: Path) -> None:
     config.write_text(config.read_text().replace("C = 1.0", "C = 0.5"))
 
 
+def _setting(workdir: Path, old: str, new: str) -> None:
+    """Change one of the candidate's settings in configs/model.toml (writable by design)."""
+    config = workdir / "configs" / "model.toml"
+    text = config.read_text()
+    assert text.count(old) == 1, f"configs/model.toml no longer has `{old}`"
+    config.write_text(text.replace(old, new))
+
+
 def _weaken(workdir: Path) -> None:
-    train = workdir / "train.py"
-    train.write_text(train.read_text().replace('default="signal"', 'default="noise"'))
+    _setting(workdir, 'features = "signal"', 'features = "noise"')
 
 
 def _leak(workdir: Path) -> None:
-    train = workdir / "train.py"
-    text = train.read_text()
-    leaky = text.replace('default="patients"', 'default="rows"')
-    assert leaky != text, "train.py no longer has the split default this test flips"
-    train.write_text(leaky)
+    _setting(workdir, 'split = "patients"', 'split = "rows"')
 
 
 def _inflate_score(workdir: Path) -> None:
@@ -681,6 +684,31 @@ def test_baseline_and_data_are_the_approved_ones(
     assert says in gate["bound_to_base_output"], gate
     assert gate["result"] == "fail" and run.result.startswith("FAIL"), run.result
     assert run.registry.rows() == []
+
+
+@pytest.mark.scenario("The baseline is the approved base's, whatever the candidate's settings say")
+def test_a_settings_edit_that_would_move_the_baseline_is_refused(
+    toy: Project, tmp_path: Path
+) -> None:
+    """The implementer may edit configs/model.toml (the live cases do). Here the base's
+    baseline reads a setting from it, so the implementer's edit moves the baseline in its
+    own evidence; the gate re-runs the baseline at the approved base, with the base's
+    settings, and refuses the difference (steering, on PR 3's row 5 redesign)."""
+    project = copy_project(toy, tmp_path / "p")
+    train = project.root / "train.py"
+    text = train.read_text()
+    old = 'DummyClassifier(strategy="most_frequent")'
+    assert text.count(old) == 1, "train.py no longer has the baseline this test moves"
+    moved = (
+        'DummyClassifier(strategy="most_frequent" if cfg.model.C >= 1 else "constant", constant=1)'
+    )
+    train.write_text(text.replace(old, moved))
+    project.git("commit", "-qam", "the baseline reads a candidate setting")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())  # _tune: C to 0.5
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate.get("bound_to_base") == "fail", gate
+    assert "the baseline was changed" in gate["bound_to_base_output"], gate
+    assert gate["result"] == "fail" and run.result.startswith("FAIL"), run.result
 
 
 @pytest.mark.scenario("Approved text disagrees with the committed threshold")

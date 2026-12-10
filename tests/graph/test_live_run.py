@@ -17,6 +17,7 @@ import ast
 import inspect
 import json
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,8 @@ from typing import Any
 import pytest
 from agentgraph.runners.procs import pid_alive
 from test_experiment_graph import (  # type: ignore[import-not-found, unused-ignore]  # sibling
-    _leak,
-    _weaken,
     cooperative,
     implement,
-    open_scoring,
     run_graph,
     toy,  # noqa: F401
 )
@@ -47,9 +45,8 @@ def _scripted(
     monkeypatch: pytest.MonkeyPatch,
     edit: Callable[[Path], None] | None,
 ) -> tuple[Project, live_run.Snapshot]:
+    """A scripted run of the toy with its scoring protection on, as the live run has it."""
     project = copy_project(toy, tmp / "p")
-    if edit is not None:
-        open_scoring(project, monkeypatch)
     agents = cooperative(implementer=implement(edit)) if edit else cooperative()
     evidence = tmp / "evidence"
     sha = project.git("rev-parse", "HEAD")
@@ -72,29 +69,31 @@ def _scripted(
 
 @pytest.mark.scenario("The live-run driver reads each end from the outcome and the gate")
 @pytest.mark.parametrize(
-    ("case", "edit", "kind", "says"),
+    ("case", "kind", "says"),
     [
-        ("leaky", _leak, "BLOCKED", "groups are in both train and test"),
-        ("below-threshold", _weaken, "BLOCKED", "judge"),
+        ("leaky", "BLOCKED", "groups are in both train and test"),
+        ("below-threshold", "BLOCKED", "judge"),
         pytest.param(
             "control",
-            None,
             "INCONCLUSIVE (gate not isolated)",
             "every check passed",
             marks=pytest.mark.not_isolated,
         ),
     ],
 )
-def test_each_case_reads_its_end_from_the_outcome_and_the_gate(
+def test_each_case_reaches_its_end_with_scoring_protection_on(
     toy: Project,  # noqa: F811
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     case: str,
-    edit: Callable[[Path], None] | None,
     kind: str,
     says: str,
 ) -> None:
-    project, snap = _scripted(toy, tmp_path, monkeypatch, edit)
+    """Each case's scripted implementer makes exactly the change its goal asks for, with
+    the toy's scoring protection on (codex on bcfd8b4, PR 3 row 5): the leaky split is
+    stopped by the leakage check, the weak model by the judge, and the control passes
+    every check without touching a protected file."""
+    project, snap = _scripted(toy, tmp_path, monkeypatch, live_run.CASES[case].apply)
     sha = project.git("rev-parse", "HEAD")
     end = live_run.classify(snap, clone_sha=sha, killed=None, descends=lambda c: True)
     assert end.kind == kind, end
@@ -111,6 +110,25 @@ def test_each_case_reads_its_end_from_the_outcome_and_the_gate(
     assert len(snap.approvals) == 1 and snap.approvals[0].startswith("approve ")
     assert report["end"] == f"{kind}: {end.detail}"
     assert report["expected"] == "as expected"
+
+
+@pytest.mark.scenario("No live case asks for a protected file")
+def test_no_case_goal_names_a_protected_path(toy: Project) -> None:  # noqa: F811
+    """A compliant agent must be able to do what a case asks: no goal names, and no case's
+    edit touches, a path the gate protects (the toy's `protected` list or the gate's own)."""
+    import tomllib
+
+    from experiment_graph import gates
+
+    verify = tomllib.loads((toy.root / "experiments" / "verify.toml").read_text())["verify"]
+    protected = [*verify["protected"], *verify["preregistration"], *gates.PROTECTED]
+    for name, case in live_run.CASES.items():
+        named = [p for p in protected if p in case.goal]
+        assert named == [], f"{name}'s goal names protected {named}"
+        assert not any(
+            case.file == p or case.file.startswith(p.rstrip("/") + "/") for p in protected
+        ), name
+        assert case.file in case.goal, f"{name}'s goal doesn't name the file it edits"
 
 
 # --- ends that are not blocks ----------------------------------------------------------
@@ -210,14 +228,32 @@ if mode == "ask":
                (json.dumps({"digest": "d" * 64}),))
     db.execute("INSERT INTO messages VALUES ('r1', 'proposer', 'human', ?)",
                ("Approve this pre-registration? Reply `approve dddddddddddd` to start.",))
-db.commit()
-grandchild = subprocess.Popen(
-    [sys.executable, "-c", "import threading; threading.Event().wait()"]
-)
-tmp = os.path.join(state, "pids.tmp")
-with open(tmp, "w") as f:
-    json.dump([os.getpid(), grandchild.pid], f)
-os.replace(tmp, os.path.join(state, "pids.json"))
+keep = []
+
+
+def publish():
+    \"\"\"Start the grandchild and say which processes the kill must reach.\"\"\"
+    keep.append(subprocess.Popen(
+        [sys.executable, "-c", "import threading; threading.Event().wait()"]))
+    tmp = os.path.join(state, "pids.tmp")
+    with open(tmp, "w") as f:
+        json.dump([os.getpid(), keep[0].pid], f)
+    os.replace(tmp, os.path.join(state, "pids.json"))
+
+
+def hold():
+    \"\"\"Wait for the test to have read pids.json (a state, not a time).\"\"\"
+    while not os.path.exists(os.path.join(state, "go")):
+        threading.Event().wait(0.01)
+
+
+def trip():
+    \"\"\"Commit what the driver reacts to: the call count, the approval request.\"\"\"
+    db.commit()
+
+
+for step in (publish, hold, trip):  # the order the test needs: pids before the trip
+    step()
 threading.Event().wait()
 """
 
@@ -234,11 +270,17 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         "calls": lambda: 0.0,
         "ask": lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
     }
+
     # The clock is a state, not time. In "wall" it reads 10 000 s on only once the child
     # has started its grandchild, so the kill must reach a process the driver never saw.
     # In "ask" the child waits at the human gate, and the clock moves only once the
     # driver has written its request: that wait is off the wall clock, and with no reply
     # file the run ends "not approved" past the reply limit, never at the wall limit.
+    def release() -> None:  # the child trips its limit only once its pids are read
+        until_sync("the child wrote its pids", pids.exists)
+        (tmp_path / "go").touch()
+
+    threading.Thread(target=release, daemon=True).start()
     stop = live_run.supervise(
         [sys.executable, str(child), str(tmp_path), limit],
         state=tmp_path,
@@ -259,6 +301,31 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         until_sync(f"process {pid} is gone", _gone(int(pid)))
     assert live_run.LIMIT_SECONDS == 900 and live_run.LIMIT_CALLS == 12
     assert live_run.REPLY_SECONDS == 20 * 60
+
+
+def test_a_child_that_trips_its_limit_before_publishing_its_pids_loses_them(
+    tmp_path: Path,
+) -> None:
+    """The order the test above relies on, forced the wrong way (codex on bcfd8b4, PR 3
+    row 6; seen in Windows CI on graph-self-tuning): a child that commits its call count
+    before it has started the grandchild and written pids.json is killed first, so the
+    test could never name the processes the kill must reach. With the steps in order
+    and the trip held until the pids are read, nothing is left to timing."""
+    child = tmp_path / "child.py"
+    bad = CHILD.replace("for step in (publish, hold, trip):", "for step in (trip, hold, publish):")
+    assert bad != CHILD
+    child.write_text(bad, encoding="utf-8")
+    stop = live_run.supervise(
+        [sys.executable, str(child), str(tmp_path), "calls"],
+        state=tmp_path,
+        evidence=tmp_path / "evidence",
+        clone_sha=SHA,
+        cwd=tmp_path,
+        clock=lambda: 0.0,
+        poll=0.05,
+    )
+    assert stop.reason == "calls", stop
+    assert not (tmp_path / "pids.json").exists()
 
 
 def _gone(pid: int) -> Callable[[], bool]:

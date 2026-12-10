@@ -245,15 +245,17 @@ def test_a_loss_that_got_worse_fails_the_judge(tmp_path: Path) -> None:
 
 
 def test_the_scoring_path_is_declared_protected() -> None:
-    """The candidate's knobs are in configs/model.toml; everything that scores it is in
-    `protected`, which the experiment graph's gate requires (batch 5, item 2)."""
+    """The candidate's knobs (the model's settings, and how rows are split and which
+    columns it sees) are in configs/model.toml; everything that scores it, the test size
+    included, is in `protected`, which the experiment graph's gate requires (batch 5,
+    item 2). A leaky split choice is the leakage check's to stop, not protection's."""
     settings = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))
     protected = settings["verify"]["protected"]
     assert {"train.py", "configs/eval.toml", "data/"} <= set(protected), protected
     assert "configs/model.toml" not in protected
     model = tomllib.loads((EXAMPLE / "configs" / "model.toml").read_text(encoding="utf-8"))
     evals = tomllib.loads((EXAMPLE / "configs" / "eval.toml").read_text(encoding="utf-8"))
-    assert set(model) == {"model"} and set(evals) == {"split"}, (model, evals)
+    assert set(model) == {"model", "inputs"} and set(evals) == {"split"}, (model, evals)
 
 
 @pytest.mark.parametrize("text", ["{not json", ""])

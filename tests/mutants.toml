@@ -402,3 +402,17 @@ file = "experiment_graph/gates.py"
 find = '    return "blocked" if outcome.startswith("FAIL") else "dead"'
 replace = '    return "dead"'
 test = "tests/graph/test_run_ends.py::test_a_run_the_gate_blocked_ends_differently_from_one_that_died"
+
+[[mutant]]
+name = "the kill test's child trips its limit before publishing its pids"
+file = "tests/graph/test_live_run.py"
+find = "for step in (publish, hold, trip):  # the order the test needs: pids before the trip"
+replace = "for step in (trip, hold, publish):  # the order the test needs: pids before the trip"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit[calls]"
+
+[[mutant]]
+name = "a live case asks the implementer to edit a protected file"
+file = "experiment_graph/live_run.py"
+find = 'CONFIG = "configs/model.toml"  # the candidate'
+replace = 'CONFIG = "train.py"  # the candidate'
+test = "tests/graph/test_live_run.py::test_no_case_goal_names_a_protected_path"

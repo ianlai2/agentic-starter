@@ -161,4 +161,4 @@ jobs:
       - name: pytest (full suite on both; a skipped test fails the run)
         env:
           FAIL_ON_SKIP: "1"
-        run: pytest -rs
+        run: pytest -rs --durations=30  # the 30 slowest, to see where the time goes

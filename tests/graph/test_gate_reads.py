@@ -61,6 +61,7 @@ SOURCES = {
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
     "gates.protected_changes: git diff": "names that differ, base to handoff; no content",
     "gates.shadowing_additions: git diff": "names and modes the handoff adds; no content",
+    "live_run.Case.apply: read_text": "the tests' stand-in for the agent; no gate calls it",
     "live_run._git: process": "git itself on the repo or the driver's clone, fixed arguments",
     "live_run._ro: sqlite3.connect": "the run's databases, read-only, outside the clone",
     "live_run.prepare: process": "git clone of the commit the caller named",
