@@ -102,6 +102,7 @@ The first version of the audit missed the baseline case: it counted only files i
 - **Budget, codex round 2:** the 15 new budget tests against `972eaed`: `15 failed, 2 passed` (each of the 9 unenforceable budgets parsed; `max_calls = 0` invoked the implementer; `gpu_hours = 0` ran the job; `Registry` had no `take`). The lint `test_every_preregistration_field_is_applied` on the `972eaed` package: `['budget', 'max_calls', 'gpu_hours']` unread. Five mutants in `tests/mutants.toml` keep the budget's comparison, increment, verifier charge, job deadline and unknown-key check honest.
 - **bind, non-object baseline:** the new test against `972eaed`: `4 failed, 1 passed` (AttributeError on a list, string, number and boolean; a `per_seed` list was already reported).
 - GPU reservation (item 3, 2026-12-10): before `reserve`, `test_the_gpu_allowance_is_reserved_before_the_job_starts` failed with `assert 0.0 == 1.0 ± 1.0e-06` (the ledger held 0 hours while the job ran); after it, the two reservation tests and the gpu_hours tests passed (`5 passed`).
+- The mutant guard on item 3's first push: CI run 48512839047 failed `test_mutant_is_caught` for "the job ignores the approved gpu_hours" (`1 passed` with the mistake put back), and on PR 4 `test_every_mutant_still_matches_the_code` for four stale mutants (`stale mutant: see the test above`).
 
 ## Decisions made while user away
 
