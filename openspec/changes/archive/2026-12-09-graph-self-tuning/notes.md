@@ -56,11 +56,13 @@
 - Item 5 (2026-12-10): before the fix, the new end-to-end test's ledger for the run read `['approved', 'handoff', 'job', 'gate']` (no `end`); after it, the reward and isolation tests `23 passed`.
 - Plainly inconclusive end (10 Dec), the test before the fix: `AssertionError: ['approved', 'handoff', 'job', 'gate']` (no `end`); after: reward and isolation tests `25 passed`.
 - Codex rows 1 and 3 on PR 4 (10 Dec), the tests before the fixes: `AssertionError: assert {('A', 'a1'): (4, 0)} == {('A', 'a1'): (4, 4)}` (row 1); `AssertionError: assert True is False` where `True = sign('run0001', 'end')` (row 3); the ablation sweep, `assert () == ('run0001',)`.
+- After the re-vendor at agentgraph `56005bb`, `test_fixture_matches_a_real_graph_run` failed: `At index 5 diff: (verifier, ok, v-verifier, scripted, pass, pass) != (verifier, ok, v-verifier, scripted, inconclusive (gate not isolated), pass)`. agentgraph rewrites the verifier record of a gate not on its isolated list; the fixture now copies that with `FakeRun(recorded_gate=...)`.
 
 ## Spec gaps not closed
 
 - Codex's comment on PR 4, row 2: `registry._key` refuses a key inside a git work tree but can't establish that the candidate's code can't read the key; code that reads it can sign its own rows, a gate pass and an end marker included. Not fixed here: keeping the key from the candidate is part of the gate isolation that the owner decided on 10 Dec is agentgraph's work, and the docstring of `gates.isolation_problems` now names the ledger key among what the probe must prove unreadable (the function itself returns a fixed reason until the probe lands). Until then every run whose checks pass ends `inconclusive (gate not isolated)`, and rewards and ablation only propose changes behind a human gate.
 - A run whose stage failed to sign and whose process then restarts: the refusal of its end marker is kept in the registry object, not on disk, so a resumed process could end the run on its signed rows.
+- `metrics` counts a gate pass only where the verifier record says `pass`; at agentgraph `56005bb` every real run records `inconclusive (gate not isolated)`, so the gate pass rate of real runs is 0 until a gate is proven isolated. That is the intended reading (not isolated is not passed), but the report does not say why.
 
 ## Decisions made while user away
 

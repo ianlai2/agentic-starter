@@ -31,6 +31,10 @@ _ids = itertools.count(1)
 class FakeRun:
     implementer: tuple[str, str] = ("v-impl", "m-impl")  # vendor, model
     gate: str | None = "pass"  # the gate's result; None: the verifier was never reached
+    # The verifier record's gate_result when agentgraph rewrites it: at 56005bb no gate is
+    # on upstream's isolated list, so a real run's "pass" is recorded as
+    # "inconclusive (gate not isolated)". None: recorded as `gate`.
+    recorded_gate: str | None = None
     agent_verdict: str = "pass"  # what the verifier agent said
     finished: bool = True
     mean_improvement: float = 0.3
@@ -130,7 +134,11 @@ def write_runs(
                 call(
                     "verifier",
                     run.verifier_outcome,
-                    {"sha": "e" * 40, "gate_result": run.gate, "verdict": verdict},
+                    {
+                        "sha": "e" * 40,
+                        "gate_result": run.recorded_gate or run.gate,
+                        "verdict": verdict,
+                    },
                 )
             if run.finished:
                 call("finisher")

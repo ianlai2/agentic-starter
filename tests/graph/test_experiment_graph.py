@@ -1606,7 +1606,10 @@ def test_fixture_matches_a_real_graph_run(toy: Project, tmp_path: Path) -> None:
         return [tuple(r[f] for f in fields) for r in rows]
 
     fake_db = tmp_path / "fake.db"
-    (run_id,) = write_runs(fake_db, [FakeRun(implementer=("v-implementer", "scripted"))])
+    # No gate is on agentgraph's isolated list (56005bb), so it records the verifier's
+    # "pass" as "inconclusive (gate not isolated)" and the run waits for the human.
+    real = FakeRun(implementer=("v-implementer", "scripted"), recorded_gate=gates.NOT_ISOLATED)
+    (run_id,) = write_runs(fake_db, [real])
     with sqlite3.connect(fake_db) as db:
         db.row_factory = sqlite3.Row
         q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
