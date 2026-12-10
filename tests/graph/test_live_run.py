@@ -248,7 +248,7 @@ db.execute("INSERT INTO runs VALUES ('r1', ?, ?, ?)", (
 if mode == "quiet stall":  # approved, then nothing queued and nothing asked: it can't move
     db.execute("INSERT INTO artifacts VALUES ('r1', 'approval', ?)",
                (json.dumps({"digest": "d" * 64, "base": "a" * 40, "by": "human"}),))
-if mode == "ask":
+if mode in ("ask", "stalled"):  # "stalled": dead-lettered while a question is open
     db.execute("INSERT INTO artifacts VALUES ('r1', 'approval_request', ?)",
                (json.dumps({"digest": "d" * 64}),))
     db.execute("INSERT INTO messages VALUES ('r1', 'proposer', 'human', ?)",
@@ -294,7 +294,12 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         "wall": lambda: 10_000.0 if pids.exists() else 0.0,
         "calls": lambda: 0.0,
         "ask": lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
-        "stalled": lambda: 10_000.0 if live_run.read_run(tmp_path).status == "stalled" else 0.0,
+        # Past the wall once stalled, and past the reply wait too if the driver asks.
+        "stalled": lambda: (
+            10_000.0 * (1 + len(list(evidence.glob("request-*.md"))))
+            if live_run.read_run(tmp_path).status == "stalled"
+            else 0.0
+        ),
     }
     clocks["quiet stall"] = clocks["stalled"]
 
@@ -317,9 +322,10 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         clock=clocks[limit],
         poll=0.05,
     )
-    # A stalled run with no question open to the human ends the case at once, as dead with
-    # agentgraph's reason (dead letters or none): never at the wall clock, which reads past
-    # the limit here as soon as the run is stalled.
+    # A stalled run ends the case at once, as dead with agentgraph's reason, never at the
+    # wall clock, which reads past the limit here as soon as the run is stalled: with no
+    # question open ("quiet stall", no dead letters), or with dead letters even while a
+    # question is open ("stalled"), which the driver never puts to the human.
     ended = {"ask": "not approved", "stalled": None, "quiet stall": None}
     assert stop.reason == ended.get(limit, limit), stop
     if limit in ("stalled", "quiet stall"):
@@ -328,6 +334,7 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         )
         letters = "1 dead-lettered" if limit == "stalled" else "0 dead-lettered"
         assert end.kind == "DEAD" and letters in end.detail, end
+        assert not any(evidence.glob("request-*.md")), "a dead run's question went to the human"
     if limit == "ask":
         assert stop.seconds == 0.0, stop  # the wait for the reply is not wall time
         request = next(evidence.glob("request-*.md")).read_text()
@@ -508,12 +515,20 @@ def graph_left_off(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def graph_only(env: dict[str, str]) -> dict[str, str]:
+    """The driver before the kit was put on the child's path: agentgraph alone. The gate's
+    judge imports `ml_checks` in the graph's process; the tests have it on their own path."""
+    graph = str(live_run.TRUSTED / "graph")
+    return {**env, "PYTHONPATH": os.pathsep.join(p for p in (graph, env.get("PYTHONPATH")) if p)}
+
+
 @pytest.mark.scenario("The preflight refuses to start a run it can't finish, with the reason")
 @pytest.mark.parametrize(
     "defect, reason",
     [
         ("unprobed CLI", "is not one the probe covered"),
         ("child can't import agentgraph", "No module named 'agentgraph'"),
+        ("child can't import the kit", "No module named 'ml_checks'"),
         ("clone branch is the change's", "the implementer's worktree"),
         ("API key reaches the child", "ANTHROPIC_API_KEY"),
         ("repo is not the case's project", "configs/model.toml is not in the clone"),
@@ -546,6 +561,8 @@ def test_the_preflight_refuses_to_start_with_the_reason(
     with_graph = live_run.child_env_with_graph
     if defect == "child can't import agentgraph":
         monkeypatch.setattr(live_run, "child_env_with_graph", graph_left_off)
+    if defect == "child can't import the kit":  # stats-verdict's gate judges in-process
+        monkeypatch.setattr(live_run, "child_env_with_graph", graph_only)
     if defect == "clone branch is the change's":
         monkeypatch.setattr(live_run, "BASE_BRANCH", live_run.CHANGE)
     if defect == "API key reaches the child":

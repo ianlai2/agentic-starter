@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib
 import json
 import os
 import shutil
@@ -119,6 +120,10 @@ def dry_worktrees(repo: Path, scratch: Path) -> list[str]:
     return problems
 
 
+# The kit's modules the gates import in the graph's own process.
+KIT = ("ml_checks",)
+
+
 def doctor(args: argparse.Namespace) -> dict[str, Any]:
     """What the run would meet, and every reason it could not go (see the module doc)."""
     scratch = Path(args.state) / "preflight"
@@ -130,6 +135,11 @@ def doctor(args: argparse.Namespace) -> dict[str, Any]:
         if name in child_env():
             problems.append(f"{name} is in the environment agents get")
     out["child_env"], out["agent_env"] = sorted(os.environ), sorted(child_env())
+    for module in KIT:
+        try:
+            importlib.import_module(module)
+        except Exception as exc:
+            problems.append(f"the child can't import {module}, which the gates import: {exc}")
     try:
         nodes, limits, made = graph(args, Registry(scratch / "runs.db"))
     except Exception as exc:

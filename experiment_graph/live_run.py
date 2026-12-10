@@ -526,11 +526,13 @@ def parser() -> argparse.ArgumentParser:
 
 
 def child_env_with_graph(env: dict[str, str]) -> dict[str, str]:
-    """The child's environment with the vendored agentgraph from the trusted tree on its
-    path: `trusted_python` keeps only the trusted tree there, and agentgraph is not an
-    installed package (the first live run's child could not import it)."""
-    graph = str(TRUSTED / "graph")
-    return {**env, "PYTHONPATH": os.pathsep.join(p for p in (graph, env.get("PYTHONPATH")) if p)}
+    """The child's environment with the vendored agentgraph and the kit (`kits/ml`, where
+    the template keeps `ml_checks`) from the trusted tree on its path, as the tests have
+    them: `trusted_python` keeps only the trusted tree there, and neither is an installed
+    package (the first live run's child could not import agentgraph; on stats-verdict the
+    gate's judge imports `ml_checks` in the graph's process)."""
+    paths = (str(TRUSTED / "graph"), str(TRUSTED / "kits" / "ml"), env.get("PYTHONPATH"))
+    return {**env, "PYTHONPATH": os.pathsep.join(p for p in paths if p)}
 
 
 REFUSED = 2  # the exit code when the driver refuses to start

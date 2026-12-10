@@ -329,8 +329,8 @@ test = "tests/graph/test_isolation.py::test_the_run_end_state_is_never_passed_wi
 [[mutant]]
 name = "a run with no outcome reads as blocked"
 file = "experiment_graph/live_run.py"
-find = '        return End("DEAD", f"no finisher outcome{said}; {where}")'
-replace = '        return End("BLOCKED", f"no finisher outcome{said}; {where}")'
+find = '        return End("DEAD", f"no finisher outcome{said}{why}; {where}")'
+replace = '        return End("BLOCKED", f"no finisher outcome{said}{why}; {where}")'
 test = "tests/graph/test_live_run.py::test_a_run_that_died_is_never_reported_as_blocked"
 
 [[mutant]]
@@ -465,3 +465,17 @@ file = "experiment_graph/live_run.py"
 find = "            if snap.status == \"stalled\":  # nothing queued, nothing asked: it can't move"
 replace = "            if False:"
 test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
+
+[[mutant]]
+name = "the child's path leaves out the kit"
+file = "experiment_graph/live_run.py"
+find = '    paths = (str(TRUSTED / "graph"), str(TRUSTED / "kits" / "ml"), env.get("PYTHONPATH"))'
+replace = '    paths = (str(TRUSTED / "graph"), env.get("PYTHONPATH"))'
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in"
+
+[[mutant]]
+name = "the preflight doesn't check that the child can import the kit"
+file = "experiment_graph/live_child.py"
+find = 'KIT = ("ml_checks",)'
+replace = "KIT = ()"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
