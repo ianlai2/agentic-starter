@@ -59,7 +59,7 @@
 
 ## Spec gaps not closed
 
-- Codex's comment on PR 4, row 2: `registry._key` refuses a key inside a git work tree but can't establish that the candidate's code can't read the key; code that reads it can sign its own rows, a gate pass and an end marker included. Not fixed here: keeping the key from the candidate is part of the gate isolation that the owner decided on 10 Dec is agentgraph's work, and `gates.isolation_problems` now lists the ledger key among what its probe must prove unreadable. Until then every run whose checks pass ends `inconclusive (gate not isolated)`, and rewards and ablation only propose changes behind a human gate.
+- Codex's comment on PR 4, row 2: `registry._key` refuses a key inside a git work tree but can't establish that the candidate's code can't read the key; code that reads it can sign its own rows, a gate pass and an end marker included. Not fixed here: keeping the key from the candidate is part of the gate isolation that the owner decided on 10 Dec is agentgraph's work, and the docstring of `gates.isolation_problems` now names the ledger key among what the probe must prove unreadable (the function itself returns a fixed reason until the probe lands). Until then every run whose checks pass ends `inconclusive (gate not isolated)`, and rewards and ablation only propose changes behind a human gate.
 - A run whose stage failed to sign and whose process then restarts: the refusal of its end marker is kept in the registry object, not on disk, so a resumed process could end the run on its signed rows.
 
 ## Decisions made while user away
