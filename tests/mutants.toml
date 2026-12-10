@@ -806,3 +806,24 @@ file = "experiment_graph/gates.py"
 find = '        replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]'
 replace = '        replies = [m["content"] for m in inp.inbox]'
 test = "tests/graph/test_bind.py::test_the_right_code_from_another_agent_approves_nothing"
+
+[[mutant]]
+name = "rewards iterate the unsigned routing table (codex PR 4 row 1)"
+file = "experiment_graph/routing.py"
+find = "    for events in signed.values():\n        plan = signed_plan(events)"
+replace = "    for events in [signed.get(p.run_id, []) for p in planned_runs(connect(runs_db, require_records=False)) or []]:\n        plan = signed_plan(events)"
+test = "tests/graph/test_reward_integrity.py::test_deleting_routing_rows_hides_no_signed_failure"
+
+[[mutant]]
+name = "ablation drops a signed run with no routing row (codex PR 4 row 1 sweep)"
+file = "experiment_graph/ablate.py"
+find = "        if run_id not in listed and signed_plan(events) is not None"
+replace = "        if False"
+test = "tests/graph/test_ablate.py::test_a_signed_run_missing_from_the_routing_table_is_reported"
+
+[[mutant]]
+name = "an end marker closes a run whose stage failed to sign (codex PR 4 row 3)"
+file = "experiment_graph/registry.py"
+find = "        if event == \"end\" and run_id in self._unsigned:"
+replace = "        if False:"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_keeps_an_old_pass_from_counting"

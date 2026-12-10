@@ -84,7 +84,7 @@ class Stratum:
 class Comparison:
     strata: tuple[Stratum, ...]  # by arm, then implementer
     unpaired: dict[str, int]  # ablation runs per arm with no normal run of the same seed
-    mismatched: tuple[str, ...]  # runs whose signed arm isn't their planned arm
+    mismatched: tuple[str, ...]  # signed arm or plan isn't the routing table's, or no row
 
     def arms(self) -> list[str]:
         return sorted({s.arm for s in self.strata} | set(self.unpaired))
@@ -147,7 +147,13 @@ def compare(runs_db: Path, key_file: Path) -> Comparison:
     except RoutingError as err:
         raise AblationError(str(err)) from err
 
-    mismatched: list[str] = []
+    # The runs come from the signed plans as well as the routing table: a run the ledger
+    # planned whose unsigned routing rows are gone is reported, never silently dropped.
+    listed = {p.run_id for p in planned}
+    mismatched: list[str] = [
+        run_id for run_id, events in signed.items()
+        if run_id not in listed and signed_plan(events) is not None
+    ]  # fmt: skip
     normal: dict[tuple[int, tuple[str, str]], list[Planned]] = {}
     ablated: list[Planned] = []
     for p in planned:

@@ -96,6 +96,41 @@ def test_credit_follows_the_signed_plan_not_the_routing_table(tmp_path: Path) ->
     assert routing.rewards(db, key_file(tmp_path)) == {("A", "a1"): (1, 0)}
 
 
+@pytest.mark.scenario("Deleting routing rows hides no signed failure")
+def test_deleting_routing_rows_hides_no_signed_failure(tmp_path: Path) -> None:
+    """PR 4 row 1: rewards iterate the plans the ledger signed, so deleting the unsigned
+    routing rows of the failed runs leaves their signed failures counted."""
+    db = tmp_path / "runs.db"
+    ids = write_planned(
+        db, [FakeRun(implementer=("A", "a1"), gate=g) for g in ["pass"] * 4 + ["fail"] * 4]
+    )
+    with sqlite3.connect(db) as con:
+        con.executemany("DELETE FROM routing WHERE run_id = ?", [(i,) for i in ids[4:]])
+    con.close()
+    assert routing.rewards(db, key_file(tmp_path)) == {("A", "a1"): (4, 4)}
+
+
+@pytest.mark.scenario("A stage that failed to sign keeps the run from ending")
+def test_a_failed_stage_sign_keeps_an_old_pass_from_counting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 4 row 3: after a gate pass, a rework's failing job can't be written to the
+    ledger; the finisher's end marker must not then close the run on the old pass."""
+    db = tmp_path / "runs.db"
+    (run_id,) = write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass", ended=False)])
+    reg = Registry(db, key_file=key_file(tmp_path))
+    real = sqlite3.connect
+
+    def locked(*args: object, **kwargs: object) -> sqlite3.Connection:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sqlite3, "connect", locked)
+    assert reg.sign(run_id, "job", result="fail", reason="rework broke it") is False
+    monkeypatch.setattr(sqlite3, "connect", real)
+    assert reg.sign(run_id, "end") is False  # refused: a stage of this run went unsigned
+    assert routing.rewards(db, key_file(tmp_path)) == {}  # counts neither way
+
+
 def test_a_run_without_a_signed_plan_earns_nothing(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass")])

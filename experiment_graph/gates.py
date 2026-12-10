@@ -1550,7 +1550,8 @@ NOT_ISOLATED = "inconclusive (gate not isolated)"
 def isolation_problems(repo: Path) -> list[str]:
     """Why this gate can't be trusted to pass or fail (checklist item 34): empty only when
     a canary probe proves the candidate's code can't write the trusted tree, registry,
-    evidence or scoring code, has no user credentials and no network. That probe is
+    evidence or scoring code, can't read the ledger key, has no user credentials and no
+    network. That probe is
     agentgraph's work (the owner, 10 Dec); until it lands and is re-vendored here, there
     is always a reason. Tests stand in a probe (tests/graph/conftest.py); product code
     never replaces this function (`test_nothing_outside_the_tests_replaces_the_isolation_probe`)."""

@@ -155,6 +155,7 @@ class Registry:
         self._key = _key(Path(key_file)) if key_file is not None else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._unsigned: set[str] = set()  # runs with a stage row that couldn't be signed
         with self._connect() as db:
             db.executescript(SCHEMA)
 
@@ -180,10 +181,21 @@ class Registry:
         """Append one signed ledger row; True once it is written.
 
         Without a key it signs nothing. It never raises into a gate: a row that can't be
-        written is a stage with no signed outcome, which never counts as a pass.
+        written is a stage with no signed outcome. Once one of a run's rows couldn't be
+        signed, its ``end`` marker is refused too, so the run never ends and counts
+        neither way: an earlier pass can't stand for a later stage that went unsigned.
         """
         if self._key is None or not run_id:
             return False
+        if event == "end" and run_id in self._unsigned:
+            return False
+        if not self._write(run_id, event, detail):
+            self._unsigned.add(run_id)
+            return False
+        return True
+
+    def _write(self, run_id: str, event: str, detail: dict[str, Any]) -> bool:
+        assert self._key is not None
         try:
             body = json.dumps(detail, sort_keys=True, separators=(",", ":"), allow_nan=False)
         except (TypeError, ValueError):

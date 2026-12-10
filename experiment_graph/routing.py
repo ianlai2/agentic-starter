@@ -305,14 +305,15 @@ def signed_arm(events: list[Signed]) -> str | None:
 
 
 def rewards(runs_db: Path, key_file: Path) -> dict[tuple[str, str], tuple[int, int]]:
-    """(passes, failures) per implementer (vendor, model), over the normal runs routing
-    planned, from signed ledger rows only (`outcome`).
+    """(passes, failures) per implementer (vendor, model), over the normal runs the ledger
+    signed a plan for, from signed ledger rows only (`outcome`).
 
-    The implementer is the one the plan chose, not what a runner reported. Ablation runs
-    are left out, and so is a run whose signed arm isn't its planned arm. No history yet
-    (no file, no routing table) gives no rewards rather than an error; an unreadable
-    file, or a ledger that fails its integrity check, is an error. A registry inside a
-    git work tree is refused (`outside_work_trees`).
+    The runs, and each run's implementer, come from the signed plan, never from the
+    unsigned routing table: deleting or editing its rows moves no credit and hides no
+    failure. Ablation runs are left out, and so is a run whose signed arm isn't its
+    planned arm. No history yet (no file) gives no rewards rather than an error; an
+    unreadable file, or a ledger that fails its integrity check, is an error. A registry
+    inside a git work tree is refused (`outside_work_trees`).
     """
     outside_work_trees(runs_db)
     if not runs_db.exists():
@@ -322,18 +323,17 @@ def rewards(runs_db: Path, key_file: Path) -> dict[tuple[str, str], tuple[int, i
     except MetricsError as err:
         raise RoutingError(str(err)) from err
     try:
-        planned = planned_runs(db)
+        planned_runs(db)  # a routing table that plans a run twice is refused
     except MetricsError as err:
         raise RoutingError(str(err)) from err
     finally:
         db.close()
     signed = signed_runs(runs_db, key_file)
     out: dict[tuple[str, str], tuple[int, int]] = {}
-    for run in planned or []:
-        events = signed.get(run.run_id, [])
+    for events in signed.values():
         plan = signed_plan(events)
         if plan is None or plan.get("arm") or signed_arm(events) not in (None, ""):
-            continue  # no signed plan, or an ablation run: the routing table isn't signed
+            continue  # no signed plan, or an ablation run
         result = outcome(events)
         if result is None:
             continue

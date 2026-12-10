@@ -28,6 +28,8 @@
 - [wrong-command] Item 3's first push (CI run 48512845473): four mutants in `tests/mutants.toml` went stale when `outcome`, `rewards` and `ablate` were rewritten, and I had run only the touched tests → the four now target the new code (the arm and plan check in `rewards`, the approved-but-never-handed-off rule, the inconclusive gate, the signed-arm check in `ablate`) and fail their tests; the full mutant run passes before each push.
 - [gate-trusts-agent] Item 5 (2026-12-10): with experiment-graph's isolation rule (the owner decided on 10 Dec that a gate not proven isolated is inconclusive), a run whose checks all passed ended on the finisher's undecided path without signing its end marker, so it stayed open for any later row to decide → the finisher signs the end there too; the signed gate row `inconclusive (gate not isolated)` is not decisive, so the run earns its implementer nothing either way (`tests/graph/test_reward_integrity.py::test_a_run_whose_gate_is_not_isolated_earns_nothing_and_is_ended`).
 - [missing-test] Restacking codex's row 5 on PR 3 added a plainly inconclusive finisher path that returned without signing the run's end, so such a run stayed open for a later row to decide → it signs the end marker like the NOT_ISOLATED path (`tests/graph/test_reward_integrity.py::test_a_plainly_inconclusive_run_earns_nothing_and_is_ended`).
+- [gate-trusts-agent] Codex's comment on PR 4, row 1: `routing.rewards` iterated the unsigned routing table and then looked up each run's signed rows, so deleting the routing rows of the failed runs (4 passes, 4 fails) made the rewards (4, 0) → rewards iterate the plans the ledger signed; the routing table is only checked for a run planned twice (`test_deleting_routing_rows_hides_no_signed_failure`). The sweep found the same in `ablate.compare`, which now reports a signed run with no routing row as mismatched (`test_a_signed_run_missing_from_the_routing_table_is_reported`).
+- [gate-trusts-agent] Codex's comment on PR 4, row 3: `Registry.sign` swallowed a failed write, and the finisher's end marker counted only the rows that existed, so a run with a signed gate pass whose rework's failing job couldn't be written still ended on the old pass → once a stage row of a run fails to sign, the registry refuses that run's end marker, so the run counts neither way (`test_a_failed_stage_sign_keeps_an_old_pass_from_counting`).
 
 ## Proofs that checks fail
 
@@ -53,6 +55,12 @@
 - Reward integrity (item 3, 2026-12-10): `tests/graph/test_reward_integrity.py` written first, red with `9 failed in 0.16s` (each of the nine rows above); green after the fixes with the routing, ablation and meta tests: `148 passed`.
 - Item 5 (2026-12-10): before the fix, the new end-to-end test's ledger for the run read `['approved', 'handoff', 'job', 'gate']` (no `end`); after it, the reward and isolation tests `23 passed`.
 - Plainly inconclusive end (10 Dec), the test before the fix: `AssertionError: ['approved', 'handoff', 'job', 'gate']` (no `end`); after: reward and isolation tests `25 passed`.
+- Codex rows 1 and 3 on PR 4 (10 Dec), the tests before the fixes: `AssertionError: assert {('A', 'a1'): (4, 0)} == {('A', 'a1'): (4, 4)}` (row 1); `AssertionError: assert True is False` where `True = sign('run0001', 'end')` (row 3); the ablation sweep, `assert () == ('run0001',)`.
+
+## Spec gaps not closed
+
+- Codex's comment on PR 4, row 2: `registry._key` refuses a key inside a git work tree but can't establish that the candidate's code can't read the key; code that reads it can sign its own rows, a gate pass and an end marker included. Not fixed here: keeping the key from the candidate is part of the gate isolation that the owner decided on 10 Dec is agentgraph's work, and `gates.isolation_problems` now lists the ledger key among what its probe must prove unreadable. Until then every run whose checks pass ends `inconclusive (gate not isolated)`, and rewards and ablation only propose changes behind a human gate.
+- A run whose stage failed to sign and whose process then restarts: the refusal of its end marker is kept in the registry object, not on disk, so a resumed process could end the run on its signed rows.
 
 ## Decisions made while user away
 
@@ -115,3 +123,8 @@
 - Done: the codex rows on PR 4 (task 6.8).
 - Next: steering's item 4 (statistics).
 - Watch out: the job node still bypasses upstream's `JobRunner`; that waits for the re-vendor. A registry writer can still delete a whole run (plan, rows and end) — that run then counts for nobody, which loses data but cannot move credit.
+
+## 2026-12-10 — Claude Code (agentic-starter cloud session), codex rows 1-3 on PR 4
+- Done: rewards and ablation take their runs from the signed plans (row 1); a failed stage sign refuses the run's end marker (row 3); row 2 is under "Spec gaps not closed".
+- Next: steering's 2d (PR 5 rows 1-4).
+- Watch out: the end refusal lives in the `Registry` object; the graph shares one per run.

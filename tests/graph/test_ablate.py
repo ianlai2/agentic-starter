@@ -135,6 +135,20 @@ def test_a_run_whose_signed_arm_isnt_its_plan_is_left_out(tmp_path: Path) -> Non
     assert len(c.mismatched) == 1 and c.strata == () and c.unpaired == {}
 
 
+@pytest.mark.scenario("Deleting routing rows hides no signed failure")
+def test_a_signed_run_missing_from_the_routing_table_is_reported(tmp_path: Path) -> None:
+    """Sweep of PR 4 row 1: the runs come from the signed plans, so a normal run whose
+    unsigned routing rows were deleted is reported as mismatched, not silently dropped."""
+    db = tmp_path / "runs.db"
+    (normal,) = write_planned(db, [FakeRun(implementer=A, gate="fail")])
+    write_planned(db, [FakeRun(implementer=A)], arm="no-skill-x")
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM routing WHERE run_id = ?", (normal,))
+    con.close()
+    c = compare(db)
+    assert c.mismatched == (normal,) and c.strata == ()
+
+
 def test_stage_rules_decide_counted_pairs(tmp_path: Path) -> None:
     """A pair counts only when both runs count by routing.outcome (signed rows)."""
     db = tmp_path / "runs.db"

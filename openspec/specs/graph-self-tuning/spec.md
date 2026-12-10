@@ -75,6 +75,16 @@ Routing rewards and ablation SHALL take each run's implementer, arm and seed fro
 - **WHEN** rewards are computed
 - **THEN** the credit goes to the implementer the ledger signed
 
+#### Scenario: Deleting routing rows hides no signed failure
+- **GIVEN** four signed passes and four signed failures of one implementer, and the unsigned routing rows of the four failed runs deleted
+- **WHEN** rewards are computed, or ablation pairs runs
+- **THEN** rewards still count the four failures, because the runs come from the signed plans; ablation reports a signed run with no routing row as mismatched instead of dropping it
+
+#### Scenario: A stage that failed to sign keeps the run from ending
+- **GIVEN** a run with a signed gate pass, whose later stage row (a rework's failing job) could not be written to the ledger
+- **WHEN** the finisher signs the end marker
+- **THEN** the registry refuses the end marker, so the run never ends and counts neither way, and the old pass earns nothing
+
 #### Scenario: One plan per run, even from two connections
 - **GIVEN** a run with a recorded plan
 - **WHEN** a second plan row for it is inserted directly

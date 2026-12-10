@@ -78,7 +78,7 @@ SOURCES = {
     "metrics.connect: sqlite3.connect": "the registry, read-only; for a reward, routing and"
     " ablate first refuse one inside a work tree (outside_work_trees)",
     "reflect._connect: sqlite3.connect": "the registry, read-only; reflect only proposes",
-    "registry.Registry.sign: sqlite3.connect": "appends HMAC-signed ledger rows; the key is"
+    "registry.Registry._write: sqlite3.connect": "appends HMAC-signed ledger rows; the key is"
     " refused inside a work tree",
     "registry._key: read_bytes": "the ledger key, refused inside any git work tree",
     "registry.read_ledger: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
