@@ -15,6 +15,11 @@ Each check in `ml_checks` SHALL have a self-test in the template that seeds the 
 - **THEN** it includes at least one test that expects that check to fail on a seeded mistake
 - **AND** a meta-test fails if any public check has no such test
 
+#### Scenario: A check named but not called where it should fail
+- **GIVEN** a test marked as proving a check, which inside `pytest.raises` only assigns, passes or reads the check instead of calling it
+- **WHEN** the meta-test scans it
+- **THEN** it reports the marker as hollow, and the check doesn't count as proven
+
 ### Requirement: Checks fail closed
 A check SHALL raise `CheckFailed` on input it cannot judge: a NaN or infinite metric, an empty train or test set, a missing group id or time, a guard that was never fitted, or a determinism check with fewer than two runs. A meta-test SHALL fail if a public check has neither a fail-closed case nor a stated reason why it has none. Every public check, and every parser or validator in `verify`, `governance` and `corrections`, SHALL fail on empty input and on unparseable input, and a meta-test SHALL require a case of each kind (or a stated reason) for each of them.
 
@@ -46,6 +51,11 @@ The kit SHALL detect train/test leakage by row overlap (exact or by key columns)
 - **WHEN** the fit guard checks the fit
 - **THEN** it fails and lists the test row ids that were passed to `.fit`
 
+#### Scenario: Ids that do not cover the rows fitted
+- **GIVEN** a fit guard, and a `fit` on the full dataset with `ids=` empty or shorter than the data
+- **WHEN** the guard records the fit
+- **THEN** it refuses, asking for one id per row, and the guard still counts as never fitted
+
 #### Scenario: Patient appears in train and test
 - **GIVEN** a grouped split where one group id is in both train and test
 - **WHEN** the group-overlap check runs
@@ -63,6 +73,11 @@ The kit SHALL provide helpers for pandera data schemas, jaxtyping+beartype tenso
 - **GIVEN** a run config with `learnig_rate` instead of `learning_rate`
 - **WHEN** it is loaded through the kit's config base class
 - **THEN** loading fails and names the unknown key
+
+#### Scenario: An empty config for a class with every field defaulted
+- **GIVEN** a config class whose fields all have defaults, and an empty TOML or JSON file (or an empty dict)
+- **WHEN** it is loaded through the kit's config base class
+- **THEN** loading fails and says the config is empty
 
 ### Requirement: Regression, determinism and smoke checks
 The kit SHALL provide a golden-metric test helper (fails when a metric drifts beyond a stated tolerance from a recorded value), a determinism helper (fails when two runs with the same seed give different outputs), and a smoke-run target that runs the project's training entry point on a tiny budget.

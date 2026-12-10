@@ -29,7 +29,10 @@ import corrections
 TABLE_HEADING = "## Rule → enforcement"
 CODE = re.compile(r"`([^`]+)`")
 SCENARIO = re.compile(r"^#{2,6}\s*Scenario:\s*(.+?)\s*$", re.M)
-PY_MARKER = re.compile(r"""^\s*@pytest\.mark\.scenario\(\s*["']([^"']+)["']\s*\)""", re.M)
+# A name ends only at the quote that opened it, so "the gate's check" is one name.
+PY_MARKER = re.compile(
+    r"""^\s*@pytest\.mark\.scenario\(\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*\)""", re.M
+)
 CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
@@ -219,7 +222,7 @@ def _spec_files(root: Path, include_unfinished: bool) -> list[Path]:
 def _markers(root: Path) -> set[str]:
     found: set[str] = set()
     for path in sorted((root / "tests").glob("**/*.py")):
-        found |= set(PY_MARKER.findall(path.read_text(encoding="utf-8")))
+        found |= {a or b for a, b in PY_MARKER.findall(path.read_text(encoding="utf-8"))}
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         found |= set(CI_MARKER.findall(path.read_text(encoding="utf-8")))
     return found

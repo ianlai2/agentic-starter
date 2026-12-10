@@ -169,9 +169,28 @@ _RESET_HINT = (
 )
 
 
+def _n_rows(X: Any) -> int | None:
+    """How many rows X has: its first dimension, or None if it doesn't say."""
+    shape = getattr(X, "shape", None)
+    if shape:
+        return int(shape[0])
+    try:
+        return len(X)
+    except TypeError:
+        return None
+
+
 def _row_ids(X: Any, ids: Iterable[Any] | None) -> set[Any]:
     if ids is not None:
-        return set(np.asarray(list(ids)).tolist())
+        given = list(ids)
+        rows = _n_rows(X)
+        if rows is None or len(given) != rows:
+            raise ValueError(
+                f"fit_guard: ids= must give one id per row of X ({len(given)} ids for"
+                f" {'an input of unknown length' if rows is None else f'{rows} rows'}),"
+                " or the guard can't see which rows were fitted"
+            )
+        return set(np.asarray(given).tolist())
     index = getattr(X, "index", None)
     if index is None:
         raise ValueError(

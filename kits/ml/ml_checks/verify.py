@@ -402,6 +402,22 @@ def doctor(root: Path) -> list[str]:
     return problems
 
 
+def _runs_root(root: Path) -> Path:
+    """`experiments/runs`, refused if it or a folder above it inside the repository is a
+    link: drive and evidence would otherwise write their files wherever it points."""
+    path = root
+    for part in Path(RUNS_DIR).parts:
+        path = path / part
+        if path.is_symlink() or (
+            path.exists() and not path.resolve().is_relative_to(root.resolve())
+        ):
+            raise VerifyError(
+                f"{path.relative_to(root).as_posix()} links outside the repository, so run"
+                f" files would be written there: make {RUNS_DIR} a real folder"
+            )
+    return path
+
+
 def launch(root: Path) -> str:
     settings = load_settings(root)
     return _run(root, settings.smoke, settings.launch_timeout, "smoke run").stdout
@@ -424,13 +440,14 @@ def _seed_metrics(root: Path, command: str, seed: int, out: Path, timeout: float
 
 
 def drive(root: Path) -> Path:
+    runs = _runs_root(root)
     settings = load_settings(root)
     _require_seeds(settings)
     dirty = _dirty_outside_runs(root)
     if dirty:
         raise VerifyError(f"uncommitted changes outside {RUNS_DIR}/: {dirty[:10]}; commit or stash")
     code_sha = _head(root)
-    run_dir = root / RUNS_DIR / code_sha
+    run_dir = runs / code_sha
     # Hash the data before the runs, so evidence can prove the runs saw this data.
     record: dict[str, Any] = {
         "code_sha": code_sha,
@@ -470,6 +487,7 @@ def _latest_drive(root: Path) -> dict[str, Any]:
 
 
 def evidence(root: Path) -> Path:
+    runs = _runs_root(root)
     settings = load_settings(root)
     record = _latest_drive(root)
     bad = _non_finite(record["per_seed"], "metric") + _non_finite(
@@ -508,7 +526,7 @@ def evidence(root: Path) -> Path:
     problems = validate_evidence(data)
     if problems:
         raise VerifyError("evidence is incomplete: " + "; ".join(problems))
-    path = root / RUNS_DIR / code_sha / "evidence.json"
+    path = runs / code_sha / "evidence.json"
     path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
@@ -693,11 +711,15 @@ def _git_ok(root: Path, *args: str) -> bool:
     return subprocess.run(["git", *args], cwd=root, capture_output=True).returncode == 0
 
 
-def _require_preregistered_first(root: Path, code_sha: str, files: list[str]) -> None:
-    """The pre-registration must be committed in an earlier commit than the code that ran.
+def _require_preregistered_first(
+    root: Path, code_sha: str, files: list[str], metrics: set[str] | None = None
+) -> None:
+    """The pre-registration must be committed in an earlier commit than the code that ran,
+    say something there, and name at least one of the evidence's `metrics`.
 
     Changes after code_sha are refused by the changed-since check. What this can't see:
-    results looked at before the pre-registration was committed, but never committed.
+    results looked at before the pre-registration was committed, but never committed;
+    and whether its text fixes a threshold (the kit doesn't parse its format).
     """
     if not files:
         raise VerifyError(
@@ -710,6 +732,20 @@ def _require_preregistered_first(root: Path, code_sha: str, files: list[str]) ->
             f"pre-registration {missing} is not in commit {code_sha[:12]}, which produced the "
             "results: a threshold written after the runs isn't pre-registered. Commit the "
             "pre-registration first, then run on fresh seeds"
+        )
+    texts = {f: _git(root, "show", f"{code_sha}:{f}") for f in files}
+    empty = [f for f, text in texts.items() if not text.strip()]
+    if empty:
+        raise VerifyError(
+            f"pre-registration {empty} is empty at {code_sha[:12]}: an empty file fixes"
+            " nothing. Write the metric and threshold, commit, then run on fresh seeds"
+        )
+    joined = "\n".join(texts.values())
+    if metrics and not any(re.search(rf"\b{re.escape(m)}\b", joined) for m in metrics):
+        raise VerifyError(
+            f"pre-registration {files} names none of the metrics the evidence reports"
+            f" ({sorted(metrics)}), so it didn't fix what is compared. Name the metric and"
+            " its threshold, commit, then run on fresh seeds"
         )
     last = _git(root, "log", "-1", "--format=%H", code_sha, "--", *files)
     if last == code_sha:
@@ -750,7 +786,9 @@ def check_evidence(root: Path, path: Path, *, skip_data_hash: bool = False) -> d
         )
     _require_seed_files_match(path.parent, data)
     _require_unedited_since_commit(root, path)
-    _require_preregistered_first(root, data["code_sha"], load_settings(root).preregistration)
+    metrics = {m for seed in data["metrics"]["per_seed"].values() for m in seed}
+    prereg = load_settings(root).preregistration
+    _require_preregistered_first(root, data["code_sha"], prereg, metrics)
     changed = _changed_since(root, data["code_sha"]) + _dirty_outside_runs(root)
     if changed:
         raise VerifyError(
@@ -821,6 +859,16 @@ def _exit_on_termination() -> None:
         signal.signal(sig, stop)
 
 
+NOT_ISOLATED = "inconclusive (gate not isolated)"
+NOT_ISOLATED_WHY = (
+    "these checks ran from a tree the implementer could write (the checker, its compute"
+    " and the evidence), so they can't accept a result; a human decides"
+)
+"""The owner decided on 10 December that the test gate is inconclusive unless it is
+isolated. Nothing here is isolated yet (that is agentgraph's work), so every
+check-evidence that finds nothing wrong ends with this verdict, never a pass."""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ml_checks.verify", description=__doc__)
     parser.add_argument("step", choices=STEPS)
@@ -858,6 +906,7 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("check-evidence needs the path to an evidence.json")
             data = check_evidence(root, root / args.path, skip_data_hash=args.skip_data_hash)
             print(f"✓ evidence from {data['code_sha'][:12]} is valid at HEAD")
+            print(f"verdict: {NOT_ISOLATED}: {NOT_ISOLATED_WHY}")
             if args.skip_data_hash:
                 print("! data hash not checked (--skip-data-hash)")
         elif args.step == "cleanup":

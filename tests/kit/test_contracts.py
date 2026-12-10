@@ -103,6 +103,27 @@ def test_wrong_type_in_toml(config_cls, tmp_path: Path) -> None:  # type: ignore
         load_config(path, config_cls)
 
 
+@pytest.mark.proves("load_config")
+@pytest.mark.scenario("An empty config for a class with every field defaulted")
+@pytest.mark.parametrize(("name", "text"), [("run.toml", ""), ("run.json", "{}")])
+def test_an_empty_config_is_refused_even_when_every_field_has_a_default(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """Codex round 3, row 10 on PR 1: a class whose fields all have defaults accepted an
+    empty file, so a config that was never written ran on the defaults unnoticed."""
+    from ml_checks.config import RunConfig, load_config
+
+    class Defaults(RunConfig):
+        epochs: int = 10
+
+    path = tmp_path / name
+    path.write_text(text)
+    with pytest.raises(CheckFailed, match="is empty"):
+        load_config(path, Defaults)
+    with pytest.raises(CheckFailed, match="is empty"):
+        load_config({}, Defaults)
+
+
 def test_valid_config_loads_frozen(config_cls, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     from ml_checks.config import load_config
 

@@ -315,7 +315,7 @@ CASES: dict[str, dict[str, Case]] = {
         "unparseable": raises(TypeError, "_rows", lambda t: _rows("1,2;3,4")),  # type: ignore[arg-type]
     },
     "load_config": {
-        "empty": raises(CheckFailed, "lr: Field required", lambda t: load_config({}, Cfg)),
+        "empty": raises(CheckFailed, "config is empty", lambda t: load_config({}, Cfg)),
         "unparseable": raises(
             CheckFailed, "can't be parsed", lambda t: load_config(_toml(t, "lr = = 1\n"), Cfg)
         ),

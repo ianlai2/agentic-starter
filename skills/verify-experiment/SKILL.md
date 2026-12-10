@@ -59,6 +59,12 @@ Where the data isn't available (CI with a gitignored dataset), add
 
 ## Reporting
 
+Report the verdict as **inconclusive (gate not isolated)**, which is what
+`check-evidence` prints when it finds nothing wrong. These steps run from a tree
+the implementer can write (the checker, the compute it starts and the evidence),
+so they can refuse a result but can't accept one: a human decides. Never call
+the result passed or verified.
+
 When you report a result, give the evidence path, the mean ± std per metric,
 the baseline comparison per seed, and `code_sha`. Say plainly what wasn't
 verified. Never report a metric that has no evidence file behind it.

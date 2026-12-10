@@ -118,6 +118,25 @@ def test_marked_scenario_passes(tmp_path: Path) -> None:
     assert g.check_scenarios(_spec_repo(tmp_path, MARKED)) == []
 
 
+@pytest.mark.parametrize(
+    "marker",
+    [
+        '@pytest.mark.scenario("Evidence at a later commit\'s end")',
+        "@pytest.mark.scenario('Evidence at a later \"commit\" end')",
+    ],
+    ids=["apostrophe", "double-quote"],
+)
+def test_a_scenario_name_may_hold_the_other_quote(tmp_path: Path, marker: str) -> None:
+    """A scenario name with an apostrophe was read as no marker at all, three times in
+    this change: the marker's pattern stopped at either quote. Each name now ends only
+    at the quote that opened it."""
+    name = marker.split("(", 1)[1][1:-2]
+    spec = SPEC.replace("Evidence at a later commit", name)
+    root = _spec_repo(tmp_path, f"{marker}\ndef test_y() -> None:\n    pass\n")
+    (root / "openspec/changes/c/specs/cap/spec.md").write_text(spec, encoding="utf-8")
+    assert g.check_scenarios(root) == []
+
+
 def test_marker_for_a_scenario_that_no_longer_exists(tmp_path: Path) -> None:
     root = _spec_repo(tmp_path, MARKED.replace("later commit", "renamed thing"))
     problems = g.check_scenarios(root)

@@ -119,6 +119,19 @@ def test_scaler_fitted_on_train_only_passes(frame: pd.DataFrame) -> None:
     assert scaler.mean_.shape == (2,)  # attributes pass through to the estimator
 
 
+@pytest.mark.proves("fit_guard")
+@pytest.mark.scenario("Ids that do not cover the rows fitted")
+@pytest.mark.parametrize("ids", [[], [0, 1]], ids=["empty", "short"])
+def test_ids_that_dont_cover_the_rows_are_refused(frame: pd.DataFrame, ids: list[int]) -> None:
+    """Codex round 3, row 9 on PR 1: `fit(full_dataset, ids=[])` marked the guard fitted
+    with no rows seen, and assert_fit_excludes passed. One id per row, or a refusal."""
+    scaler = fit_guard(StandardScaler(), test_ids=frame.index[-10:])
+    with pytest.raises(ValueError, match="one id per row"):
+        scaler.fit(frame[["x1", "x2"]], ids=ids)
+    with pytest.raises(CheckFailed, match="never fitted"):
+        assert_fit_excludes(scaler, frame.index[-10:])
+
+
 def test_guard_refuses_to_guess_without_ids(frame: pd.DataFrame) -> None:
     scaler = fit_guard(StandardScaler(), test_ids=[1, 2, 3])
     with pytest.raises(ValueError, match="pass ids="):

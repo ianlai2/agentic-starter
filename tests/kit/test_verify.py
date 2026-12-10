@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -231,6 +232,44 @@ def test_committed_evidence_is_accepted(project: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.scenario("Checks that pass in a tree the implementer can write are inconclusive")
+def test_check_evidence_never_reports_a_pass_while_not_isolated(project: Path) -> None:
+    """The owner decided on 10 December that the test gate is inconclusive unless it is
+    isolated (codex round 3, rows 2 and 3 on PR 1): check-evidence runs from the tree
+    the implementer wrote, so every check passing ends `inconclusive (gate not
+    isolated)`, for a human to decide. The skill reports it the same way."""
+    code_sha = _commit_evidence(project)
+    result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "inconclusive (gate not isolated)" in result.stdout, result.stdout
+    assert "pass" not in result.stdout.lower(), result.stdout
+    skill = (REPO_ROOT / "skills" / "verify-experiment" / "SKILL.md").read_text(encoding="utf-8")
+    assert "inconclusive (gate not isolated)" in skill
+
+
+@pytest.mark.scenario("A pre-registration that fixes nothing")
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [("", "is empty"), ("  \n", "is empty"), ("# Plan\nTBD\n", "names none of the metrics")],
+    ids=["empty", "blank", "no-metric"],
+)
+def test_a_preregistration_that_fixes_nothing_is_refused(
+    project: Path, text: str, names: str
+) -> None:
+    """Codex round 3, row 8 on PR 1: an empty experiment.md committed before the code
+    satisfied the order check. The pre-registration at the runs' commit must say
+    something, and name a metric the evidence reports. Can't observe: whether what it
+    says fixes a threshold (the kit doesn't parse its format; the gate does)."""
+    (project / "experiment.md").write_text(text)
+    _git(project, "commit", "-qam", "pre-registration replaced")
+    (project / "train.py").write_text(TRAIN + "\n# the code comes after\n")
+    _git(project, "commit", "-qam", "code")
+    code_sha = _commit_evidence(project)
+    result = verify(project, "check-evidence", f"experiments/runs/{code_sha}/evidence.json")
+    assert result.returncode == 1, result.stdout
+    assert names in result.stderr, result.stderr
+
+
 @pytest.mark.scenario("Code changed after the runs")
 def test_code_change_after_runs_is_refused(project: Path) -> None:
     code_sha = _commit_evidence(project)
@@ -386,6 +425,29 @@ def test_cleanup_refuses_symlink_escape(project: Path, tmp_path: Path) -> None:
     assert result.returncode == 1
     assert (outside / "keep.txt").exists()
     assert "outside the repository" in result.stdout + result.stderr
+
+
+@pytest.mark.scenario("The runs folder links outside the repository")
+@pytest.mark.parametrize("link", ["experiments/runs", "experiments"])
+def test_runs_written_through_a_link_are_refused(project: Path, tmp_path: Path, link: str) -> None:
+    """Codex round 3, row 4 on PR 1: drive and evidence wrote through a linked
+    `experiments/runs` (or a linked parent) into a folder outside the repository.
+    Symlinks are available on both CI systems (the skip rule fails a run that skips)."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = project / link
+    if target.exists():  # keep what the folder held (verify.toml) behind the link
+        shutil.copytree(target, outside, dirs_exist_ok=True)
+        shutil.rmtree(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(outside, target_is_directory=True)
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "the runs folder is a link")  # a clean tree
+    for step in ("drive", "evidence"):
+        result = verify(project, step)
+        assert result.returncode == 1, (step, result.stdout + result.stderr)
+        assert "links outside the repository" in result.stderr, result.stderr
+    assert not list(outside.rglob("*.json")), "a run file was written outside the repository"
 
 
 # --- second review (2c1b993) -------------------------------------------------------

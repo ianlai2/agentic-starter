@@ -25,7 +25,7 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **THEN** it exits non-zero and says seed 4 is listed more than once
 
 ### Requirement: Evidence record
-`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. The data hash SHALL be taken by `drive`, before the runs. `evidence` SHALL refuse to write if any field is missing, if `data` lists nothing, if any metric is not a finite number, if an eval metric is identical across all seeds, or if the data's hash changed since `drive`.
+`evidence` SHALL write `experiments/runs/<code_sha>/evidence.json` containing `schema_version`, `code_sha` (the commit the runs were made from), per-seed metrics with their mean and standard deviation, paired per-seed baseline metrics when a `baseline` command is configured, the resolved config, a data hash, the seeds, the exact commands and package versions. The data hash SHALL be taken by `drive`, before the runs. `evidence` SHALL refuse to write if any field is missing, if `data` lists nothing, if any metric is not a finite number, if an eval metric is identical across all seeds, or if the data's hash changed since `drive`. `drive` and `evidence` SHALL refuse to write when `experiments/runs` or a folder above it in the repository is a link.
 
 #### Scenario: Complete evidence
 - **GIVEN** a clean tree at commit `abc123` and a successful `drive` over 5 seeds
@@ -37,13 +37,23 @@ A repeatable way for any agent to launch, check and record an ML experiment run 
 - **WHEN** `drive` and then `evidence` run
 - **THEN** the evidence holds baseline metrics for seeds 0 to 4, paired with the candidate's
 
+#### Scenario: The runs folder links outside the repository
+- **GIVEN** a committed `experiments/runs` (or `experiments`) that is a link to a folder outside the repository
+- **WHEN** `drive` or `evidence` runs
+- **THEN** it refuses, naming the link, and writes nothing outside the repository
+
 ### Requirement: Evidence stays valid only while the code is unchanged
-Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing except verify's own output files (`experiments/runs/<code_sha>/{drive,evidence,seed-N,baseline-seed-N}.json`) and the working tree has no other uncommitted changes. Any other file under `experiments/runs/` counts as code. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked. It SHALL also refuse evidence whose per-seed metrics differ from the committed `seed-N.json` files, whose summary differs from the per-seed values, or whose run folder differs from the committed copy. Config values under keys that look secret (token, secret, password, api key, credential, private key) SHALL be written to evidence as `<redacted>`.
+Evidence SHALL be accepted at a later `HEAD` only if `git diff --no-renames --name-only <code_sha>..HEAD` lists nothing except verify's own output files (`experiments/runs/<code_sha>/{drive,evidence,seed-N,baseline-seed-N}.json`) and the working tree has no other uncommitted changes. Any other file under `experiments/runs/` counts as code. `code_sha` SHALL be a full commit id, and the evidence file SHALL sit in `experiments/runs/<code_sha>/`. `verify check-evidence` SHALL apply these rules, and SHALL re-hash the data and refuse on a mismatch unless `--skip-data-hash` is passed (for CI without the dataset), in which case it says the hash was not checked. While the check runs from a tree the implementer can write, finding nothing wrong SHALL end with the verdict `inconclusive (gate not isolated)`, never a pass. It SHALL also refuse evidence whose per-seed metrics differ from the committed `seed-N.json` files, whose summary differs from the per-seed values, or whose run folder differs from the committed copy. Config values under keys that look secret (token, secret, password, api key, credential, private key) SHALL be written to evidence as `<redacted>`.
 
 #### Scenario: Evidence committed on top of the code
 - **GIVEN** runs made at `abc123` and a later commit that adds only `experiments/runs/abc123/evidence.json`
 - **WHEN** `verify check-evidence` runs at the new `HEAD`
 - **THEN** it accepts the evidence
+
+#### Scenario: Checks that pass in a tree the implementer can write are inconclusive
+- **GIVEN** committed evidence that every check accepts, checked from the tree the implementer wrote (nothing is isolated yet)
+- **WHEN** `verify check-evidence` runs
+- **THEN** it exits 0 and prints the verdict `inconclusive (gate not isolated)`, never a pass, and the verify-experiment skill reports the result the same way, for a human to decide
 
 #### Scenario: Metrics edited by hand
 - **GIVEN** committed evidence, and a later commit that raises one seed's metric in both `evidence.json` and `seed-0.json`
@@ -77,12 +87,17 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **THEN** the tasks artifact is shown as blocked by `preregistration`
 
 ### Requirement: Pre-registration committed before the runs
-`verify.toml` SHALL name at least one pre-registration file in `preregistration`; an empty list SHALL be refused. `check-evidence` SHALL refuse evidence unless every listed file is in the `code_sha` commit, the last commit that changed them is a strict ancestor of `code_sha`, and they are unchanged since. `doctor` SHALL report a listed file that isn't committed.
+`verify.toml` SHALL name at least one pre-registration file in `preregistration`; an empty list SHALL be refused. `check-evidence` SHALL refuse evidence unless every listed file is in the `code_sha` commit, the last commit that changed them is a strict ancestor of `code_sha`, and they are unchanged since. At `code_sha` the files SHALL not be blank, and together SHALL name at least one metric the evidence reports. `doctor` SHALL report a listed file that isn't committed.
 
 #### Scenario: Threshold committed with the results
 - **GIVEN** a pre-registration committed in the same commit as the code that produced the results
 - **WHEN** `check-evidence` runs on that evidence
 - **THEN** it refuses, naming the pre-registration file and saying it came in the same commit
+
+#### Scenario: A pre-registration that fixes nothing
+- **GIVEN** a pre-registration committed before the code, but empty, blank, or naming none of the metrics the evidence reports
+- **WHEN** `check-evidence` runs on that evidence
+- **THEN** it refuses, saying the file is empty or names none of the metrics
 
 #### Scenario: Code moved into the runs folder
 - **GIVEN** runs made at `abc123` and a later commit that renames `src/train.py` into `experiments/runs/`

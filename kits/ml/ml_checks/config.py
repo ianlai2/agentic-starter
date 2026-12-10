@@ -10,6 +10,8 @@ Frozen is shallow: a ``list`` or ``dict`` field can still be changed in place
 (``cfg.layers.append(4)``). Declare such fields as ``tuple`` or a nested
 ``RunConfig`` when a run must not change them.
 
+An empty file (or ``{}``) is refused even when every field has a default.
+
 Can't detect: a key that's spelled right but set to the wrong value.
 """
 
@@ -52,6 +54,11 @@ def load_config(source: Path | str | dict[str, Any], cls: type[C]) -> C:
             data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
         except ValueError as err:  # TOMLDecodeError and JSONDecodeError
             raise CheckFailed(f"{where} can't be parsed: {err}") from None
+    if isinstance(data, dict) and not data:
+        raise CheckFailed(
+            f"{where} is empty: write the run's settings, even ones equal to the defaults,"
+            " so a config that was never filled in can't run unnoticed"
+        )
     try:
         return cls.model_validate(data)
     except ValidationError as err:

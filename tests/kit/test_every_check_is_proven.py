@@ -38,6 +38,13 @@ def _names_used(node: ast.AST) -> set[str]:
     }
 
 
+def _called(node: ast.AST) -> set[str]:
+    """Names in the callee of each call in ``node``: ``m.check(x)`` gives ``m`` and
+    ``check``, ``g.fit(X)`` gives ``g`` and ``fit``. A name only passed, assigned or
+    read isn't called (codex round 3, row 11 on PR 1)."""
+    return {name for n in ast.walk(node) if isinstance(n, ast.Call) for name in _names_used(n.func)}
+
+
 def _bound_from(test: ast.FunctionDef, check: str) -> set[str]:
     """Names assigned from a call to ``check``, e.g. ``guard = fit_guard(...)``."""
     return {
@@ -56,7 +63,9 @@ def _scan(source: str) -> tuple[set[str], list[str]]:
 
     A marked test must use the check, by naming it or by calling a module-level
     helper that does (e.g. a function decorated with ``@shapecheck``), and must
-    call it, or an object it returned, inside a ``with pytest.raises(...)`` block.
+    call it, or an object it returned, inside a ``with pytest.raises(...)`` block: a name
+    there counts only as the callee of a call. Can't observe: whether the call is the
+    one that raises (another call in the same block may raise first).
     """
     tree = ast.parse(source)
     helpers = {
@@ -81,7 +90,7 @@ def _scan(source: str) -> tuple[set[str], list[str]]:
                 for item in block.items
             ):
                 for stmt in block.body:
-                    expected |= _names_used(stmt)
+                    expected |= _called(stmt)
         for helper in expected & set(helpers):
             expected |= helpers[helper]
         for decorator in node.decorator_list:
@@ -171,6 +180,25 @@ def test_meta_test_reports_a_hollow_marker() -> None:
         "test_e is marked proves('assert_w') but never expects it to fail "
         "(call it inside `with pytest.raises(CheckFailed):`)",
     ]
+
+
+@pytest.mark.scenario("A check named but not called where it should fail")
+@pytest.mark.parametrize(
+    "body",
+    ["check = assert_v", "print(assert_v)", "assert_v.__doc__"],
+    ids=["assigned", "passed-as-argument", "attribute"],
+)
+def test_a_check_named_but_not_called_in_raises_is_hollow(body: str) -> None:
+    """Codex round 3, row 11 on PR 1: the scan matched names, so a test that only named
+    the check inside `pytest.raises` counted as its proof. It must be called there."""
+    source = (
+        "@pytest.mark.proves('assert_v')\n"
+        f"def test_g():\n    assert_v(ok)\n    with pytest.raises(E):\n        {body}\n"
+    )
+    proven, hollow = _scan(source)
+    assert proven == set()
+    assert hollow == ["test_g is marked proves('assert_v') but never expects it to fail "
+                      "(call it inside `with pytest.raises(CheckFailed):`)"]  # fmt: skip
 
 
 def test_no_hollow_markers() -> None:
