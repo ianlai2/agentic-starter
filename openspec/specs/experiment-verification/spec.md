@@ -99,6 +99,11 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **WHEN** `check-evidence` runs on that evidence
 - **THEN** it refuses, saying the file is empty or names none of the metrics
 
+#### Scenario: A pre-registration in UTF-8 is read the same in any locale
+- **GIVEN** a pre-registration with a non-ASCII character, committed before the code
+- **WHEN** `check-evidence` runs in a locale whose codepage is not UTF-8
+- **THEN** it reads the file as UTF-8 and reaches its verdict, as it does in a UTF-8 locale
+
 #### Scenario: Code moved into the runs folder
 - **GIVEN** runs made at `abc123` and a later commit that renames `src/train.py` into `experiments/runs/`
 - **WHEN** `verify check-evidence` runs at the new `HEAD`

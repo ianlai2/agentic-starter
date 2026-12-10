@@ -125,7 +125,11 @@ class Settings:
 
 
 def _git(root: Path, *args: str, strip: bool = True) -> str:
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+    # git prints UTF-8 whatever the locale; decoding it in the locale's codepage
+    # crashed check-evidence on Windows on a pre-registration with a dash in it.
+    result = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, encoding="utf-8", check=False
+    )
     if result.returncode != 0:
         raise VerifyError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout.strip() if strip else result.stdout
@@ -228,7 +232,8 @@ def _run(root: Path, command: str, timeout: float, what: str) -> subprocess.Comp
             cwd=root,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             **group,
         )
     except FileNotFoundError as err:

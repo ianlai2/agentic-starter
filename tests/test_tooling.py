@@ -321,3 +321,54 @@ def test_the_bash_rule_catches_the_windows_mistake() -> None:
         ")\n"
     )
     assert bare_bash_calls(past) == [2]
+
+
+PRODUCT_DIRS = ("kits", "scripts", "experiment_graph")
+
+
+def locale_decoded_calls(source: str) -> list[int]:
+    """Lines of calls that decode a child's output as text without naming an encoding
+    (`text=True` or `universal_newlines=True` alone): Python then uses the locale's
+    codepage, cp1252 on Windows, and UTF-8 output crashes the read."""
+    import ast
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        names = {k.arg: k.value for k in node.keywords if k.arg}
+        texty = any(
+            isinstance(value, ast.Constant) and value.value is True
+            for value in (names.get("text"), names.get("universal_newlines"))
+        )
+        if texty and "encoding" not in names:
+            found.append(node.lineno)
+    return found
+
+
+def test_product_code_names_the_encoding_of_child_output() -> None:
+    """[platform] check-evidence read `git show` in the locale's codepage and crashed on
+    Windows on a pre-registration with a dash in it (toy run 48534255030). Product code
+    decodes a child's output with an explicit encoding."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for top in PRODUCT_DIRS
+        if (REPO_ROOT / top).is_dir()
+        for path in sorted((REPO_ROOT / top).rglob("*.py"))
+        for line in locale_decoded_calls(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"output decoded in the locale's codepage at {found}: pass encoding="
+
+
+def test_the_encoding_rule_catches_the_windows_mistake() -> None:
+    """The call as it was committed."""
+    past = (
+        "def _git(root, *args):\n"
+        '    result = subprocess.run(["git", *args], cwd=root, capture_output=True,'
+        " text=True, check=False)\n"
+    )
+    assert locale_decoded_calls(past) == [2]
+    fixed = past.replace("text=True", 'encoding="utf-8"')
+    assert locale_decoded_calls(fixed) == []

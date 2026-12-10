@@ -247,6 +247,40 @@ def test_check_evidence_never_reports_a_pass_while_not_isolated(project: Path) -
     assert "inconclusive (gate not isolated)" in skill
 
 
+@pytest.mark.scenario("A pre-registration in UTF-8 is read the same in any locale")
+def test_a_utf8_preregistration_is_read_in_a_non_utf8_locale(project: Path) -> None:
+    """CI on Windows (toy run 48534255030): the pre-registration check read
+    `git show` output in the locale's codepage, so a dash in experiment.md crashed
+    check-evidence there. An ASCII locale reproduces it on Linux: git's output is
+    UTF-8 and is decoded as UTF-8, whatever the locale."""
+    (project / "experiment.md").write_text(
+        PREREG + "\nThe baseline \u2014 unchanged.\n", encoding="utf-8"
+    )
+    _git(project, "commit", "-qam", "pre-registration with a dash")
+    (project / "train.py").write_text(TRAIN + "\n# the code comes after\n")
+    _git(project, "commit", "-qam", "code")
+    code_sha = _commit_evidence(project)
+    ascii_locale = {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ml_checks.verify",
+            "check-evidence",
+            f"experiments/runs/{code_sha}/evidence.json",
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONPATH": str(KIT), **ascii_locale},
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "inconclusive (gate not isolated)" in result.stdout, result.stdout + result.stderr
+
+
 @pytest.mark.scenario("A pre-registration that fixes nothing")
 @pytest.mark.parametrize(
     ("text", "names"),
