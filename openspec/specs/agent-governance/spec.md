@@ -72,3 +72,8 @@ The PR-body workflow SHALL fail a body whose `## Review` section lacks the revie
 - **GIVEN** added lines or a body with a user's home directory (under home, Users or root's home), an email address, or a phrase saying whose machine something ran on
 - **WHEN** the public-text check runs
 - **THEN** it fails naming the line and what it found; reserved example addresses, decorators and vendored code pass
+
+#### Scenario: Text that is not a diff is refused
+- **GIVEN** input to the diff check that has no `diff --git` header, or a git diff that only deletes a file or changes a binary one
+- **WHEN** the check runs
+- **THEN** the input with no header is refused as not a diff, since nothing in it was checked, and the deletion-only and binary diffs pass

@@ -83,6 +83,7 @@
 - [platform] Item 5's pre-registration check read `git show` in the locale's codepage, so check-evidence crashed on Windows on the toy's pre-registration (a dash in it; CI run 48534255030, Linux green, and the kit's own tests have no non-ASCII pre-registration) → `_git` and the command runner decode UTF-8, and a lint finds any product call that decodes a child's output without naming the encoding (`tests/kit/test_verify.py::test_a_utf8_preregistration_is_read_in_a_non_utf8_locale`, `tests/test_tooling.py::test_product_code_names_the_encoding_of_child_output`). Sweep: one more call, in `scripts/build_ml_schema.py`, fixed the same way.
 - [masked-failure] Codex's comment on PR 1, round 3, row 8: an existing empty data folder hashed to the digest of no files, so drive and evidence succeeded while hashing no data → `_hash_paths` refuses a data path with no files (`tests/kit/test_verify.py::test_a_data_folder_with_no_files_is_refused`).
 - [masked-failure] Codex's comment on PR 1, round 3, row 9: the guard replaced its recorded row ids before the wrapped fit ran, so a leaky fit followed by a clean refit that raised partway read as clean, though the estimator could still hold the leaky state → a fit that raises keeps both the old and the attempted ids (`tests/kit/test_leakage.py::test_a_fit_that_raises_keeps_the_ids_it_may_hold`, both orders).
+- [masked-failure] Codex's comment on PR 1, round 3, row 10: `public_text.check_diff` passed any text with no added lines, "garbage" included, and the unparseable case in `tests/test_empty_and_unparseable.py` held an email, so it proved the email rule, not the parse → text with no `diff --git` header is refused as not a diff, the unparseable case holds nothing a content rule matches, and deletion-only and binary diffs still pass (`tests/test_public_text.py::test_text_that_is_not_a_diff_is_refused`).
 
 ## Proofs that checks fail
 
@@ -162,6 +163,7 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 - Item 5, UTF-8 pre-registration (2026-12-10): under an ASCII locale (`LC_ALL=C`, `PYTHONUTF8=0`, `PYTHONCOERCECLOCALE=0`) the new test failed against the old `_git` with `UnicodeDecodeError: 'ascii' codec can't decode byte 0xe2`, the Windows failure reproduced on Linux; after: `81 passed`. The encoding lint run on the old `verify.py` reports lines `[128, 226]` (the `git` helper and the command runner).
 - Codex row 8 on PR 1 (10 Dec), the test before the fix: drive exited 0 (`assert 0 == 1`, "runs recorded in experiments/runs/<sha>/drive.json") with `data = ["data/empty"]`.
 - Codex row 9 on PR 1 (10 Dec), the test before the fix: `[True]` (leaky fit, then a clean refit that raises) `Failed: DID NOT RAISE CheckFailed`; `[False]` already failed as it should and is pinned.
+- Codex row 10 on PR 1 (10 Dec), before the fix: the new test `assert False` (`check_diff("garbage\\n")` reported nothing) and the corrected unparseable case `public_text.check_diff accepted unparseable input and reported nothing: []`.
 
 ## Spec gaps not closed
 

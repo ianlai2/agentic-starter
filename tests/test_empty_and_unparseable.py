@@ -374,7 +374,7 @@ CASES: dict[str, dict[str, Case]] = {
     },
     "public_text.check_diff": {
         "empty": reports(lambda t: public_text.check_diff("")),
-        "unparseable": reports(lambda t: public_text.check_diff("+++ b/x\n+mail a" + "@b.io\n")),
+        "unparseable": reports(lambda t: public_text.check_diff("no header here\n+plain line\n")),
     },
     "governance.check_table": {
         "empty": reports(lambda t: _agents(t, "")),

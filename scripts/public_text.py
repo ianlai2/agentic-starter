@@ -90,6 +90,8 @@ def added_lines(diff: str) -> dict[str, list[tuple[int, str]]]:
 def check_diff(diff: str) -> list[str]:
     if not diff.strip():
         return ["no diff to check: give a range with changes (BASE...HEAD)"]
+    if not any(line.startswith("diff --git ") for line in diff.splitlines()):
+        return ["the input is not a git diff (no 'diff --git' header): nothing was checked"]
     return [
         f"{path}:{number}{found[found.index(':') :]}"
         for path, lines in added_lines(diff).items()

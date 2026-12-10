@@ -84,3 +84,18 @@ def test_ci_checks_the_diff_and_the_body() -> None:
     )
     runs = " ".join(str(s.get("run", "")) for j in flow["jobs"].values() for s in j["steps"])
     assert "public_text.py --diff" in runs and "public_text.py --body" in runs
+
+
+@pytest.mark.scenario("Text that is not a diff is refused")
+def test_text_that_is_not_a_diff_is_refused() -> None:
+    """Codex row 10 on PR 1: `check_diff("garbage")` found no added lines and passed."""
+    assert any("not a git diff" in p for p in pt.check_diff("garbage\n"))
+    deletion_only = (
+        "diff --git a/old.txt b/old.txt\ndeleted file mode 100644\nindex 1234567..0000000\n"
+        "--- a/old.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n"
+    )
+    binary = (
+        "diff --git a/x.png b/x.png\nindex 1..2 100644\nBinary files a/x.png and b/x.png differ\n"
+    )
+    assert pt.check_diff(deletion_only) == []
+    assert pt.check_diff(binary) == []
