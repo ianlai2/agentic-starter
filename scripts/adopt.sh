@@ -47,7 +47,8 @@ TOOLS="claude,codex,opencode,gemini,antigravity,github-copilot,agents"
 
 # Refuse before writing anything if a file adopt (or openspec init) touches is a
 # symlink to a missing file: writing through it would create a file outside the
-# project. .gitignore is appended to, so any symlink there is refused.
+# project. .gitignore is appended to, and openspec/config.yaml is rewritten by
+# openspec init and copied back, so any symlink at either is refused.
 unsafe=()
 for rel in AGENTS.md CLAUDE.md .gitignore .gemini/settings.json \
   scripts/correction-classes.txt openspec/config.yaml; do
@@ -56,6 +57,8 @@ for rel in AGENTS.md CLAUDE.md .gitignore .gemini/settings.json \
     unsafe+=("$rel is a symlink to a missing file")
   elif [[ "$rel" == .gitignore && -L "$path" ]]; then
     unsafe+=(".gitignore is a symlink, and adopt.sh appends to it")
+  elif [[ "$rel" == openspec/config.yaml && -L "$path" ]]; then
+    unsafe+=("openspec/config.yaml is a symlink, and openspec init rewrites it")
   fi
 done
 # A symlinked directory that adopt (or openspec init) writes into would put the

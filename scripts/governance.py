@@ -17,10 +17,12 @@ Usage: ``python scripts/governance.py [repo-root]`` or
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import corrections
 
@@ -249,9 +251,64 @@ def _section(body: str, title: str) -> str | None:
     return None if match is None else re.sub(r"<!--.*?-->", "", match.group(1), flags=re.S)
 
 
-def check_pr_body(body: str) -> list[str]:
+READY = re.compile(r"^[ \t>*_-]*Ready to merge[*_]*\s*:[*_\s]*(\w+)(.*)$", re.I | re.M)
+FULL_SHA = re.compile(r"\b[0-9a-f]{40}\b")
+RUN_LINK = re.compile(r"/actions/runs/(\d+)")
+TEST_OSES = ("ubuntu-latest", "windows-latest")
+
+
+def ready_claim(body: str) -> dict[str, Any] | None:
+    """The body's "Ready to merge: yes" line, with the SHA and CI run it names, or None
+    when the body doesn't call the PR ready."""
+    for found in READY.finditer(body):
+        if found.group(1).lower() == "yes":
+            rest = found.group(2)
+            sha, run = FULL_SHA.search(rest), RUN_LINK.search(rest)
+            return {"sha": sha and sha.group(0), "run": run and int(run.group(1))}
+    return None
+
+
+def check_ready_run(claim: dict[str, Any], head: str | None, run: Any, jobs: Any) -> list[str]:
+    """Checklist item 30: a PR is ready only beside a full CI run, Windows job included,
+    green at its head SHA. `run` and `jobs` are the GitHub API's JSON for the linked run."""
+    problems = []
+    if not claim["sha"]:
+        return ["'Ready to merge: yes' names no full head SHA: add the 40-character SHA"]
+    if head is not None and claim["sha"] != head:
+        problems.append(f"'Ready to merge: yes' names {claim['sha']}, but the head is {head}")
+    if not claim["run"]:
+        return [*problems, "'Ready to merge: yes' links no CI run (…/actions/runs/<id>)"]
+    if not isinstance(run, dict) or not isinstance(jobs, dict):
+        return [*problems, f"can't check the run {claim['run']}: fetch it and its jobs"]
+    where = f"run {claim['run']}"
+    if not str(run.get("path", "")).endswith(".github/workflows/ci.yml"):
+        problems.append(f"{where} is not the CI workflow (.github/workflows/ci.yml)")
+    if run.get("head_sha") != (head or claim["sha"]):
+        problems.append(f"{where} ran at {str(run.get('head_sha'))[:12]}, not the head")
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        state = f"{run.get('status')}/{run.get('conclusion')}"
+        problems.append(f"{where} is {state}, not a completed success")
+    listed = [j for j in jobs.get("jobs") or [] if isinstance(j, dict)]
+    for os_name in TEST_OSES:
+        if not any(
+            str(j.get("name", "")).startswith("test")
+            and os_name in str(j.get("name"))
+            and j.get("conclusion") == "success"
+            for j in listed
+        ):
+            problems.append(f"{where} has no green test job on {os_name}")
+    for job in listed:
+        if job.get("conclusion") not in ("success", "skipped"):
+            problems.append(f"{where}: job {job.get('name')} ended {job.get('conclusion')}")
+    return problems
+
+
+def check_pr_body(
+    body: str, head: str | None = None, run: Any = None, jobs: Any = None
+) -> list[str]:
     """What a PR body lacks: an answer with evidence for each checklist item, a retro,
-    and a value for each per-phase metric."""
+    and a value for each per-phase metric; and, when it says "Ready to merge: yes", the
+    head SHA and a green CI run at it on both systems (`run`, `jobs`: the API's JSON)."""
     problems = []
     lines = body.splitlines()
     for n, item in enumerate(PR_CHECKLIST, 1):
@@ -288,12 +345,29 @@ def check_pr_body(body: str) -> list[str]:
             problems.append(
                 f"per-phase metric '{metric}' has no value under `## Per-phase metrics`"
             )
+    claim = ready_claim(body)
+    if claim is not None:
+        problems += check_ready_run(claim, head, run, jobs)
     return problems
 
 
+def _option(argv: list[str], name: str) -> str | None:
+    return argv[argv.index(name) + 1] if name in argv[:-1] else None
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) > 2 and argv[1] == "--ready-run-id":
+        claim = ready_claim(Path(argv[2]).read_text(encoding="utf-8"))
+        print(claim["run"] if claim and claim["run"] else "")
+        return 0
     if len(argv) > 2 and argv[1] == "--pr-body":
-        body_problems = check_pr_body(Path(argv[2]).read_text(encoding="utf-8"))
+        run, jobs = _option(argv, "--run"), _option(argv, "--jobs")
+        body_problems = check_pr_body(
+            Path(argv[2]).read_text(encoding="utf-8"),
+            head=_option(argv, "--head"),
+            run=json.loads(Path(run).read_text(encoding="utf-8")) if run else None,
+            jobs=json.loads(Path(jobs).read_text(encoding="utf-8")) if jobs else None,
+        )
         for problem in body_problems:
             print(problem, file=sys.stderr)
         return 1 if body_problems else 0

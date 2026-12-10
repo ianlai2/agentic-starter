@@ -50,6 +50,34 @@ def test_skip_fails_the_run_when_flag_is_set(tmp_path: Path, flag: str) -> None:
     assert "test_x.py::test_skipped" in result.stdout
 
 
+NOT_RUN = {
+    "xfail-run-false": (
+        "import pytest\n\n@pytest.mark.xfail(run=False, reason='later')\n"
+        "def test_never_run():\n    assert False\n"
+    ),
+    "xfail-failing": (
+        "import pytest\n\n@pytest.mark.xfail(reason='known')\n"
+        "def test_known_failure():\n    assert False\n"
+    ),
+    "xfail-passing": (
+        "import pytest\n\n@pytest.mark.xfail(reason='flaky')\n"
+        "def test_passes_anyway():\n    assert True\n"
+    ),
+    "imperative-xfail": "import pytest\n\ndef test_x():\n    pytest.xfail('not yet')\n",
+}
+
+
+@pytest.mark.parametrize("body", list(NOT_RUN.values()), ids=list(NOT_RUN))
+def test_an_xfail_fails_the_run_when_flag_is_set(tmp_path: Path, body: str) -> None:
+    """Codex round 2: `xfail(run=False)` never runs the test and was not counted. No test
+    here uses xfail, so the stricter reading costs nothing: any xfail is a test CI didn't
+    count as passing. Limit: a test that returns early, or is never collected (a module
+    that isn't named test_*), is still invisible to this plugin."""
+    result = _run(tmp_path, body, "1")
+    assert result.returncode == 1, result.stdout
+    assert "FAIL_ON_SKIP: 1 test(s) skipped or xfail" in result.stdout, result.stdout
+
+
 @pytest.mark.parametrize("flag", [None, "", "0"])
 def test_skip_is_allowed_without_the_flag(tmp_path: Path, flag: str | None) -> None:
     assert _run(tmp_path, SKIPS, flag).returncode == 0

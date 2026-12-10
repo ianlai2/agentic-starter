@@ -95,6 +95,20 @@ DOCS_CASES = {
 }
 
 
+CODE_ONLY = "needs.changes.outputs.code == 'true'"  # the one condition a job or step may have
+
+
+def _mappings(node: object, where: str = "") -> list[tuple[str, dict[str, Any]]]:
+    """Every mapping in the parsed workflow, with its path (jobs, steps, ...)."""
+    found: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(node, dict):
+        found.append((where, node))
+        found += [m for k, v in node.items() for m in _mappings(v, f"{where}.{k}")]
+    elif isinstance(node, list):
+        found += [m for i, v in enumerate(node) for m in _mappings(v, f"{where}[{i}]")]
+    return found
+
+
 def _strings(node: object, where: str = "") -> list[tuple[str, str]]:
     if isinstance(node, dict):
         return [s for k, v in node.items() for s in _strings(v, f"{where}.{k}")]
@@ -160,6 +174,17 @@ def ci_cost_gaps(ci: str, tmp: Path) -> list[str]:
     matrix = ((jobs.get("test") or {}).get("strategy") or {}).get("matrix") or {}
     if not (isinstance(matrix.get("os"), list) and set(matrix["os"]) >= OSES):
         gaps.append("the test job lists ubuntu-latest and windows-latest in its matrix")
+    if isinstance(matrix, dict) and ({"exclude", "include"} & set(matrix)):
+        gaps.append(
+            "the test job's matrix has no exclude or include (it could drop windows-latest)"
+        )
+    if (jobs.get("test") or {}).get("runs-on") != "${{ matrix.os }}":
+        gaps.append("the test job runs on ${{ matrix.os }}")
+    for where, node in _mappings(doc):
+        if "if" in node and str(node["if"]).strip() != CODE_ONLY:
+            gaps.append(f"only `{CODE_ONLY}` may skip a job or step: {where}.if")
+        if node.get("continue-on-error") not in (None, False):
+            gaps.append(f"no continue-on-error (a failure must fail the run): {where}")
     for where, value in _strings(doc):
         if "draft" in value or "labels" in value or "full-ci" in value:
             gaps.append(f"no draft or label gate (jobs run on every PR push): {where}")
@@ -210,6 +235,52 @@ def test_the_cost_check_catches_the_old_ci(tmp_path: Path) -> None:
     assert any(g.startswith("no draft or label gate") for g in gated), gated
     assert any(g.startswith("on pull_request, changed files come from") for g in gated), gated
     assert "changes ['openspec/changes/c/.openspec.yaml'] should run the code jobs" in gated
+
+
+WINDOWS_DROPPED = {
+    "test-job-if-false": (
+        "    if: needs.changes.outputs.code == 'true'\n    strategy:",
+        "    if: false\n    strategy:",
+        "only `needs.changes.outputs.code == 'true'` may skip a job or step: .jobs.test.if",
+    ),
+    "matrix-exclude-windows": (
+        "        os: [ubuntu-latest, windows-latest]\n",
+        "        os: [ubuntu-latest, windows-latest]\n        exclude:\n"
+        "          - os: windows-latest\n",
+        "the test job's matrix has no exclude or include (it could drop windows-latest)",
+    ),
+    "pytest-step-if-false": (
+        "      - name: pytest (full suite on both; a skipped test fails the run)\n",
+        "      - name: pytest (full suite on both; a skipped test fails the run)\n"
+        "        if: ${{ false }}\n",
+        "only `needs.changes.outputs.code == 'true'` may skip a job or step:"
+        " .jobs.test.steps[5].if",
+    ),
+    "continue-on-error": (
+        "    timeout-minutes: 35\n",
+        "    timeout-minutes: 35\n    continue-on-error: true\n",
+        "no continue-on-error (a failure must fail the run): .jobs.test",
+    ),
+    "runs-on-ubuntu": (
+        "    runs-on: ${{ matrix.os }}\n",
+        "    runs-on: ubuntu-latest\n",
+        "the test job runs on ${{ matrix.os }}",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(WINDOWS_DROPPED), ids=list(WINDOWS_DROPPED))
+def test_the_ci_rules_catch_a_test_job_that_skips_windows(tmp_path: Path, case: str) -> None:
+    """Codex round 2: `if: false` on the test job, or a matrix `exclude` that drops
+    Windows, kept every rule above green. Limit: the rules read ci.yml as written; a
+    required-check setting on GitHub, or a reusable workflow it calls, isn't seen."""
+    from paths import REPO_ROOT
+
+    real = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    find, replace, gap = WINDOWS_DROPPED[case]
+    assert real.count(find) == 1, f"ci.yml changed: this case no longer applies ({case})"
+    gaps = ci_cost_gaps(real.replace(find, replace), tmp_path)
+    assert gap in gaps, gaps
 
 
 def bare_bash_calls(source: str) -> list[int]:

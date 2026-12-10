@@ -75,6 +75,13 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("governance.check_scenarios", "empty"): NOTHING_IS_FINE + " (no finished change yet)",
     ("corrections.count", "empty"): "counts corrections collect already parsed; parses nothing",
     ("corrections.count", "unparseable"): "counts corrections collect already parsed",
+    ("governance.ready_claim", "empty"): (
+        "finds a 'Ready to merge: yes' line; an empty body makes no claim, which is the safe"
+        " answer (not ready), and check_pr_body reports the empty body"
+    ),
+    ("governance.ready_claim", "unparseable"): (
+        "a body it can't read as a claim makes none (not ready); check_pr_body reports it"
+    ),
     ("verify.main", "empty"): CLI,
     ("verify.main", "unparseable"): CLI,
     ("governance.main", "empty"): CLI,
@@ -326,6 +333,16 @@ CASES: dict[str, dict[str, Case]] = {
     "governance.check_pr_body": {
         "empty": reports(lambda t: governance.check_pr_body("")),
         "unparseable": reports(lambda t: governance.check_pr_body("\x00 | Answer: | ##\n")),
+    },
+    "governance.check_ready_run": {
+        "empty": reports(
+            lambda t: governance.check_ready_run({"sha": "", "run": None}, None, {}, {})
+        ),
+        "unparseable": reports(
+            lambda t: governance.check_ready_run(
+                {"sha": "c" * 40, "run": 1}, "c" * 40, "\x00 not json", ["x"]
+            )
+        ),
     },
     "governance.check_table": {
         "empty": reports(lambda t: _agents(t, "")),

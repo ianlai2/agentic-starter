@@ -610,6 +610,28 @@ def _valid_evidence() -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize(
+    ("block", "value", "expected"),
+    [
+        ("metrics", [1], "metrics must be an object"),
+        ("metrics", "x", "metrics must be an object"),
+        ("metrics", {"per_seed": [1]}, "metrics per_seed must be an object keyed by seed"),
+        ("metrics", {"per_seed": {str(s): "x" for s in SEEDS}}, "have no metrics"),
+        ("baseline", [1], "baseline must be an object"),
+        ("baseline", {"per_seed": [1]}, "baseline per_seed must be an object keyed by seed"),
+        ("baseline", {"per_seed": {str(s): 3 for s in SEEDS}}, "have no metrics"),
+    ],
+)
+def test_malformed_metric_blocks_are_reported_not_a_crash(
+    block: str, value: object, expected: str
+) -> None:
+    """Found sweeping for codex round 2's non-object baseline in bind: validate_evidence
+    raised AttributeError on these. Malformed evidence is a problem it names."""
+    data = {**_valid_evidence(), block: value}
+    problems = verify_mod.validate_evidence(data)
+    assert any(expected in p for p in problems), problems
+
+
 def test_the_valid_evidence_fixture_is_valid() -> None:
     assert verify_mod.validate_evidence(_valid_evidence()) == []
 

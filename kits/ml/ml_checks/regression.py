@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Sized
 from typing import Any
 
 import numpy as np
@@ -102,6 +102,22 @@ def _first_difference(a: Any, b: Any, path: str, atol: float, rtol: float) -> st
     return None if a == b else f"{path} ({a!r} vs {b!r})"
 
 
+def _is_empty(value: Any) -> bool:
+    """None, or a container or array with nothing in it: two of them never differ."""
+    if value is None:
+        return True
+    if isinstance(value, np.ndarray):
+        return value.size == 0
+    return isinstance(value, Sized) and len(value) == 0
+
+
+def _describe(value: Any) -> str:
+    if value is None:
+        return "None"
+    shape = getattr(value, "shape", None)
+    return f"an empty {type(value).__name__}" + (f" of shape {shape}" if shape else "")
+
+
 def assert_deterministic(
     fn: Callable[[int], Any],
     seed: int,
@@ -122,10 +138,11 @@ def assert_deterministic(
     # Deep-copy each output: a function that returns a shared buffer it writes in
     # place would otherwise be compared with itself and always pass.
     first = copy.deepcopy(fn(seed))
-    if first is None:
+    if _is_empty(first):
         raise CheckFailed(
-            "assert_deterministic: fn returned None, so there is nothing to compare. "
-            "Return the outputs (metrics, predictions, weights) you want to be reproducible"
+            f"assert_deterministic: fn returned {_describe(first)}, so there is nothing to"
+            " compare. Return the outputs (metrics, predictions, weights) you want to be"
+            " reproducible"
         )
     for run in range(1, runs):
         found = _first_difference(first, copy.deepcopy(fn(seed)), "$", atol, rtol)

@@ -553,24 +553,23 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
     problems += [f"seed {s} is listed more than once" for s in _repeated_seeds(seeds)]
     if seeds and len(set(seeds)) < MIN_SEEDS:
         problems.append(f"only {len(set(seeds))} seeds; at least {MIN_SEEDS} required")
-    per_seed = (data.get("metrics") or {}).get("per_seed") or {}
+    metrics, per_seed, shape = _metric_block(data.get("metrics"), "metrics")
+    problems += shape
     missing = [str(s) for s in seeds if str(s) not in per_seed]
     if missing:
         problems.append(f"metrics missing for seeds {missing}")
     problems += _unlisted_seeds(per_seed, seeds, "metrics")
-    problems += _empty_metrics(per_seed, "metric")
     problems += _non_finite(per_seed, "metric")
     problems += _identical_across_seeds(per_seed, "metric")
     problems += _uneven_metrics(per_seed, "metric")
-    problems += _summary_mismatch(data.get("metrics") or {}, "metrics")
+    problems += _summary_mismatch(metrics, "metrics")
     if "baseline" in data:
-        baseline = data["baseline"] if isinstance(data["baseline"], dict) else {}
-        base = baseline.get("per_seed", {})
+        baseline, base, shape = _metric_block(data["baseline"], "baseline")
+        problems += shape
         unpaired = [str(s) for s in seeds if str(s) not in base]
         if unpaired:
             problems.append(f"baseline missing for seeds {unpaired}")
         problems += _unlisted_seeds(base, seeds, "baseline")
-        problems += _empty_metrics(base, "baseline")
         problems += _non_finite(base, "baseline")
         problems += _uneven_metrics(base, "baseline")
         problems += _summary_mismatch(baseline, "baseline")
@@ -585,6 +584,24 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
         if absent:
             problems.append(f"required packages with no recorded version: {absent}")
     return problems
+
+
+def _metric_block(
+    block: Any, what: str
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
+    """A metrics or baseline block, its per-seed entries that are objects, and what is
+    wrong with its shape: the checks after this read only the shape they expect, so
+    malformed evidence is reported, never a crash."""
+    if block is None:
+        return {}, {}, []
+    if not isinstance(block, dict):
+        return {}, {}, [f"{what} must be an object with per_seed, got {type(block).__name__}"]
+    raw = block.get("per_seed") or {}
+    if not isinstance(raw, dict):
+        return {**block, "per_seed": {}}, {}, [f"{what} per_seed must be an object keyed by seed"]
+    found = _empty_metrics(raw, "metric" if what == "metrics" else what)
+    kept = {k: v for k, v in raw.items() if isinstance(v, dict) and v}
+    return {**block, "per_seed": kept}, kept, found
 
 
 def _unlisted_seeds(per_seed: Any, seeds: list[Any], what: str) -> list[str]:

@@ -287,6 +287,31 @@ def test_dangling_symlink_stops_adopt_before_any_write(
     assert tracked_files(scratch_repo) == before, "adopt.sh wrote files before refusing"
 
 
+@pytest.mark.parametrize("name", [".gitignore", "openspec/config.yaml"])
+def test_a_file_adopt_rewrites_may_not_be_a_symlink(
+    scratch_repo: Path, tmp_path: Path, name: str
+) -> None:
+    """Codex round 2: openspec init rewrites config.yaml and adopt copies the saved one
+    back through whatever is at that path, so a link to a file outside the project is
+    written to. A link is refused even when its target exists, as for .gitignore."""
+    target = tmp_path / "outside" / "config.yaml"
+    target.parent.mkdir()
+    target.write_text("schema: spec-driven\n# the other project's own config\n")
+    original = target.read_text()
+    link = scratch_repo / name
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks not available")
+    before = tracked_files(scratch_repo)
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode != 0, result.stdout
+    assert name in result.stderr and "symlink" in result.stderr, result.stderr
+    assert target.read_text() == original, f"adopt.sh wrote through the {name} symlink"
+    assert tracked_files(scratch_repo) == before, "adopt.sh wrote files before refusing"
+
+
 @pytest.mark.scenario("Symlinked directory in the target")
 @pytest.mark.parametrize(
     "directory",

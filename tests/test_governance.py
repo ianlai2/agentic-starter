@@ -255,6 +255,90 @@ def test_each_gap_in_the_pr_body_is_reported(body: str, expected: str) -> None:
     assert any(expected in p for p in g.check_pr_body(body)), g.check_pr_body(body)
 
 
+HEAD = "c" * 40
+RUN_URL = "https://github.com/o/r/actions/runs/123"
+
+
+def _ready(line: str) -> str:
+    return _answered().replace("## Summary\n\nx\n", f"## Summary\n\nx\n\n{line}\n")
+
+
+def _run_json(**over: object) -> dict[str, object]:
+    run = {"id": 123, "path": ".github/workflows/ci.yml", "head_sha": HEAD,
+           "status": "completed", "conclusion": "success"}  # fmt: skip
+    return {**run, **over}
+
+
+def _jobs(**conclusions: str) -> dict[str, object]:
+    names = {"changes": "success", "test (ubuntu-latest)": "success",
+             "test (windows-latest)": "success", **conclusions}  # fmt: skip
+    return {"jobs": [{"name": n, "status": "completed", "conclusion": c}
+                     for n, c in names.items()]}  # fmt: skip
+
+
+def test_ready_to_merge_no_needs_no_run() -> None:
+    assert g.check_pr_body(_ready("Ready to merge: no, codex round 2 failed")) == []
+    assert g.ready_claim(_ready("Ready to merge: no")) is None
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Ready to merge: yes", "names no full head SHA"),
+        (f"**Ready to merge: yes** at {HEAD}", "links no CI run"),
+        (f"Ready to merge: yes, at {'d' * 40}, {RUN_URL}", f"but the head is {HEAD}"),
+    ],
+    ids=["bare-yes", "no-run", "stale-sha"],
+)
+def test_ready_to_merge_yes_names_the_head_and_a_run(line: str, expected: str) -> None:
+    """Codex round 2: "Ready to merge" beside an old or cancelled run passed, since the
+    check never saw CI state. Checklist item 30 is now enforced by the PR-body workflow."""
+    problems = g.check_pr_body(_ready(line), head=HEAD, run=_run_json(), jobs=_jobs())
+    assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("run", "jobs", "expected"),
+    [
+        (_run_json(head_sha="d" * 40), _jobs(), "ran at dddddddddddd"),
+        (_run_json(conclusion="cancelled"), _jobs(), "not a completed success"),
+        (_run_json(status="in_progress", conclusion=None), _jobs(), "not a completed success"),
+        (_run_json(path=".github/workflows/pr-body.yml"), _jobs(), "is not the CI workflow"),
+        (_run_json(), _jobs(**{"test (windows-latest)": "skipped"}),
+         "no green test job on windows-latest"),
+        (_run_json(), {"jobs": []}, "no green test job on ubuntu-latest"),
+        (_run_json(), _jobs(lint="failure"), "job lint ended failure"),
+        (None, None, "can't check the run"),
+    ],
+    ids=["other-sha", "cancelled", "running", "other-workflow", "windows-skipped", "no-jobs",
+         "a-job-failed", "run-not-fetched"],
+)  # fmt: skip
+def test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head(
+    run: dict[str, object] | None, jobs: dict[str, object] | None, expected: str
+) -> None:
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}")
+    assert g.check_pr_body(body, head=HEAD, run=_run_json(), jobs=_jobs()) == []
+    problems = g.check_pr_body(body, head=HEAD, run=run, jobs=jobs)
+    assert any(expected in p for p in problems), problems
+
+
+def test_the_pr_body_workflow_fetches_the_linked_run() -> None:
+    """Without the run and its jobs the claim can't be checked, so the workflow fetches
+    them with the read-only token and passes them, with the head SHA, to the check."""
+    import yaml
+
+    flow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "pr-body.yml").read_text(encoding="utf-8")
+    )
+    assert flow["permissions"] == {"contents": "read", "actions": "read"}
+    steps = [s for job in flow["jobs"].values() for s in job["steps"]]
+    run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
+    assert run["env"]["HEAD"] == "${{ github.event.pull_request.head.sha }}"
+    for part in ("--ready-run-id", "actions/runs/$run\"", "/jobs", "--head \"$HEAD\"",
+                 "--run ", "--jobs "):  # fmt: skip
+        assert part in run["run"], part
+
+
 def test_the_cli_checks_a_pr_body_file(tmp_path: Path) -> None:
     body = tmp_path / "body.md"
     body.write_text(_answered(), encoding="utf-8")

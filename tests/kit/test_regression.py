@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pytest
 
@@ -80,6 +82,19 @@ _BUFFER = np.zeros(3)
 def _shared_buffer(seed: int) -> np.ndarray:
     _BUFFER[:] = np.random.default_rng().normal(size=3)  # unseeded, written in place
     return _BUFFER
+
+
+@pytest.mark.proves("assert_deterministic")
+@pytest.mark.parametrize(
+    "output",
+    [None, {}, [], (), set(), "", b"", np.array([]), np.zeros((3, 0))],
+    ids=["none", "dict", "list", "tuple", "set", "str", "bytes", "array", "array-3x0"],
+)
+def test_an_empty_output_compares_nothing(output: object) -> None:
+    """Codex round 2: `{}`, `[]` or an empty array passed vacuously, since two empty
+    outputs never differ. Limit: a non-empty container of empty ones still passes."""
+    with pytest.raises(CheckFailed, match="nothing to compare"):
+        assert_deterministic(lambda _seed: copy.deepcopy(output), seed=0)
 
 
 @pytest.mark.proves("assert_deterministic")
