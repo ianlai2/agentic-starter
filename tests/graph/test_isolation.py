@@ -12,7 +12,12 @@ import ast
 from pathlib import Path
 
 import pytest
-from test_experiment_graph import _approve_when_asked, cooperative, run_graph, toy  # noqa: F401
+from test_experiment_graph import (  # type: ignore[import-not-found, unused-ignore]  # sibling
+    _approve_when_asked,
+    cooperative,
+    run_graph,
+    toy,  # noqa: F401
+)
 from toy_helpers import Project, copy_project
 
 from experiment_graph import gates
@@ -85,5 +90,5 @@ def test_nothing_outside_the_tests_replaces_the_isolation_probe() -> None:
             targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
             for t in targets:
                 if isinstance(t, ast.Attribute) and t.attr == "isolation_problems":
-                    found.append(f"{path.name}:{node.lineno}")
+                    found.append(f"{path.name}:{t.lineno}")
     assert found == []

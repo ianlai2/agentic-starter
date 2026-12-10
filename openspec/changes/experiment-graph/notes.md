@@ -47,6 +47,7 @@
 - [nondeterminism] Codex round 3, row 7 on PR 3 (open since round 2): the clock rule missed `import time as t; t.sleep(2)` and a timed `.wait(n)` → module aliases are followed, and a `.wait(` with a timeout whose result is discarded is flagged; the two `proc.wait(timeout=…)` calls in the kit tests now assert the process ended (`tests/test_tooling.py::test_the_clock_rule_catches_aliases_and_timed_waits`, `tests/test_tooling.py::test_a_bounded_wait_for_a_state_is_not_a_sleep`).
 - [missing-test] Fixing the scenario-marker pattern (PR 1) made governance read `@pytest.mark.scenario("Nothing a gate reads is the implementer's")` for the first time: no spec scenario had that name, so the audited-run test was linked to nothing → the scenario is now in the spec (`tests/test_governance.py::test_repo_scenarios_all_name_a_test`).
 - [spec-contradiction] Codex round 3, row 8 on PR 3: the "Implementer lowers the bar" scenario said `check-evidence` refuses, while its test asserts the handoff refusal before the verifier → the scenario now says the handoff refuses, naming `threshold.toml`; check-evidence's own refusal is the kit's scenario.
+- [wrong-command] Item 5's push failed lint on PRs 3 to 5 (CI run 48534260080): CI's `mypy` checks the tests too, and locally I had run `mypy -p experiment_graph`, so a sibling-test import without its ignore and `node.lineno` on a bare `ast.AST` in `tests/graph/test_isolation.py` went unseen → fixed, and the local run before a push is CI's own `mypy` with no arguments.
 
 ## Proofs that checks fail
 
@@ -254,3 +255,4 @@ result: FAIL: no passing gate (gate fail, verdict fail) | finisher said: experim
 - [gate-trusts-agent] Isolation itself: candidate code still runs with the gate's rights. Every run ends inconclusive until agentgraph's canary probe lands and is re-vendored; `isolation_problems` is the one place that changes.
 - [gate-trusts-agent] The import and command rules read Python imports and command words: an import built at run time, or a file reached through a shell script or an entry point, isn't seen.
 - [nondeterminism] The clock rule reads `tests/` only; a helper outside it that sleeps isn't checked.
+- [wrong-command] The local run before a push is still typed by hand; nothing makes it the same commands as CI's jobs (the mutant run and the bare `mypy` were both missed once).
