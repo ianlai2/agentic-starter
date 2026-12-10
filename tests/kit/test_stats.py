@@ -316,3 +316,41 @@ def test_verdict_refuses_what_it_cannot_judge() -> None:
         verdict([], higher_is_better=True, min_improvement=0.0)
     with pytest.raises(ValueError, match="alpha"):
         verdict([0.1, 0.2, 0.3, 0.1, 0.2], higher_is_better=True, min_improvement=0.0, alpha=1.5)
+
+
+@pytest.mark.scenario("An alpha the test cannot resolve")
+@pytest.mark.parametrize(("n", "alpha"), [(17, 1e-6), (20, 1e-6), (5, 1e-320), (20, 1e-5)])
+def test_an_alpha_the_test_cannot_resolve_is_inconclusive(n: int, alpha: float) -> None:
+    """Codex rows 1-2 on PR 5: beyond 16 seeds the test is Monte Carlo, whose smallest p
+    is 1/20001; a tiny alpha must be judged, not overflow."""
+    diffs = [0.1 + 0.01 * i for i in range(n)]
+    v = verdict(diffs, min_improvement=0.0, higher_is_better=True, alpha=alpha)
+    assert v.status == "inconclusive", v.reasons
+    assert "cannot resolve" in v.reasons[0], v.reasons
+    with pytest.raises(CheckFailed, match="cannot resolve"):
+        assert_significant_improvement(
+            diffs, min_improvement=0.0, higher_is_better=True, alpha=alpha
+        )
+
+
+def test_an_alpha_the_monte_carlo_test_reaches_still_passes() -> None:
+    """Control: 20 strong seeds at alpha 0.001 (above 1/20001) are judged as before."""
+    diffs = [0.1 + 0.01 * i for i in range(20)]
+    v = verdict(diffs, min_improvement=0.0, higher_is_better=True, alpha=1e-3)
+    assert v.status == "pass", v.reasons
+
+
+@pytest.mark.parametrize("resamples", [0, -1, True, 2.5])
+def test_the_permutation_test_refuses_bad_resamples_on_every_path(resamples: Any) -> None:
+    """Codex row 4 on PR 5: resamples=0 was accepted on the exact path."""
+    with pytest.raises(ValueError, match="resamples"):
+        paired_permutation_test([0.1, 0.2, 0.3], resamples=resamples)
+    with pytest.raises(ValueError, match="resamples"):
+        paired_permutation_test([0.1] * 20, resamples=resamples)
+
+
+def test_many_seeds_with_few_non_zero_differences_need_more_seeds_not_another_alpha() -> None:
+    """20 seeds of which 17 differences are zero: the problem is the 3 non-zero ones."""
+    diffs = [0.0] * 17 + [0.2, 0.3, 0.4]
+    v = verdict(diffs, min_improvement=0.0, higher_is_better=True, alpha=0.05)
+    assert v.status != "pass" and v.reasons[0].startswith("insufficient seeds"), v.reasons

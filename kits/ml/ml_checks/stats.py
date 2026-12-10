@@ -40,6 +40,7 @@ CHECKS = (
 )
 
 EXACT_UP_TO = 16  # 2**16 = 65,536 sign patterns
+PERMUTATION_RESAMPLES = 20_000  # beyond EXACT_UP_TO; its smallest p is 1 / 20,001
 
 
 @dataclass(frozen=True)
@@ -139,10 +140,12 @@ def paired_permutation_test(
     diffs: Sequence[float],
     *,
     exact_up_to: int = EXACT_UP_TO,
-    resamples: int = 20_000,
+    resamples: int = PERMUTATION_RESAMPLES,
     seed: int = 0,
 ) -> float:
     """One-sided p-value that the mean difference is > 0, by sign flipping."""
+    if isinstance(resamples, bool) or not isinstance(resamples, int) or resamples < 1:
+        raise ValueError(f"resamples must be an integer of at least 1, not {resamples!r}")
     d = _validated(diffs)
     n = len(d)
     observed = d.sum()
@@ -151,8 +154,6 @@ def paired_permutation_test(
         patterns = np.arange(2**n)[:, None] >> np.arange(n) & 1
         sums = (1 - 2 * patterns) @ d
         return float(np.mean(sums >= observed - tie))
-    if resamples < 1:
-        raise ValueError(f"resamples must be at least 1, not {resamples}")
     rng = np.random.default_rng(seed)
     signs = rng.choice(np.array([-1.0, 1.0]), size=(resamples, n))
     k = int(np.count_nonzero(signs @ d >= observed - tie))
@@ -202,17 +203,41 @@ def _informative(d: np.ndarray) -> int:
     return int(np.count_nonzero(np.abs(d) > floor))
 
 
+def _seeds_for(alpha: float) -> int:
+    """The fewest non-zero differences whose exact test can reach alpha (2**-n <= alpha).
+    Written as -log2(alpha): 1 / alpha overflows for a tiny alpha."""
+    return math.ceil(-math.log2(alpha))
+
+
+def _smallest_p(n: int, nonzero: int) -> float:
+    """The smallest p `paired_permutation_test` can give n differences, `nonzero` of them
+    informative: 2**-nonzero when exact, and never below 1 / (resamples + 1) beyond."""
+    exact = 2.0**-nonzero
+    return exact if n <= EXACT_UP_TO else max(exact, 1 / (PERMUTATION_RESAMPLES + 1))
+
+
 def _insufficient(d: np.ndarray, alpha: float) -> str | None:
     """The reason the differences can't reach alpha at all, or None. Only non-zero
     differences count: a zero flips to itself, so it can't make p smaller."""
     nonzero = _informative(d)
-    if nonzero > EXACT_UP_TO or 2.0**-nonzero <= alpha:
+    floor = _smallest_p(len(d), nonzero)
+    if floor <= alpha:
         return None
+    monte_carlo_floor = 1 / (PERMUTATION_RESAMPLES + 1)
+    if alpha < 2.0**-EXACT_UP_TO or (len(d) > EXACT_UP_TO and alpha < monte_carlo_floor):
+        return (
+            f"the test cannot resolve alpha {alpha:g}: with {len(d)} seeds the smallest p it can"
+            f" give is {floor:.3g} (exact up to {EXACT_UP_TO} seeds, 2**-n; beyond that Monte"
+            f" Carlo with {PERMUTATION_RESAMPLES} resamples, 1/{PERMUTATION_RESAMPLES + 1}), so"
+            " p says nothing here. Pre-register an alpha the test can reach; until then report"
+            " the mean and interval"
+        )
     return (
-        f"insufficient seeds: {len(d)} seeds ({nonzero} non-zero differences) are too small"
-        f" to test: the smallest p a sign-flip test can give is {2.0**-nonzero:.4f} > alpha"
-        f" {alpha:g}, so p says nothing here. Run at least {math.ceil(math.log2(1 / alpha))}"
-        " seeds with non-zero differences; until then report the mean and interval"
+        f"insufficient seeds: {len(d)} seeds ({nonzero} non-zero differences) can't reach"
+        f" p <= {alpha:g}, too small to test: the smallest p a sign-flip test can give is"
+        f" {2.0**-nonzero:.4f} > alpha {alpha:g}, so p says nothing here. Run at least"
+        f" {_seeds_for(alpha)} seeds with non-zero differences; until then report the mean"
+        " and interval"
     )
 
 
@@ -234,7 +259,7 @@ def verdict(
     low, high = paired_bootstrap_ci(
         d.tolist(), confidence=confidence, resamples=resamples, seed=seed
     )
-    p = paired_permutation_test(d.tolist(), seed=seed)
+    p = paired_permutation_test(d.tolist(), seed=seed)  # PERMUTATION_RESAMPLES
     reasons = []
     if mean < min_improvement:
         reasons.append(
@@ -280,14 +305,9 @@ def assert_significant_improvement(
     """
     d = _oriented(diffs, higher_is_better)
     _check_settings(min_improvement, alpha)
-    n, nonzero = len(d), _informative(d)
-    if nonzero <= EXACT_UP_TO and 2.0**-nonzero > alpha:
-        needed = math.ceil(math.log2(1 / alpha))
-        raise CheckFailed(
-            f"{n} seeds ({nonzero} non-zero differences) can't reach p <= {alpha:g}: the"
-            f" smallest p a sign-flip test can give is {2.0**-nonzero:.4f}. Run at least"
-            f" {needed} seeds."
-        )
+    insufficient = _insufficient(d, alpha)
+    if insufficient:
+        raise CheckFailed(insufficient)
     v = verdict(
         list(diffs),
         min_improvement=min_improvement,

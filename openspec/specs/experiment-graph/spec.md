@@ -157,6 +157,11 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **WHEN** the gate parses it
 - **THEN** it is refused, naming the 7 seeds needed; with 7 seeds it is accepted, and never with fewer than 5 whatever the alpha
 
+#### Scenario: A pre-registered alpha the test cannot resolve
+- **GIVEN** a pre-registration with `alpha = 1e-320` and 5 seeds, `alpha = 1e-6` and 20 seeds, or `alpha = 1e-5` and 16 or 17 seeds
+- **WHEN** the gate parses it
+- **THEN** it is refused with a reason, never an overflow, and the gate's limits equal the kit's
+
 #### Scenario: A loss that got worse reaches the gate
 - **GIVEN** an approved pre-registration for a `loss` with `higher_is_better = false`, and evidence where the candidate's loss is 0.4 higher than the baseline's
 - **WHEN** the gate's judge runs

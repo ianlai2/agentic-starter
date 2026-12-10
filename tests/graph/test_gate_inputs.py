@@ -651,6 +651,24 @@ def test_the_gate_needs_enough_seeds_for_the_preregistered_alpha(
             gates.parse_preregistration(text)
 
 
+@pytest.mark.scenario("A pre-registered alpha the test cannot resolve")
+@pytest.mark.parametrize(("alpha", "n"), [("1e-320", 5), ("1e-6", 20), ("1e-5", 17), ("1e-5", 16)])
+def test_an_alpha_the_test_cannot_resolve_is_refused(alpha: str, n: int) -> None:
+    """Codex rows 1-2 on PR 5: past 16 seeds the kit's test is Monte Carlo (smallest p
+    1/20001), and a tiny alpha must be refused, not overflow."""
+    seeds = list(range(n))
+    text = LOSS.replace(str(FIVE), str(seeds)) + f"alpha = {alpha}\n[budget]\nmax_calls = 9\n"
+    with pytest.raises(ValueError, match=r"cannot resolve|can.t reach alpha"):
+        gates.parse_preregistration(text)
+
+
+def test_the_gate_and_the_kit_agree_on_what_the_test_can_resolve() -> None:
+    from ml_checks import stats
+
+    assert gates.EXACT_UP_TO == stats.EXACT_UP_TO
+    assert gates.PERMUTATION_RESAMPLES == stats.PERMUTATION_RESAMPLES
+
+
 @pytest.mark.parametrize(
     ("alpha", "ok"),
     [("alpha = 0.01\n", True), ("alpha = 0\n", False), ("alpha = 1.5\n", False),

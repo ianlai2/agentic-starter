@@ -268,3 +268,47 @@ def test_meta_tests_cover_every_check_module() -> None:
         assert sorted(_listed_modules(path)) == found, (
             f"{path.name}: CHECK_MODULES must list every ml_checks module with CHECKS"
         )
+
+
+# Modules with public functions that are not checks, and why. Every other ml_checks module
+# with a public function or class must register CHECKS, so the meta-tests above see it.
+NOT_CHECK_MODULES = {
+    "ml_checks.errors": "only the CheckFailed exception the checks raise",
+    "ml_checks.verify": "the verify CLI and its evidence helpers, tested in test_verify.py",
+}
+
+
+def _unregistered(modules: dict[str, types.ModuleType]) -> list[str]:
+    """Modules that define a public function or class but no CHECKS and no exemption."""
+    return sorted(
+        name
+        for name, module in modules.items()
+        if not hasattr(module, "CHECKS")
+        and name not in NOT_CHECK_MODULES
+        and any(
+            not attr.startswith("_")
+            and callable(value)
+            and getattr(value, "__module__", None) == name
+            for attr, value in vars(module).items()
+        )
+    )
+
+
+def test_a_module_with_a_public_check_and_no_registration_is_found() -> None:
+    """Codex row 3 on PR 5: discovery listed only modules that already had CHECKS."""
+    fake = types.ModuleType("ml_checks.fake")
+    exec("def assert_new(): pass\n", fake.__dict__)
+    fake.assert_new.__module__ = "ml_checks.fake"
+    assert _unregistered({"ml_checks.fake": fake}) == ["ml_checks.fake"]
+
+
+def test_every_module_with_public_functions_registers_checks_or_says_why() -> None:
+    import ml_checks
+
+    names = [f"ml_checks.{m.name}" for m in pkgutil.iter_modules(ml_checks.__path__)]
+    modules = {n: importlib.import_module(n) for n in names}
+    assert set(NOT_CHECK_MODULES) <= set(modules), "an exemption names a module that is gone"
+    assert _unregistered(modules) == [], (
+        "these modules have public functions but no CHECKS: register them (then prove"
+        " them) or add them to NOT_CHECK_MODULES with the reason"
+    )

@@ -25,7 +25,7 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **THEN** between 88% and 98% of the intervals contain the true mean
 
 ### Requirement: The verdict refuses what it can't judge
-`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the number of non-zero differences can't reach alpha (a zero difference can't make p smaller), and name the number needed. `verdict` SHALL report a status of `pass`, `fail` or `inconclusive`: insufficient seeds as the only reason SHALL be `inconclusive`, never `pass`, and any other reason SHALL be `fail`. The verdict SHALL keep the per-seed improvements, oriented by the direction, which is applied in one place. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
+`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the test can't reach alpha: too few non-zero differences (a zero difference can't make p smaller), naming the number needed, or an alpha below the smallest p the test can give (2⁻ⁿ exact up to 16 seeds, 1/20001 by Monte Carlo beyond), saying it cannot resolve that alpha. `verdict` SHALL report a status of `pass`, `fail` or `inconclusive`: insufficient seeds as the only reason SHALL be `inconclusive`, never `pass`, and any other reason SHALL be `fail`. The verdict SHALL keep the per-seed improvements, oriented by the direction, which is applied in one place. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
 
 #### Scenario: Too few seeds
 - **GIVEN** 3 seeds with a large, consistent improvement
@@ -36,6 +36,11 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **GIVEN** 3 seeds with a large, consistent improvement, or 6 seeds of which 2 differences are zero
 - **WHEN** the verdict is computed at alpha 0.05
 - **THEN** its status is `inconclusive` with the reason "insufficient seeds", never `pass`; 3 seeds below the bar are a `fail`
+
+#### Scenario: An alpha the test cannot resolve
+- **GIVEN** 17 or 20 strong seeds at alpha 1e-6 (beyond 16 seeds the test is Monte Carlo, smallest p 1/20001), or 5 seeds at alpha 1e-320
+- **WHEN** the verdict is computed, and the check runs
+- **THEN** the verdict is `inconclusive` saying the test cannot resolve that alpha, the check fails saying the same, and nothing overflows; 20 strong seeds at alpha 0.001 still pass
 
 #### Scenario: Improvement below the bar
 - **GIVEN** 10 seeds with a significant but small improvement of 0.02

@@ -223,6 +223,9 @@ def parse_preregistration(text: str) -> Preregistration:
             f"preregistration alpha must be a number in (0, 1) (default {DEFAULT_ALPHA}),"
             f" got {alpha!r}"
         )
+    problem = unresolvable(float(alpha), len(set(seeds)))
+    if problem:
+        raise ValueError(problem)
     needed = seeds_needed(float(alpha))
     if len(set(seeds)) < needed:
         raise ValueError(
@@ -248,10 +251,33 @@ def parse_preregistration(text: str) -> Preregistration:
     )
 
 
+# What the kit's sign-flip test (ml_checks.stats) can resolve: exact up to EXACT_UP_TO
+# seeds (smallest p 2**-n), Monte Carlo beyond (smallest p 1 / (PERMUTATION_RESAMPLES + 1)).
+# A test checks that these equal the kit's.
+EXACT_UP_TO = 16
+PERMUTATION_RESAMPLES = 20_000
+
+
 def seeds_needed(alpha: float) -> int:
     """The fewest paired seeds whose sign-flip test can reach `alpha` (2**-n <= alpha),
-    and never fewer than MIN_SEEDS (the user's seed amendment)."""
-    return max(MIN_SEEDS, math.ceil(math.log2(1 / alpha)))
+    and never fewer than MIN_SEEDS (the user's seed amendment). -log2(alpha), because
+    1 / alpha overflows for a tiny alpha."""
+    return max(MIN_SEEDS, math.ceil(-math.log2(alpha)))
+
+
+def unresolvable(alpha: float, seeds: int) -> str | None:
+    """Why the kit's test cannot resolve `alpha` with `seeds` seeds at any effect size,
+    or None when it can."""
+    floor = 2.0**-seeds
+    if seeds > EXACT_UP_TO:
+        floor = max(floor, 1 / (PERMUTATION_RESAMPLES + 1))
+    if alpha >= floor or (seeds <= EXACT_UP_TO and alpha >= 2.0**-EXACT_UP_TO):
+        return None
+    return (
+        f"preregistration alpha {alpha:g} with {seeds} seeds: the test cannot resolve it (exact"
+        f" up to {EXACT_UP_TO} seeds, smallest p 2**-n; beyond that Monte Carlo, smallest p"
+        f" 1/{PERMUTATION_RESAMPLES + 1}); pre-register a larger alpha"
+    )
 
 
 def _json(board: dict[str, str], key: str) -> dict[str, Any] | None:
