@@ -14,6 +14,9 @@
 - [masked-failure] Steering's batch 4/5: the judge had no metric direction, so a loss 0.4 higher than the baseline passed as a 0.4 gain → `threshold.toml` must declare `higher_is_better`, the judge refuses one that doesn't, and flips the sign once for a lower-is-better metric; `test_a_loss_that_got_worse_fails_the_judge`, `test_judge_fails_closed[no-direction|direction-not-a-bool]`.
 - [config] Steering's batch 5, item 2: the toy's candidate knob and its evaluation (`test_size`) shared `configs/run.toml`, so nothing could protect the evaluation without freezing the candidate → split into `configs/model.toml` (tunable) and `configs/eval.toml` (protected), with `protected` in `verify.toml` listing `train.py`, `configs/eval.toml`, `data/` and `make_data.py`; `test_the_scoring_path_is_declared_protected`. The experiment graph enforces the list.
 - [masked-failure] The judge counted a repeated seed once and needed only 3 distinct seeds, below what a paired sign-flip test needs to reach alpha 0.05 (PR 5's finding 6 and the user's seed amendment) → it refuses a seed listed more than once, naming it, and needs 5 distinct seeds. `tests/test_toy_experiment.py::test_judge_fails_closed[four-seeds]`, `[repeated-seed]`.
+- [masked-failure] The notes said the run "used 5 fresh seeds, so the stricter judge gives the same verdict", beside committed evidence with seeds 3, 4 and 5, which today's judge refuses (codex round 2 on PR 2, item 2 of steering's brief) → `scripts/notes_evidence.py` recomputes every seed count and metric number in a run section from the evidence it names, and the batch-2 result is labelled exploratory; `tests/test_notes_evidence.py`, `tests/test_toy_experiment.py::test_the_committed_three_seed_result_is_not_a_pass`.
+- [prereg-order] `experiment.md` kept "at least 3 distinct seeds" after the judge moved to 5, and seeds 6 and 7 were added after results on the listed seeds had been seen → the decision rule and the judge's header state 5, `experiment.md` says why results on the old rule or on seeds 6 and 7 are exploratory; `test_the_judge_and_the_preregistration_state_its_seed_rule`.
+- [masked-failure] The judge counted a boolean metric as a number (`true` read as 1, a +0.5 gain), reported a `metrics` list as "no baseline", accepted a string of digits as five seeds, and crashed on a per-seed value that wasn't an object (codex round 2, found again by the item 1 sweep) → each is refused with its own message; `test_judge_fails_closed[boolean-metric]`, `[metrics-not-an-object]`, `[seed-block-not-an-object]`, `[seeds-a-string]`, `[boolean-seed]`.
 
 ## Proofs that checks fail
 
@@ -25,8 +28,14 @@
 - Batch-2 review: the old judge printed `PASS … over 1 seeds` for seeds `[0]` and `PASS … over 3 seeds` for `[0, 0, 0]`. With the old judge, `test_judge_runs_check_evidence` (edited metrics: `PASS … +0.4567`) and `test_threshold_committed_with_the_code_is_refused` (`PASS … min_improvement 0.14`) failed. With `experiment.md` stating 0.1 instead of 0.15, the new `test_threshold_is_preregistered_in_experiment_md` fails (`[0.1] == [0.15]`); the old substring test passed it. All pass after.
 - Direction, before the fix: `test_a_loss_that_got_worse_fails_the_judge` failed with `Failed: DID NOT RAISE CheckFailed` (candidate loss 0.9 against baseline 0.5 passed), and the two `fails_closed` direction cases passed a threshold with no `higher_is_better`.
 - **Seed floor:** the new judge cases with the old `judge.py`: `2 failed` (`test_judge_fails_closed[four-seeds]`, `[repeated-seed]`).
+- **Notes against the evidence** (10 Dec), on the notes as they stood at `06cac9e`: `test_the_repo_notes_match_their_committed_evidence` failed with 4 problems: the three run sections named no evidence, and the change's `evidence/` folder was compared with no claim. With only the `Evidence:` lines added, the check compared the batch-2 judge line (it matched) and reported the by-hand section: not labelled exploratory; "Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n = 3)" and "The run used 5 fresh seeds, so the stricter judge gives the same verdict on it" state numbers no committed evidence backs. The current judge on the committed evidence: `CheckFailed: evidence has seeds [3, 4, 5]: at least 5 distinct seeds are needed to judge`.
+- **Judge types** (10 Dec), the new cases with the old `judge.py`: `7 failed, 12 passed` (`boolean-metric` passed with +1.0000 per seed, `metrics-not-an-object` said "no baseline", `seed-block-not-an-object` raised `AttributeError`, `seeds-a-string` and `boolean-seed` were not refused for their own reason; the seed-rule test found 3 in the judge's header and in `experiment.md`; the notes had no exploratory heading).
 
-## Confirmatory run (batch-2, item 13)
+## First confirmatory run (batch-2, item 13), now exploratory
+
+Evidence: `openspec/changes/toy-experiment/evidence/09a1b7065a11f07e0ce693a0a89b714b1b762255/evidence.json`
+
+This run was made under the decision rule of the time, a 3-seed floor. The judge now has a 5-seed floor and refuses this evidence (its message is under Proofs), so the result is exploratory: it does not meet the pre-registered rule. No confirmatory result exists under the 5-seed rule; a new run on seeds never run before is the owner's call.
 
 The pre-registration was committed on its own, then the sources, then adoption; seeds 3, 4 and 5 had never been run. Same isolated setup as the exploratory run below. Commit log of that project (`evidence/gitlog.txt`):
 
@@ -48,9 +57,13 @@ The evidence and seed files are committed in `evidence/09a1b7065a11f07e0ce693a0a
 
 ## Exploratory run (3.1), which set the bar
 
+Evidence: none kept
+
 This run was made before the threshold existed; it is why the bar is 0.15. Its evidence was not kept, so its numbers are a record of what was seen, not evidence.
 
-## By-hand run (3.1)
+## By-hand run (3.1), exploratory
+
+Evidence: none kept
 
 Followed the README and `skills/verify-experiment/SKILL.md` as a user would, in a scratch folder with no `PYTHONPATH`, the template's venv on `PATH`, and an isolated `HOME`:
 
@@ -78,13 +91,13 @@ $ python judge.py experiments/runs/363001dff45a…/evidence.json
 PASS: mean paired improvement in accuracy over 3 seeds: +0.3542 (per seed +0.3250, +0.4500, +0.2875); min_improvement 0.15
 ```
 
-Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n = 3); config `C = 1.0, max_iter = 200, test_size = 0.25`; numpy 2.5.5, pandas 3.1.2, scikit-learn 1.9.1, Python 3.12.3. Nothing in the skill or README was wrong or confusing on this path.
-- `experiment.md` still says "at least 3 distinct seeds": it is the committed pre-registration, and changing it after the runs would make `check-evidence` refuse them. The run used 5 fresh seeds, so the stricter judge gives the same verdict on it.
+This run's evidence was not committed, so the output above is a record of what was seen. Nothing in the skill or README was wrong or confusing on this path.
+- Corrected on 10 Dec: an earlier line here claimed more seeds than either run had, and that the stricter judge gives the same verdict. Both runs above used the seed count of their time (three each), which today's judge refuses. `experiment.md` now states the 5-seed rule and this history.
 
 ## Decisions made while user away
 
 - Mistake switches are flags (`--split rows`, `--features noise`) rather than the `leak=rows`/`weak=1` in the first design draft, to match the kit's `verify.toml` template, which uses flags.
-- `min_improvement = 0.15` was chosen after the exploratory run (+0.354 candidate, about −0.03 noise-only). Batch-2 review: that is not a pre-registration, so `experiment.md` now says so, and the result that counts is the confirmatory run on fresh seeds 3–5 (+0.275).
+- `min_improvement = 0.15` was chosen after the exploratory run (+0.354 candidate, about −0.03 noise-only). Batch-2 review: that is not a pre-registration, so `experiment.md` now says so, and the result meant to count was the confirmatory run on fresh seeds 3–5 (+0.275). Since the judge needs 5 seeds, that result is exploratory too (10 Dec).
 - Of steering's two options for item 10 (label it exploratory, or redo it properly), I did both: the history is stated, and the redo is the confirmatory run.
 - The lifecycle test adopts once per module and copies the adopted repo per variant, to keep the module near 30 seconds. It runs on Windows too: CI fails on skipped tests.
 - The judge prints ASCII `PASS:`/`FAIL:`, so it can't hit the cp1252 problem `verify` had on Windows.
@@ -97,3 +110,8 @@ Evidence summary: candidate accuracy 0.771 ± 0.126, baseline 0.417 ± 0.126 (n 
 - Done: spec, tasks 1.1–3.1; example, judge, lifecycle tests, by-hand run.
 - Next: 4.1: CI green on both OSes, review against the spec deltas, draft PR with base `embed-graph`.
 - Watch out: `examples/` is type-checked by mypy (strict) via `files = ["."]`; keep the example typed.
+
+## 2026-12-10 — Claude Code (agentic-starter cloud session)
+- Done: item 2 of steering's brief, test-first: the notes-to-evidence check (`scripts/notes_evidence.py`, run by `tests/test_notes_evidence.py` in CI's test job on both OSes), the batch-2 result labelled exploratory, `experiment.md` and the judge's header on the 5-seed rule, and the judge refuses booleans and malformed blocks. Tasks 3.5 and 3.6.
+- Next: item 3 of the brief (reward integrity, with the GPU allowance reserved before the job starts), on experiment-graph.
+- Watch out: the check reads only run sections (a heading with the word "run") and the claim forms listed in its docstring; numbers in Decisions, PR bodies or READMEs are not checked. A confirmatory toy result under the 5-seed rule doesn't exist; running one is the owner's call.

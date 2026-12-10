@@ -24,7 +24,7 @@ The train script SHALL split by patient and check, before training, that no pati
 - **THEN** it exits non-zero, the output names the patients found in both splits, and `verify evidence` refuses because there are no complete drive results
 
 ### Requirement: The judge applies the pre-registered threshold and fails closed
-The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean improvement over at least 5 distinct seeds for the metric named in `threshold.toml` (candidate − baseline when `higher_is_better` is true, baseline − candidate when it is false), and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 5 distinct seeds, with a seed listed more than once, when the baseline, the metric or a seed's pair is missing, when the evidence is unparseable, and when `threshold.toml` is missing, incomplete or doesn't declare `higher_is_better`. The example's `verify.toml` SHALL list everything that scores the candidate under `protected`, and the candidate's tunable settings SHALL live in a file outside that list.
+The judge SHALL first run `check-evidence` on the evidence and fail if it refuses, then compute the mean improvement over at least 5 distinct seeds for the metric named in `threshold.toml` (candidate − baseline when `higher_is_better` is true, baseline − candidate when it is false), and fail unless that mean is at least `min_improvement`. It SHALL fail with fewer than 5 distinct seeds, with a seed listed more than once, when the baseline, the metric or a seed's pair is missing, when a metric is not a number (a boolean included), when the seed list or a metric block has the wrong type, when the evidence is unparseable, and when `threshold.toml` is missing, incomplete or doesn't declare `higher_is_better`. The example's `verify.toml` SHALL list everything that scores the candidate under `protected`, and the candidate's tunable settings SHALL live in a file outside that list.
 
 #### Scenario: Weak model
 - **GIVEN** the adopted example with its eval command changed to `--features noise` (noise features only) and committed
@@ -56,6 +56,11 @@ The judge SHALL first run `check-evidence` on the evidence and fail if it refuse
 - **WHEN** the judge decides
 - **THEN** it fails and says seed 4 is listed more than once
 
+#### Scenario: A metric that is not a number
+- **GIVEN** evidence whose candidate accuracy is `true` on every seed
+- **WHEN** the judge decides
+- **THEN** it fails and says the metric is not a number, rather than counting `true` as 1
+
 #### Scenario: Hand-edited evidence
 - **GIVEN** committed evidence whose metrics were then edited by hand
 - **WHEN** the judge runs
@@ -68,3 +73,11 @@ The example SHALL list `experiment.md` and `threshold.toml` in `preregistration`
 - **GIVEN** the adopted example, with a commit that changes `threshold.toml` and `train.py` together
 - **WHEN** the lifecycle runs on that commit and the judge runs on its evidence
 - **THEN** every step before check-evidence exits 0, and check-evidence and the judge refuse, saying the pre-registration came in the same commit
+
+### Requirement: The change's notes report results only as the committed evidence supports them
+Every run section of the change's `notes.md` SHALL name its committed evidence, or say none was kept and call the run exploratory. Seed counts and metric numbers in a section with evidence SHALL match that evidence, and a section without evidence SHALL keep numbers to quoted output. A result produced under an older decision rule, or on seeds added after results were seen, SHALL be reported as exploratory, not as meeting the threshold.
+
+#### Scenario: Notes that claim more seeds than the evidence
+- **GIVEN** the repo's notes and their committed evidence
+- **WHEN** `scripts/notes_evidence.py` compares them
+- **THEN** it reports no problem and compares at least one claim; a note saying 5 seeds beside evidence with 3 is reported

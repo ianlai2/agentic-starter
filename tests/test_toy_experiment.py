@@ -268,6 +268,21 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better 
         (_evidence(), GOOD_THRESHOLD.replace("0.15", "nan"), "nan"),
         (_evidence(), 'metric = "accuracy"\nmin_improvement = 0.15\n', "higher_is_better"),
         (_evidence(), GOOD_THRESHOLD.replace("true", '"yes"'), "higher_is_better"),
+        pytest.param(
+            _evidence(metrics={"per_seed": {str(s): {"accuracy": True} for s in range(5)}}),
+            GOOD_THRESHOLD,
+            "not a number",
+            marks=pytest.mark.scenario("A metric that is not a number"),
+        ),
+        (_evidence(metrics=[]), GOOD_THRESHOLD, "metrics"),
+        (_evidence(baseline={"per_seed": []}), GOOD_THRESHOLD, "baseline"),
+        (
+            _evidence(metrics={"per_seed": {str(s): 0.9 for s in range(5)}}),
+            GOOD_THRESHOLD,
+            "seed 0",
+        ),
+        (_evidence(seeds="01234"), GOOD_THRESHOLD, "seeds"),
+        (_evidence(seeds=[0, 1, 2, 3, True]), GOOD_THRESHOLD, "seeds"),
         (_evidence(), GOOD_THRESHOLD, "PASS"),
     ],
     ids=[
@@ -281,6 +296,12 @@ GOOD_THRESHOLD = 'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better 
         "nan-threshold",
         "no-direction",
         "direction-not-a-bool",
+        "boolean-metric",
+        "metrics-not-an-object",
+        "baseline-per-seed-not-an-object",
+        "seed-block-not-an-object",
+        "seeds-a-string",
+        "boolean-seed",
         "control-passes",
     ],
 )
@@ -381,6 +402,33 @@ def test_threshold_is_preregistered_in_experiment_md() -> None:
         "verify"
     ]["seeds"]
     assert f"**Seeds:** {', '.join(map(str, seeds))}." in prereg
+
+
+def _stated_seed_floors(text: str) -> list[int]:
+    import re
+
+    return [int(n) for n in re.findall(r"(?:at least|fewer than)\s+(\d+)\s+distinct\s+seeds", text)]
+
+
+def test_the_judge_and_the_preregistration_state_its_seed_rule() -> None:
+    """The judge needs MIN_SEEDS distinct seeds; its header and experiment.md say the same
+    number everywhere (they said 3 after the judge moved to 5)."""
+    for text in (JUDGE.__doc__ or "", (EXAMPLE / "experiment.md").read_text(encoding="utf-8")):
+        floors = _stated_seed_floors(text)
+        assert floors, "the control: the seed rule must be stated at all"
+        assert set(floors) == {JUDGE.MIN_SEEDS}, floors  # type: ignore[attr-defined]
+
+
+def test_the_committed_three_seed_result_is_not_a_pass() -> None:
+    """The batch-2 run (seeds 3-5) predates the 5-seed rule: today's judge refuses it, so
+    the notes report it as exploratory, never as meeting the threshold."""
+    folder = REPO_ROOT / "openspec" / "changes" / "toy-experiment" / "evidence"
+    (path,) = folder.glob("*/evidence.json")
+    evidence = json.loads(path.read_text(encoding="utf-8"))
+    with pytest.raises(JUDGE.CheckFailed, match="5 distinct seeds"):  # type: ignore[attr-defined]
+        JUDGE.decide(evidence, EXAMPLE / "threshold.toml")  # type: ignore[attr-defined]
+    notes = (folder.parent / "notes.md").read_text(encoding="utf-8")
+    assert "## First confirmatory run (batch-2, item 13), now exploratory" in notes
 
 
 def test_readme_commands_match_the_lifecycle() -> None:

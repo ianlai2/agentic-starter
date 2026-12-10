@@ -5,14 +5,14 @@
 Runs ``verify check-evidence`` on the evidence first (it must match the code and
 data, and the pre-registration must have been committed before the code that
 produced it), then reads ``threshold.toml`` (``metric``, ``min_improvement``,
-``higher_is_better``) and passes only if the mean improvement over at least 3
+``higher_is_better``) and passes only if the mean improvement over at least 5
 distinct seeds is at least ``min_improvement``. The improvement is candidate -
 baseline when higher is better, and baseline - candidate when lower is better
 (a loss); a threshold that doesn't declare the direction is refused.
-Fails closed: evidence check-evidence refuses, fewer than 3 distinct seeds, a
-missing baseline, seed pair or metric, unparseable evidence or an incomplete
-threshold are failures, never a pass. It makes no significance claim; three
-seeds can't support one.
+Fails closed: evidence check-evidence refuses, fewer than 5 distinct seeds, a
+repeated seed, a missing baseline, seed pair or metric, a metric that isn't a number
+(a boolean included), a metric block that isn't an object, unparseable evidence or an
+incomplete threshold are failures, never a pass. It makes no significance claim.
 
 ``verify`` records; this decides. Run it from the project root.
 """
@@ -54,8 +54,25 @@ def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool]:
     return metric, float(bar), higher
 
 
+def _per_seed(evidence: dict[str, Any], side: str) -> dict[str, Any]:
+    block = evidence.get(side)
+    if block is None:
+        return {}
+    if not isinstance(block, dict) or not isinstance(block.get("per_seed", {}), dict):
+        raise CheckFailed(f"evidence {side} is not an object with a per_seed object")
+    return block.get("per_seed") or {}
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
     seeds = evidence.get("seeds") or []
+    if not isinstance(seeds, list) or not all(
+        isinstance(s, int) and not isinstance(s, bool) for s in seeds
+    ):
+        raise CheckFailed(f"evidence seeds must be a list of integers, got {seeds!r}")
     keys = list(map(str, seeds))
     for seed in sorted({k for k in keys if keys.count(k) > 1}):
         raise CheckFailed(
@@ -66,8 +83,8 @@ def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
         raise CheckFailed(
             f"evidence has seeds {seeds}: at least {MIN_SEEDS} distinct seeds are needed to judge"
         )
-    candidate = (evidence.get("metrics") or {}).get("per_seed") or {}
-    baseline = (evidence.get("baseline") or {}).get("per_seed") or {}
+    candidate = _per_seed(evidence, "metrics")
+    baseline = _per_seed(evidence, "baseline")
     if not seeds:
         raise CheckFailed("evidence lists no seeds, so there is nothing to judge")
     if not baseline:
@@ -77,10 +94,13 @@ def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
         key = str(seed)
         if key not in candidate or key not in baseline:
             raise CheckFailed(f"seed {seed} has no candidate/baseline pair in the evidence")
+        if not isinstance(candidate[key], dict) or not isinstance(baseline[key], dict):
+            raise CheckFailed(f"seed {seed}'s metrics are not an object in the evidence")
         a, b = candidate[key].get(metric), baseline[key].get(metric)
-        if not isinstance(a, int | float) or not isinstance(b, int | float):
+        if not _number(a) or not _number(b):
             raise CheckFailed(
-                f"{metric} is missing for seed {seed} (candidate {a!r}, baseline {b!r})"
+                f"{metric} for seed {seed} is missing or not a number"
+                f" (candidate {a!r}, baseline {b!r})"
             )
         diffs.append(float(a) - float(b))
     return diffs

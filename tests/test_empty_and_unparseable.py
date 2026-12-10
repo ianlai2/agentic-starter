@@ -2,7 +2,8 @@
 
 A check that passes when it was handed nothing, or something it couldn't read,
 gives false confidence. Each public check in ``ml_checks`` (its ``CHECKS``), and
-every public function of ``verify``, ``governance`` and ``corrections`` (found by
+every public function of ``verify``, ``governance``, ``corrections`` and
+``notes_evidence`` (found by
 inspecting the modules, so a new one can't be missed), needs an "empty" and an
 "unparseable" case below, or a reason in NOT_APPLICABLE.
 
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import notes_evidence
 import numpy as np
 import pandas as pd
 import pandera.pandas as pa
@@ -58,6 +60,7 @@ PARSER_MODULES = {
     "governance": governance,
     "corrections": corrections,
     "public_text": public_text,
+    "notes_evidence": notes_evidence,
 }
 
 
@@ -101,6 +104,12 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("public_text.added_lines", "empty"): "an empty diff adds no lines; check_diff refuses it",
     ("public_text.added_lines", "unparseable"): "splits a diff check_diff then checks",
     ("public_text.problems", "unparseable"): "any text is text: it reports what it finds",
+    ("notes_evidence.main", "empty"): CLI,
+    ("notes_evidence.main", "unparseable"): CLI,
+    ("notes_evidence.check_notes", "empty"): (
+        "an empty notes file makes no claim; check_repo fails a change whose evidence/ folder"
+        " was compared with nothing (its own cases below)"
+    ),
 }
 
 
@@ -129,6 +138,18 @@ def raises(expect: type[BaseException], match: str, run: Callable[[Path], Any]) 
 
 def reports(run: Callable[[Path], Any]) -> Case:
     return Case(run, REPORTS)
+
+
+def _notes_evidence_file(tmp: Path, text: str) -> object:
+    (tmp / "evidence.json").write_text(text, encoding="utf-8")
+    return notes_evidence.load_evidence(tmp, "evidence.json")
+
+
+def _repo_notes(tmp: Path, text: str) -> list[str]:
+    notes = tmp / "openspec" / "changes" / "c" / "notes.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text(text, encoding="utf-8")
+    return notes_evidence.check_repo(tmp)[0]
 
 
 FRAME = pd.DataFrame({"g": [1, 2, 3], "x": [0.1, 0.2, 0.3]})
@@ -414,6 +435,17 @@ CASES: dict[str, dict[str, Case]] = {
         "unparseable": reports(
             lambda t: corrections.check(_write_notes(t, "## Corrections\n- no class here\n"))
         ),
+    },
+    "notes_evidence.load_evidence": {
+        "empty": Case(lambda t: "not valid" in str(_notes_evidence_file(t, "")), True),
+        "unparseable": Case(lambda t: "not valid" in str(_notes_evidence_file(t, "{x")), True),
+    },
+    "notes_evidence.check_notes": {
+        "unparseable": reports(lambda t: notes_evidence.check_notes("## A run\n\x00 |\n", t)[0]),
+    },
+    "notes_evidence.check_repo": {
+        "empty": reports(lambda t: notes_evidence.check_repo(t)[0]),
+        "unparseable": reports(lambda t: _repo_notes(t, "## A run\n\x00 |\n")),
     },
     "corrections.load_classes": {
         "empty": raises(ValueError, "lists no correction classes", lambda t: _classes(t, "")),
