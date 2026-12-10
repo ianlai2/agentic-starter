@@ -85,6 +85,7 @@
 - [masked-failure] Codex's comment on PR 1, round 3, row 9: the guard replaced its recorded row ids before the wrapped fit ran, so a leaky fit followed by a clean refit that raised partway read as clean, though the estimator could still hold the leaky state → a fit that raises keeps both the old and the attempted ids (`tests/kit/test_leakage.py::test_a_fit_that_raises_keeps_the_ids_it_may_hold`, both orders).
 - [masked-failure] Codex's comment on PR 1, round 3, row 10: `public_text.check_diff` passed any text with no added lines, "garbage" included, and the unparseable case in `tests/test_empty_and_unparseable.py` held an email, so it proved the email rule, not the parse → text with no `diff --git` header is refused as not a diff, the unparseable case holds nothing a content rule matches, and deletion-only and binary diffs still pass (`tests/test_public_text.py::test_text_that_is_not_a_diff_is_refused`).
 - [masked-failure] Codex's comment on PR 1, round 3, row 5: `check_ready_run` took each job's success for its steps, and the fixtures had no steps, so a run whose test step was skipped inside a green job would have been accepted once the gate is isolated → every listed job must list its steps and each must end `success`; a skipped step is not run (`tests/test_governance.py::test_a_job_is_green_only_when_every_step_ran_green`). The fixtures now carry steps as the jobs API gives them (checked on run 48562057229: 54 steps, all `success`).
+- [unstated-mechanism] Codex's comment on PR 1, round 3, row 6: the Review check never compared vendors, so a reviewer of the implementer's own vendor passed unless its line said "same vendor" → the Review section names the implementing vendor too, and a "yes" needs a reviewing vendor that differs from it under any of its names (`governance.VENDOR_NAMES`; `tests/test_governance.py::test_a_yes_needs_a_reviewer_from_another_vendor`).
 
 ## Proofs that checks fail
 
@@ -166,10 +167,12 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 - Codex row 9 on PR 1 (10 Dec), the test before the fix: `[True]` (leaky fit, then a clean refit that raises) `Failed: DID NOT RAISE CheckFailed`; `[False]` already failed as it should and is pinned.
 - Codex row 10 on PR 1 (10 Dec), before the fix: the new test `assert False` (`check_diff("garbage\\n")` reported nothing) and the corrected unparseable case `public_text.check_diff accepted unparseable input and reported nothing: []`.
 - Codex row 5 on PR 1 (10 Dec), before the fix: `test_a_job_is_green_only_when_every_step_ran_green[skipped-step]` and `[no-steps]` failed (no problem named either), `3 failed, 59 passed` with the missing scenario.
+- Codex row 6 on PR 1 (10 Dec), before the fix: `test_a_yes_needs_a_reviewer_from_another_vendor[Anthropic]` and `[anthropic (another session)]` failed (no vendor problem named), and `[no-implementer]` failed (the field wasn't read).
 
 ## Spec gaps not closed
 
 - Codex's comment on PR 1, round 3, row 7: `check-evidence` checks that the pre-registration is committed first, is not empty and names a reported metric, but doesn't parse a threshold, a direction or seeds, or compare the evidence's seeds with them; the kit has no format for it. The experiment graph's gate does (`experiment_graph.gates.parse_preregistration` requires metric, `min_improvement`, `higher_is_better` and seeds, and refuses evidence whose seeds aren't the pre-registered ones). Not duplicated here: a second parser in the kit would drift from the gate's. By hand, a reviewer compares them.
+- Codex row 6 on PR 1: both vendor lines are what the PR body declares; nothing checks them against who wrote the commits or who posted the review. A vendor name the check doesn't know is compared by its first word only.
 
 ## Decisions made while user away
 

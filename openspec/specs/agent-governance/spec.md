@@ -73,6 +73,11 @@ The PR-body workflow SHALL fail a body whose `## Review` section lacks the revie
 - **WHEN** the public-text check runs
 - **THEN** it fails naming the line and what it found; reserved example addresses, decorators and vendored code pass
 
+#### Scenario: A review by the implementer's own vendor is not cross-vendor
+- **GIVEN** a "Ready to merge: yes" whose Review section names the same vendor as implementing and reviewing, under any of its names (Anthropic or Claude, OpenAI or codex)
+- **WHEN** the PR body check runs with the gate isolated
+- **THEN** it fails, naming both vendors; a Review section with no implementing vendor fails too
+
 #### Scenario: A job is green only when every step ran green
 - **GIVEN** a "Ready to merge: yes" whose run lists every CI job as a success, but one job's test step was skipped or the job lists no steps
 - **WHEN** the PR body check runs with the gate isolated

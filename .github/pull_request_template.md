@@ -8,6 +8,7 @@
 
 ## Review
 
+- Implementing vendor:
 - Reviewing vendor:
 - Verdict (PASS/FAIL):
 - Head SHA:

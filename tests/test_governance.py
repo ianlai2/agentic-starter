@@ -80,7 +80,7 @@ def test_repo_has_no_uncovered_repeated_class() -> None:
 @pytest.mark.scenario("PR template asks for the verdict")
 def test_pr_template_has_review_fields() -> None:
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
-    for field in ["Reviewing vendor:", "Verdict (PASS/FAIL):", "Head SHA:"]:
+    for field in ["Implementing vendor:", "Reviewing vendor:", "Verdict (PASS/FAIL):", "Head SHA:"]:
         assert field in text, f"PR template is missing '{field}'"
 
 
@@ -231,7 +231,8 @@ def _answered(answer: str = "pass", evidence: str = "tests/test_x.py::test_y") -
 
 NOT_READY = "**Ready to merge: no (test gate not isolated)**"
 REVIEW = (
-    "## Review\n\n- Reviewing vendor: OpenAI (codex)\n- Verdict (PASS/FAIL): FAIL\n"
+    "## Review\n\n- Implementing vendor: Anthropic (Claude Code)\n"
+    "- Reviewing vendor: OpenAI (codex)\n- Verdict (PASS/FAIL): FAIL\n"
     "- Head SHA: `" + "c" * 40 + "`\n"
 )
 
@@ -404,10 +405,11 @@ def test_only_not_ready_is_allowed_while_the_test_gate_is_not_isolated(
     [
         ("", "## Review"),
         (REVIEW.replace("OpenAI (codex)", ""), "Reviewing vendor"),
+        (REVIEW.replace("Anthropic (Claude Code)", ""), "Implementing vendor"),
         (REVIEW.replace(": FAIL", ":"), "Verdict"),
         (REVIEW.replace("`" + "c" * 40 + "`", ""), "Head SHA"),
     ],
-    ids=["no-section", "no-vendor", "no-verdict", "no-sha"],
+    ids=["no-section", "no-vendor", "no-implementer", "no-verdict", "no-sha"],
 )
 def test_the_review_section_names_vendor_verdict_and_head(review: str, expected: str) -> None:
     """Codex round 3, row 7 on PR 1: the body check never read the Review section."""
@@ -551,3 +553,22 @@ def test_ci_checks_the_pr_body_on_every_edit() -> None:
     run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
     assert run["env"]["BODY"] == "${{ github.event.pull_request.body }}"  # never inlined
     assert "${{" not in run["run"], "the body reaches the shell only through the env"
+
+
+@pytest.mark.scenario("A review by the implementer's own vendor is not cross-vendor")
+@pytest.mark.parametrize("reviewer", ["Anthropic", "anthropic (another session)", "Claude"])
+def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
+    """Codex round 3, row 6 on PR 1: no implementing vendor was compared, so a reviewer of
+    the same vendor passed unless its line said "same vendor"."""
+    review = PASSED.replace("OpenAI (codex)", reviewer)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+    problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
+    assert any("different vendor" in p for p in problems), problems
+    assert not [
+        p
+        for p in g.check_pr_body(
+            _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED),
+            HEAD, _run_json(), _all_jobs(), isolated=True,
+        )
+        if "vendor" in p
+    ]  # fmt: skip

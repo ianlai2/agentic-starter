@@ -270,7 +270,21 @@ TEST_OSES = ("ubuntu-latest", "windows-latest")
 TEST_GATE_ISOLATED = False
 NOT_ISOLATED_LINE = "Ready to merge: no (test gate not isolated)"
 JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
-REVIEW_FIELDS = ("Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
+REVIEW_FIELDS = ("Implementing vendor", "Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
+# Names that mean one vendor, so "Claude" reviewing "Anthropic"'s work is the same vendor.
+VENDOR_NAMES = {
+    "anthropic": "anthropic", "claude": "anthropic",
+    "openai": "openai", "codex": "openai", "chatgpt": "openai", "gpt": "openai",
+    "google": "google", "gemini": "google", "antigravity": "google", "jules": "google",
+    "github": "github", "copilot": "github",
+}  # fmt: skip
+
+
+def vendor_of(text: str) -> str:
+    """The vendor a Review line names: the first known name in it, else its first word."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    known = [VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES]
+    return known[0] if known else (words[0] if words else "")
 
 
 def ci_jobs(root: Path) -> list[str]:
@@ -371,8 +385,9 @@ def _field(section: str, name: str) -> str:
 
 
 def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> list[str]:
-    """The Review section names the reviewing vendor, the verdict and the head it read;
-    for "Ready to merge: yes", a PASS from a different vendor at the head."""
+    """The Review section names the implementing and reviewing vendors, the verdict and the
+    head it read; for "Ready to merge: yes", a PASS at the head from a vendor other than the
+    implementing one. Both vendor lines are as the body declares them."""
     review = _section(body, "Review")
     if review is None:
         return ["the PR body needs a `## Review` section (vendor, verdict, head SHA)"]
@@ -382,8 +397,12 @@ def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> l
         return problems
     if not values["Verdict (PASS/FAIL)"].strip("*_ ").upper().startswith("PASS"):
         problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
-    if "same vendor" in values["Reviewing vendor"].lower():
-        problems.append("'Ready to merge: yes' needs a review by a different vendor")
+    implementer, reviewer = (vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
+    if "same vendor" in values["Reviewing vendor"].lower() or implementer == reviewer:
+        problems.append(
+            "'Ready to merge: yes' needs a review by a different vendor (implementing:"
+            f" {implementer or '?'}, reviewing: {reviewer or '?'})"
+        )
     want = head or claim["sha"]
     if not want or want not in values["Head SHA"]:
         problems.append("'Ready to merge: yes' but the reviewed head is not the head")
