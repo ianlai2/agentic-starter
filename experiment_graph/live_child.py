@@ -42,7 +42,8 @@ ROLES = ("coordinator", "proposer", "implementer", "verifier", "finisher")
 
 
 def specs(agents: str) -> dict[str, str]:
-    """``claude`` for every role, or ``role=spec,...`` naming each one."""
+    """One runner spec (``claude-cli:sonnet``) for every role, or ``role=spec,...`` naming
+    each one; a bare ``claude`` is refused by agentgraph's ``parse_spec``."""
     if "=" not in agents:
         return dict.fromkeys(ROLES, agents)
     named = dict(item.split("=", 1) for item in agents.split(","))

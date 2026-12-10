@@ -340,8 +340,10 @@ def supervise(
                 if reply is None:
                     reason = "not approved" if proc.poll() is None else "child exited"
                     break
-                enter_reply(state, ask, reply)
+                enter_reply(state, ask, reply)  # revives a stalled run in the same write
                 continue
+            if snap.status == "stalled":  # nothing queued, nothing asked: it can't move
+                break
             if clock() - start - waited > limit_seconds:
                 reason = "wall"
                 break
@@ -410,7 +412,8 @@ def classify(
     outcome = snap.artifacts.get(OUTCOME)
     if outcome is None:
         said = f"; the gate said {gate.get('result')}" if gate else ""
-        return End("DEAD", f"no finisher outcome{said}; {where}")
+        why = f"; the run {snap.status}: {snap.result}" if snap.result else ""
+        return End("DEAD", f"no finisher outcome{said}{why}; {where}")
     if outcome.startswith("FAIL"):
         if not gate:
             return End("BLOCKED", f"before the verifier: {_said(outcome)}")

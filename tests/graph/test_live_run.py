@@ -239,10 +239,15 @@ db.executescript(
     "CREATE TABLE artifacts(run_id TEXT, key TEXT, content TEXT);"
     "CREATE TABLE messages(run_id TEXT, sender TEXT, recipient TEXT, content TEXT);"
 )
+stalled = {"stalled": 1, "quiet stall": 0}
 db.execute("INSERT INTO runs VALUES ('r1', ?, ?, ?)", (
-    "stalled" if mode == "stalled" else "running", 13 if mode == "calls" else 0,
-    "no pending messages and no final answer (1 dead-lettered)" if mode == "stalled" else None,
+    "stalled" if mode in stalled else "running", 13 if mode == "calls" else 0,
+    f"no pending messages and no final answer ({stalled[mode]} dead-lettered)"
+    if mode in stalled else None,
 ))
+if mode == "quiet stall":  # approved, then nothing queued and nothing asked: it can't move
+    db.execute("INSERT INTO artifacts VALUES ('r1', 'approval', ?)",
+               (json.dumps({"digest": "d" * 64, "base": "a" * 40, "by": "human"}),))
 if mode == "ask":
     db.execute("INSERT INTO artifacts VALUES ('r1', 'approval_request', ?)",
                (json.dumps({"digest": "d" * 64}),))
@@ -279,7 +284,7 @@ threading.Event().wait()
 
 
 @pytest.mark.scenario("The live-run driver enforces its own limits")
-@pytest.mark.parametrize("limit", ["wall", "calls", "ask", "stalled"])
+@pytest.mark.parametrize("limit", ["wall", "calls", "ask", "stalled", "quiet stall"])
 def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit: str) -> None:
     child = tmp_path / "child.py"
     child.write_text(CHILD, encoding="utf-8")
@@ -291,6 +296,7 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         "ask": lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
         "stalled": lambda: 10_000.0 if live_run.read_run(tmp_path).status == "stalled" else 0.0,
     }
+    clocks["quiet stall"] = clocks["stalled"]
 
     # The clock is a state, not time. In "wall" it reads 10 000 s on only once the child
     # has started its grandchild, so the kill must reach a process the driver never saw.
@@ -311,14 +317,17 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         clock=clocks[limit],
         poll=0.05,
     )
-    # A stalled run ends the case at once, as dead with its dead-letter reason: never at
-    # the wall clock, which reads past the limit here as soon as the pids exist.
-    assert stop.reason == {"ask": "not approved", "stalled": None}.get(limit, limit), stop
-    if limit == "stalled":
+    # A stalled run with no question open to the human ends the case at once, as dead with
+    # agentgraph's reason (dead letters or none): never at the wall clock, which reads past
+    # the limit here as soon as the run is stalled.
+    ended = {"ask": "not approved", "stalled": None, "quiet stall": None}
+    assert stop.reason == ended.get(limit, limit), stop
+    if limit in ("stalled", "quiet stall"):
         end = live_run.classify(
             live_run.read_run(tmp_path), clone_sha=SHA, killed=stop.reason, descends=lambda c: True
         )
-        assert end.kind == "DEAD" and "1 dead-lettered" in end.detail, end
+        letters = "1 dead-lettered" if limit == "stalled" else "0 dead-lettered"
+        assert end.kind == "DEAD" and letters in end.detail, end
     if limit == "ask":
         assert stop.seconds == 0.0, stop  # the wait for the reply is not wall time
         request = next(evidence.glob("request-*.md")).read_text()

@@ -458,3 +458,10 @@ file = "experiment_graph/gates.py"
 find = "            if self.max_calls is not None and (calls is None or calls > self.max_calls):"
 replace = "            if False:"
 test = "tests/graph/test_experiment_graph.py::test_the_proposer_gets_the_runs_call_bound"
+
+[[mutant]]
+name = "a stalled run with nothing asked runs on to the wall clock"
+file = "experiment_graph/live_run.py"
+find = "            if snap.status == \"stalled\":  # nothing queued, nothing asked: it can't move"
+replace = "            if False:"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"

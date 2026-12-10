@@ -556,3 +556,37 @@ def test_a_bounded_wait_for_a_state_is_not_a_sleep() -> None:
     """Control: waiting on a state, with a bound, keeps its result and is allowed."""
     ok = "async def f(orc, r):\n    row = await orc.wait(r, timeout=5)\n    return row\n"
     assert clock_calls(ok) == []
+
+
+def stray_changes(changes: Path) -> list[str]:
+    """Folders under `openspec/changes/` that aren't a whole change in progress: no
+    `proposal.md`, or the same change also archived. Restacking a commit that adds files to
+    a change onto a branch where that change is archived recreates its folder with only
+    those files, which `openspec validate --all` refuses ("no deltas") only in CI."""
+    archived = {d.name[11:] for d in (changes / "archive").glob("????-??-??-*") if d.is_dir()}
+    problems = []
+    for d in sorted(p for p in changes.iterdir() if p.is_dir() and p.name != "archive"):
+        if not (d / "proposal.md").is_file():
+            problems.append(
+                f"{d.name}: no proposal.md; move its files into the change they belong to"
+            )
+        if d.name in archived:
+            problems.append(f"{d.name}: also archived; move its files into the archived change")
+    return problems
+
+
+def test_every_change_folder_is_a_whole_change() -> None:
+    assert stray_changes(REPO_ROOT / "openspec" / "changes") == []
+
+
+def test_the_change_folder_rule_catches_the_restacked_stray(tmp_path: Path) -> None:
+    """stats-verdict at b8d178b: the live run's evidence, restacked onto a branch where
+    experiment-graph is archived, made `openspec/changes/experiment-graph/live-run/`."""
+    (tmp_path / "archive" / "2026-12-09-experiment-graph").mkdir(parents=True)
+    (tmp_path / "experiment-graph" / "live-run").mkdir(parents=True)
+    (tmp_path / "toy-experiment").mkdir()
+    (tmp_path / "toy-experiment" / "proposal.md").write_text("# toy\n", encoding="utf-8")
+    assert [p.split(";")[0] for p in stray_changes(tmp_path)] == [
+        "experiment-graph: no proposal.md",
+        "experiment-graph: also archived",
+    ]

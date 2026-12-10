@@ -171,6 +171,7 @@ project.
 | The experiment graph's wrappers answer agentgraph's runner checks with what the wrapped runner declares (undeclared is unsafe, no vendor is no vendor); the job declares that it runs agent-written code; no module opts every graph in to `allow_full` or `allow_unprobed` | gate-trusts-agent | test, lint test | `experiment_graph/gates.py` | `tests/graph/test_runner_flags.py::test_the_gate_forwards_what_its_runner_declares`, `tests/graph/test_runner_flags.py::test_an_undeclared_runner_gets_the_unsafe_answer_and_no_vendor`, `tests/graph/test_runner_flags.py::test_the_job_node_declares_that_it_runs_agent_written_code`, `tests/graph/test_runner_flags.py::test_no_graph_opts_in_to_full_or_unprobed_for_everyone` |
 | Every mutant in `tests/mutants.toml` still matches its code exactly once and is caught by its test, on every CI run, so a change that moves or duplicates a mutant's code must update the mutant (and the local run before a push includes `tests/test_mutants.py`) | wrong-command | CI test | `tests/mutants.toml`, `tests/test_mutants.py` | `tests/test_mutants.py::test_every_mutant_still_matches_the_code`, `tests/test_mutants.py::test_mutant_is_caught` |
 | Tests wait for a state, never for time: no sleep, clock read or discarded timed wait in `tests/` outside `tests/waits.py`, whatever the module is imported as; a helper process does what the test waits for before it trips what ends it (the kill test's child publishes its pids, then holds until they are read) | nondeterminism | CI test, test, mutant | `tests/waits.py`, `tests/graph/test_live_run.py`, `tests/mutants.toml` | `tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock`, `tests/test_tooling.py::test_the_clock_rule_catches_the_old_sleeps`, `tests/test_tooling.py::test_the_clock_rule_catches_aliases_and_timed_waits`, `tests/graph/test_live_run.py::test_a_child_that_trips_its_limit_before_publishing_its_pids_loses_them` |
+| Every folder under `openspec/changes/` but `archive/` is a whole change in progress: it has `proposal.md` and is not also archived (a restack onto a branch where the change is archived recreates its folder with only the restacked files) | wrong-command | test | `tests/test_tooling.py` | `tests/test_tooling.py::test_every_change_folder_is_a_whole_change`, `tests/test_tooling.py::test_the_change_folder_rule_catches_the_restacked_stray` |
 | PRs record the reviewer's vendor, verdict and head SHA | — | template, CI test | `.github/pull_request_template.md` | `tests/test_governance.py::test_pr_template_has_review_fields` |
 
 ## Orchestrated mode
@@ -203,8 +204,11 @@ the job node needs `Limits(allow_full=True)`, because the job runs the implement
 commit. `gates.run_end` tells a run the gate blocked from one that died.
 
 The bounded live run goes through `python -m experiment_graph.live_run` (one case, a
-clone at a named commit, 900 s and 12 calls enforced by the driver; at the human gate it
-writes a request file and enters the reply file as written). Only on a human's yes.
+clone of the project's own repository at a named commit, 900 s and 12 calls enforced by
+the driver, a stalled or dead run ended at once; at the human gate it writes a request file
+and enters the reply file as written). It first runs the child's preflight
+(`live_child --doctor`) and refuses to start, with the reason, if anything is in the way.
+Only on a human's yes.
 
 Climb the trust ladder in order and don't skip a rung:
 
