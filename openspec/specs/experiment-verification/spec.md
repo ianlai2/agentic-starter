@@ -104,6 +104,11 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **WHEN** `check-evidence` runs in a locale whose codepage is not UTF-8
 - **THEN** it reads the file as UTF-8 and reaches its verdict, as it does in a UTF-8 locale
 
+#### Scenario: A data folder with no files is refused
+- **GIVEN** `data` naming a folder that holds no files
+- **WHEN** `drive` or `evidence` hashes the data
+- **THEN** it refuses, because the hash of no files proves nothing about the data the runs saw
+
 #### Scenario: Code moved into the runs folder
 - **GIVEN** runs made at `abc123` and a later commit that renames `src/train.py` into `experiments/runs/`
 - **WHEN** `verify check-evidence` runs at the new `HEAD`

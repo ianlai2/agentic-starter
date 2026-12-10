@@ -536,6 +536,22 @@ def test_runs_refuse_empty_data(project: Path) -> None:
     assert not list((project / "experiments" / "runs").glob("*/evidence.json"))
 
 
+@pytest.mark.scenario("A data folder with no files is refused")
+def test_a_data_folder_with_no_files_is_refused(project: Path) -> None:
+    """Codex row 8 on PR 1: an empty folder hashed to the digest of nothing, so drive and
+    evidence succeeded while hashing no data."""
+    (project / "data" / "empty").mkdir()
+    toml = (project / "experiments" / "verify.toml").read_text()
+    (project / "experiments" / "verify.toml").write_text(
+        toml.replace('data = ["data/train.csv"]', 'data = ["data/empty"]')
+    )
+    _git(project, "commit", "-qam", "data is an empty folder")
+    result = verify(project, "drive")
+    assert result.returncode == 1
+    assert "data/empty has no files" in result.stdout + result.stderr
+    assert not list((project / "experiments" / "runs").glob("*/drive.json"))
+
+
 def test_change_under_experiments_outside_runs_is_refused(project: Path) -> None:
     code_sha = _commit_evidence(project)
     toml = (project / "experiments" / "verify.toml").read_text()

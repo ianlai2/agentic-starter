@@ -269,6 +269,11 @@ def _hash_paths(root: Path, paths: list[str]) -> str:
         if not base.exists():
             raise VerifyError(f"data path {rel} does not exist, so it can't be hashed")
         files = sorted(p for p in base.rglob("*") if p.is_file()) if base.is_dir() else [base]
+        if not files:
+            raise VerifyError(
+                f"data path {rel} has no files, so its hash would prove nothing about the"
+                " data the runs saw. Point 'data' at the files, or put them there"
+            )
         for file in files:
             digest.update(file.relative_to(root).as_posix().encode())
             digest.update(b"\0")
