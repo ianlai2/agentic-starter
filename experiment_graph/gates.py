@@ -810,14 +810,10 @@ class ExperimentJob:
         self.registry = registry
 
     def limit(self, inp: AgentInput, ctx: RunContext) -> tuple[float, str]:
-        """Seconds the verify steps may run in all, and what sets that limit: the job's
-        timeout, the approved gpu_hours left for this run (wall-clock time stands in for
-        GPU time), or the orchestrator's own max_gpu_hours."""
+        """Seconds the verify steps may ask for, and what sets that: the job's timeout or
+        the orchestrator's own max_gpu_hours. The approved gpu_hours (wall-clock time stands
+        in for GPU time) apply in `run`, through the registry's reservation."""
         limits = [(self.timeout, f"the job's timeout ({self.timeout:g} s)")]
-        hours = parse_preregistration(inp.artifacts[PREREG]).budget.gpu_hours
-        if hours is not None:
-            left = hours - self.registry.spent(ctx.run_id, "gpu_hours")
-            limits.append((left * 3600, f"the approved gpu_hours ({hours!r})"))
         if ctx.gpu_hours_remaining is not None:
             limits.append((ctx.gpu_hours_remaining * 3600, "the orchestrator's max_gpu_hours"))
         return min(limits, key=lambda x: x[0])
@@ -844,10 +840,13 @@ class ExperimentJob:
         hours_cap = parse_preregistration(inp.artifacts[PREREG]).budget.gpu_hours
         cap = float("inf") if hours_cap is None else hours_cap
         held = self.registry.reserve(ctx.run_id, "gpu_hours", seconds / 3600, limit=cap)
+        approved_hours = f"the approved gpu_hours ({hours_cap!r})"
         if held is None:
-            msg = f"FAIL: budget: no gpu_hours left under {by}; the job did not run"
+            msg = f"FAIL: budget: no gpu_hours left under {approved_hours}; the job did not run"
             return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
         row, granted = held
+        if granted < seconds / 3600:
+            by = approved_hours
         start = time.monotonic()
         try:
             failed = self.verify(sha, ctx, start + granted * 3600, by)

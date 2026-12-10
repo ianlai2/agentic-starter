@@ -301,8 +301,8 @@ test = "tests/graph/test_experiment_graph.py::test_the_call_budget_counts_every_
 [[mutant]]
 name = "the job ignores the approved gpu_hours"
 file = "experiment_graph/gates.py"
-find = "            limits.append((left * 3600, f\"the approved gpu_hours ({hours!r})\"))"
-replace = "            pass"
+find = "        cap = float(\"inf\") if hours_cap is None else hours_cap"
+replace = "        cap = float(\"inf\")"
 test = "tests/graph/test_experiment_graph.py::test_the_gpu_hours_budget_stops_the_job[zero]"
 
 [[mutant]]
