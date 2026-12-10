@@ -171,13 +171,17 @@ def test_a_run_planned_twice_is_refused(tmp_path: Path) -> None:
     (run_id,) = write_planned(db, _runs(1, 0))
     with pytest.raises(routing.RoutingError, match="already has a routing plan"):
         record_plan(db, run_id, A, "no-skill-x")
-    with sqlite3.connect(db) as raw:  # written around routing.record, by hand
-        raw.execute(
-            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
-            " config_digest, ts) VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand',"
-            " 0, 'c', 'f', 0)",
-            (run_id,),
-        )
+    hand = (
+        "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
+        " config_digest, ts) VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand',"
+        " 0, 'c', 'f', 0)"
+    )
+    with sqlite3.connect(db) as raw, pytest.raises(sqlite3.IntegrityError):  # by hand
+        raw.execute(hand, (run_id,))
+    raw.close()
+    with sqlite3.connect(db) as raw:  # an older runs.db without the constraint
+        raw.execute("DROP INDEX routing_one_plan")
+        raw.execute(hand, (run_id,))
     raw.close()
     with pytest.raises(ablate.AblationError, match="exactly one routing plan"):
         compare(db)

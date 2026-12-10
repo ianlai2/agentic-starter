@@ -145,7 +145,8 @@ def test_a_passing_run_signs_every_stage(toy: Project, tmp_path: Path) -> None: 
     )  # fmt: skip
     assert run.result.startswith("PASS"), run.result
     got = events(tmp_path / "runs.db", k, run.run_id)
-    assert [e for e, _ in got] == ["approved", "handoff", "job", "gate"]
+    assert [e for e, _ in got] == ["approved", "handoff", "job", "gate", "end"]
+    assert got[4][1] == {"rows": 4}  # the end marker counts the stage rows before it
     assert got[0][1]["arm"] == "no-reflect"
     assert got[1][1]["result"] == "accepted"
     assert got[2][1]["result"] == "pass"
@@ -162,6 +163,6 @@ def test_a_refused_handoff_is_signed(toy: Project, tmp_path: Path) -> None:  # n
     )  # fmt: skip
     assert run.result.startswith("FAIL"), run.result
     got = events(tmp_path / "runs.db", k, run.run_id)
-    assert [e for e, _ in got] == ["approved", "handoff", "job"]
+    assert [e for e, _ in got] == ["approved", "handoff", "job", "end"]
     assert got[1][1]["result"] == "refused" and "protected" in str(got[1][1]["reason"])
     assert got[2][1]["result"] == "fail"

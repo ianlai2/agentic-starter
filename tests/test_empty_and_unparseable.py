@@ -128,6 +128,11 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("metrics.finished_runs", "empty"): "reads a connection metrics.connect already checked",
     ("metrics.finished_runs", "unparseable"): "reads a connection metrics.connect already checked",
     ("routing.rewards", "empty"): NOTHING_IS_FINE + " (no history before the first run)",
+    ("routing.signed_plan", "empty"): (
+        "reads rows read_ledger already verified and parsed; no plan row is None, which"
+        " rewards and ablate treat as a run that doesn't count"
+    ),
+    ("routing.signed_plan", "unparseable"): "reads rows read_ledger already parsed",
     ("metrics.planned_runs", "empty"): "reads a connection metrics.connect already checked;"
     " an empty routing table is tested in test_ablate (no plans in it yet)",
     ("metrics.planned_runs", "unparseable"): "reads a connection metrics.connect already"
@@ -646,7 +651,12 @@ CASES: dict[str, dict[str, Case]] = {
             routing.RoutingError,
             "needs the run_id",
             lambda t: routing.record(
-                t / "runs.db", "", routing.Plan({}), code_sha="a" * 40, mailbox=t / "m.db"
+                t / "runs.db",
+                "",
+                routing.Plan({}),
+                code_sha="a" * 40,
+                mailbox=t / "m.db",
+                key_file=t / "key",
             ),
         ),
         "unparseable": raises(
@@ -658,6 +668,7 @@ CASES: dict[str, dict[str, Case]] = {
                 routing.Plan({}, 0, "", "f" * 64),
                 code_sha="a" * 40,
                 mailbox=_file(t, "mailbox.db", "not a database"),
+                key_file=t / "key",
             ),
         ),
     },

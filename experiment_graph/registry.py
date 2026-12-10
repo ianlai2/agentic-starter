@@ -97,6 +97,10 @@ def _mac(key: bytes, prev: str, run_id: str, event: str, detail: str, ts: float)
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def _not_finite(name: str) -> Any:
+    raise ValueError(f"{name} is not a finite number")
+
+
 def read_ledger(runs_db: Path, key_file: Path) -> list[Signed]:
     """Every ledger row, in order, after checking the whole chain against the key.
 
@@ -128,7 +132,19 @@ def read_ledger(runs_db: Path, key_file: Path) -> list[Signed]:
                 " than the gates wrote, changed or removed ledger rows. Don't route or"
                 " ablate from this file; find what wrote to it."
             )
-        out.append(Signed(str(run_id), str(event), json.loads(detail), float(ts)))
+        try:
+            parsed = json.loads(str(detail), parse_constant=_not_finite)
+        except (ValueError, json.JSONDecodeError) as err:
+            raise LedgerError(
+                f"{runs_db}: ledger row {row_id} is signed but its detail is not finite JSON"
+                f" ({err}): don't route or ablate from this file"
+            ) from err
+        if not isinstance(parsed, dict):
+            raise LedgerError(
+                f"{runs_db}: ledger row {row_id} is signed but its detail is not an object:"
+                " don't route or ablate from this file"
+            )
+        out.append(Signed(str(run_id), str(event), parsed, float(ts)))
         prev = str(mac)
     return out
 
@@ -168,13 +184,22 @@ class Registry:
         """
         if self._key is None or not run_id:
             return False
-        body = json.dumps(detail, sort_keys=True, separators=(",", ":"))
+        try:
+            body = json.dumps(detail, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError):
+            return False  # NaN, infinity or an unserialisable value: nothing is signed
         try:
             with self._lock:
                 db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
                 try:
                     db.execute("BEGIN IMMEDIATE")  # the chain needs one writer at a time
                     last = db.execute("SELECT mac FROM ledger ORDER BY id DESC LIMIT 1").fetchone()
+                    if event == "end":  # the run's end marker counts its stage rows so far
+                        (n,) = db.execute(
+                            "SELECT COUNT(*) FROM ledger WHERE run_id = ? AND event != 'plan'",
+                            (run_id,),
+                        ).fetchone()
+                        body = json.dumps({"rows": int(n)}, separators=(",", ":"))
                     ts = time.time()
                     mac = _mac(self._key, last[0] if last else "", run_id, event, body, ts)
                     db.execute(

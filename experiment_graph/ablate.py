@@ -1,12 +1,13 @@
-"""ablate: compare runs with a component switched off against paired normal runs, and propose.
+"""ablate: compare runs of an ablation arm against paired normal runs, and propose.
 
     python -m experiment_graph.ablate --runs <runs.db> --key <ledger.key> [--repo .]
 
 Each run's arm is the one recorded with its routing plan (``routing.record``): an empty
-arm is a normal run, any other names the component the run switched off. A run counts
-only if the arm the gates signed at approval (``graph.build(arm=...)``) is the planned
-arm; a mismatch is left out and reported, since the switch can't be shown to have
-happened.
+arm is a normal run, any other names a component. ``graph.build(arm=...)`` records the
+arm and switches nothing off yet, so today an arm is a label and the proposal says so.
+A run counts only if the ledger signed its plan (``routing.record``) with the same arm,
+seed and implementer as the routing table, and the arm the gates signed at approval is
+that arm; a mismatch is left out and reported.
 
 Every ablation run is paired with a normal run that has the same seed and the same
 planned implementer, so the comparison is within an implementer (strata) and never
@@ -40,6 +41,7 @@ from .routing import (
     outcome,
     outside_work_trees,
     signed_arm,
+    signed_plan,
     signed_runs,
 )
 
@@ -149,8 +151,16 @@ def compare(runs_db: Path, key_file: Path) -> Comparison:
     normal: dict[tuple[int, tuple[str, str]], list[Planned]] = {}
     ablated: list[Planned] = []
     for p in planned:
-        said = signed_arm(signed.get(p.run_id, []))
-        if said is not None and said != p.arm:
+        events = signed.get(p.run_id, [])
+        plan = signed_plan(events)
+        said = signed_arm(events)
+        if (
+            plan is None
+            or plan.get("arm") != p.arm
+            or plan.get("seed") != seeds[p.run_id]
+            or (plan.get("vendor"), plan.get("model")) != p.implementer
+            or (said is not None and said != p.arm)
+        ):
             mismatched.append(p.run_id)
             continue
         if p.arm:
@@ -232,8 +242,9 @@ def _proposal(c: Comparison, date: str) -> str:
         "",
         "## Why",
         "",
-        "Each ablation arm ran the graph with one component switched off. Compare it with",
-        "the paired normal runs to see whether the component earns its keep.",
+        "Each ablation arm is a label recorded with its runs: `graph.build(arm=...)`",
+        "switches nothing off yet, so until it does these pairs compare runs that differ",
+        "only in their label, and say nothing about the component itself.",
         "",
         *_table(c),
         "",

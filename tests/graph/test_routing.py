@@ -350,7 +350,9 @@ def test_a_plan_is_recorded(tmp_path: Path) -> None:
     cfg = config(tmp_path)
     plan = routing.plan(cfg, seed=3, arm="no-skill-x")
     start(db, "run42")
-    routing.record(db, "run42", plan, code_sha="a" * 40, mailbox=mailbox(db))
+    routing.record(
+        db, "run42", plan, code_sha="a" * 40, mailbox=mailbox(db), key_file=key_file(tmp_path)
+    )
     with sqlite3.connect(db) as con:
         rows = con.execute(
             "SELECT run_id, role, arm, reason, seed, code_sha, config_digest FROM routing"
@@ -363,9 +365,13 @@ def test_a_plan_is_recorded(tmp_path: Path) -> None:
         )  # fmt: skip
         assert reason
     with pytest.raises(routing.RoutingError, match="run_id"):
-        routing.record(db, "", plan, code_sha="a" * 40, mailbox=mailbox(db))
+        routing.record(
+            db, "", plan, code_sha="a" * 40, mailbox=mailbox(db), key_file=key_file(tmp_path)
+        )
     with pytest.raises(routing.RoutingError, match="already has a routing plan"):
-        routing.record(db, "run42", plan, code_sha="a" * 40, mailbox=mailbox(db))
+        routing.record(
+            db, "run42", plan, code_sha="a" * 40, mailbox=mailbox(db), key_file=key_file(tmp_path)
+        )
 
 
 @pytest.mark.scenario("A plan for a run that never started")
@@ -375,15 +381,33 @@ def test_a_plan_for_a_run_that_doesnt_exist_is_refused(tmp_path: Path) -> None:
     plan = routing.plan(config(tmp_path), seed=0)
     start(db, "real")
     with pytest.raises(routing.RoutingError, match="isn't in the orchestrator's store"):
-        routing.record(db, "made-up", plan, code_sha="a" * 40, mailbox=mailbox(db))
+        routing.record(
+            db, "made-up", plan, code_sha="a" * 40, mailbox=mailbox(db), key_file=key_file(tmp_path)
+        )
     with pytest.raises(routing.RoutingError, match="not found"):
-        routing.record(db, "real", plan, code_sha="a" * 40, mailbox=tmp_path / "none.db")
+        routing.record(
+            db,
+            "real",
+            plan,
+            code_sha="a" * 40,
+            mailbox=tmp_path / "none.db",
+            key_file=key_file(tmp_path),
+        )
     for bad in ("", "abc", "A" * 40):
         with pytest.raises(routing.RoutingError, match="40-hex"):
-            routing.record(db, "real", plan, code_sha=bad, mailbox=mailbox(db))
+            routing.record(
+                db, "real", plan, code_sha=bad, mailbox=mailbox(db), key_file=key_file(tmp_path)
+            )
     undigested = routing.Plan(plan.roles, 0, "")
     with pytest.raises(routing.RoutingError, match="no config digest"):
-        routing.record(db, "real", undigested, code_sha="a" * 40, mailbox=mailbox(db))
+        routing.record(
+            db,
+            "real",
+            undigested,
+            code_sha="a" * 40,
+            mailbox=mailbox(db),
+            key_file=key_file(tmp_path),
+        )
     assert not db.exists()
 
 
@@ -398,7 +422,9 @@ def test_an_old_routing_table_is_refused(tmp_path: Path) -> None:
     start(db, "r1")
     plan = routing.plan(config(tmp_path), seed=0)
     with pytest.raises(routing.RoutingError, match="predates"):
-        routing.record(db, "r1", plan, code_sha="a" * 40, mailbox=mailbox(db))
+        routing.record(
+            db, "r1", plan, code_sha="a" * 40, mailbox=mailbox(db), key_file=key_file(tmp_path)
+        )
 
 
 @pytest.mark.scenario("A registry inside a work tree")
@@ -422,7 +448,9 @@ def test_a_registry_inside_a_git_work_tree_is_refused(tmp_path: Path, git: str) 
     start(db, "r2")
     for call in (
         lambda: routing.rewards(db, key_file(seed.parent)),
-        lambda: routing.record(db, "r2", plan, code_sha="a" * 40, mailbox=mailbox(db)),
+        lambda: routing.record(
+            db, "r2", plan, code_sha="a" * 40, mailbox=mailbox(db), key_file=key_file(tmp_path)
+        ),
         lambda: ablate.compare(db, key_file(seed.parent)),  # its arms and seeds aren't signed
     ):
         with pytest.raises((routing.RoutingError, ablate.AblationError), match="outside any git"):
@@ -552,7 +580,9 @@ def test_routed_graph_runs_end_to_end(toy: Project, tmp_path: Path) -> None:  # 
     k = key_file(tmp_path)
     run = run_graph(project, tmp_path, fns, _approve_when_asked(), scripted=scripted, key_file=k)
     assert run.result.startswith("PASS"), run.result
-    routing.record(db, run.run_id, first, code_sha=head, mailbox=tmp_path / "mailbox.db")
+    routing.record(
+        db, run.run_id, first, code_sha=head, mailbox=tmp_path / "mailbox.db", key_file=k
+    )
     seen = {(r["agent"], r["vendor"], r["model"]) for r in run.records() if r["agent"] != "job"}
     planned = {(a, c.vendor, c.model) for a, c in first.roles.items()}
     assert seen == planned

@@ -52,6 +52,44 @@ Routing and ablation SHALL read results only from ledger rows the gates signed w
 - **WHEN** routing reads rewards or records a plan
 - **THEN** it refuses, naming the work tree, so no implementer worktree can reach the file its reward comes from
 
+### Requirement: Rewards read only signed, ordered, ended runs
+Routing rewards and ablation SHALL take each run's implementer, arm and seed from the plan the ledger signed (`routing.record` signs it), never from the unsigned routing table, and one plan per run SHALL be a uniqueness constraint. A run SHALL count only once its signed `end` marker (signed by the finisher, with the number of the run's stage rows before it) is its last stage row; then the latest decisive row SHALL decide, in order. The ledger SHALL refuse a detail that is not a finite JSON object, and the gates SHALL never sign one. A routing proposal's shares SHALL load back as a config, and an ablation proposal SHALL say an arm is a label while `graph.build(arm=...)` switches nothing off.
+
+#### Scenario: A later failure outranks an earlier gate pass
+- **GIVEN** a run whose gate passed, then a reworked handoff whose job failed, then its end marker
+- **WHEN** routing reads its outcome
+- **THEN** it is a failure
+
+#### Scenario: A run that has not ended does not count
+- **GIVEN** an approved run with no end marker, and a run whose end marker counts other rows
+- **WHEN** routing reads their outcomes
+- **THEN** neither counts; cutting a run's failing tail with its end marker never makes a pass
+
+#### Scenario: Credit follows the signed plan
+- **GIVEN** a planned run that passed, and its routing table row edited to another implementer
+- **WHEN** rewards are computed
+- **THEN** the credit goes to the implementer the ledger signed
+
+#### Scenario: One plan per run, even from two connections
+- **GIVEN** a run with a recorded plan
+- **WHEN** a second plan row for it is inserted directly
+- **THEN** the database refuses it
+
+#### Scenario: A signed number must be finite
+- **GIVEN** a gate outcome with a NaN gain, and ledger rows whose detail is NaN or not an object under a valid MAC
+- **WHEN** the gate signs it, and the ledger is read
+- **THEN** nothing is signed, and reading refuses the ledger
+
+#### Scenario: Proposed shares still load
+- **GIVEN** three implementers at a third each and a shift of 0.1
+- **WHEN** a proposal writes the new shares
+- **THEN** they sum to 1 within the loader's tolerance
+
+#### Scenario: An ablation proposal says the arm is a label
+- **GIVEN** the ablation proposal text
+- **WHEN** it describes an arm
+- **THEN** it never says a component was switched off without saying nothing is switched off yet
+
 ### Requirement: Routing is proposed, not applied
 `routing.plan` SHALL draw the implementer from the configured shares with the given seed and SHALL read no results; the same config and seed SHALL give the same plan. The graph SHALL NOT call routing. `routing.propose` SHALL write only a proposal-only OpenSpec change that moves at most `max_shift` of share from the lowest pass rate to the highest, leaves every share at or above `exploration_floor`, and SHALL propose nothing until every implementer has `min_runs` counted runs; it SHALL NOT edit the routing config. The three bounds and every implementer's share SHALL be required in the config.
 

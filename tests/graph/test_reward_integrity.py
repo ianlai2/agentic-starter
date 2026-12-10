@@ -1,0 +1,204 @@
+"""Codex round 2 on PR 4 (rows 1-8): rewards and ablation read only what the gates signed,
+in the order it happened, and only for runs that ended.
+
+What these tests cannot observe (checklist item 33): an agent process running as the same
+OS user can still write the registry file and read the key if it can reach them; that
+needs gate isolation (agentgraph), so a result that rests on it is inconclusive. A ledger
+cut at its tail loses the cut runs' outcomes (they stop counting); nothing here can tell
+that rows were removed, only that what remains is consistent.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import tomllib
+from pathlib import Path
+
+import pytest
+from runs_fixture import FakeRun, key_file, record_plan, write_planned
+
+from experiment_graph import routing
+from experiment_graph.registry import LedgerError, Registry, Signed, read_ledger
+
+
+def _ev(event: str, **detail: object) -> Signed:
+    return Signed("r", event, dict(detail), 0.0)
+
+
+def _ended(*events: Signed) -> list[Signed]:
+    return [*events, _ev("end", rows=len(events))]
+
+
+APPROVED = _ev("approved", arm="")
+HANDOFF = _ev("handoff", result="accepted", sha="c" * 40)
+
+
+@pytest.mark.scenario("A later failure outranks an earlier gate pass")
+def test_a_later_failure_outranks_an_earlier_gate_pass() -> None:
+    """Row 3: gate pass, then a reworked handoff whose job failed, is a failure."""
+    events = _ended(
+        APPROVED,
+        HANDOFF,
+        _ev("job", result="pass"),
+        _ev("gate", result="pass"),
+        HANDOFF,
+        _ev("job", result="fail", reason="FAIL: verify train failed"),
+    )
+    assert routing.outcome(events) == "fail"
+
+
+@pytest.mark.scenario("A run that has not ended does not count")
+def test_a_run_that_has_not_ended_does_not_count() -> None:
+    """Rows 2 and 4: without the run's signed end marker nothing counts, so an approved
+    run still computing loses nothing, and a cut tail can't turn into a pass."""
+    assert routing.outcome([APPROVED]) is None
+    assert routing.outcome(_ended(APPROVED)) == "fail", "ended with no handoff"
+    passed = [APPROVED, HANDOFF, _ev("job", result="pass"), _ev("gate", result="pass")]
+    assert routing.outcome(passed) is None
+    assert routing.outcome(_ended(*passed)) == "pass"
+    wrong_count = [*passed, _ev("end", rows=2)]
+    assert routing.outcome(wrong_count) is None, "an end marker that counts other rows"
+
+
+def test_cutting_the_ledger_tail_never_makes_a_pass(tmp_path: Path) -> None:
+    """Row 2: a gate pass, a reworked handoff whose job fails, the end. Cutting the final
+    rows keeps the chain valid; the run must then count neither way, never as a pass."""
+    db = tmp_path / "runs.db"
+    record_plan(db, "cut1", ("A", "a1"))
+    reg = Registry(db, key_file=key_file(tmp_path))
+    reg.sign("cut1", "approved", arm="", digest="d" * 64)
+    for sha in ("c" * 40, "d" * 40):
+        reg.sign("cut1", "handoff", result="accepted", sha=sha)
+        reg.sign("cut1", "job", result="pass" if sha[0] == "c" else "fail")
+        if sha[0] == "c":
+            reg.sign("cut1", "gate", result="pass", code_sha=sha, mean_improvement=0.3)
+    reg.sign("cut1", "end")
+    assert routing.rewards(db, key_file(tmp_path)) == {("A", "a1"): (0, 1)}
+    with sqlite3.connect(db) as con:  # cut the failing job and the end marker
+        top = con.execute("SELECT MAX(id) FROM ledger").fetchone()[0]
+        con.execute("DELETE FROM ledger WHERE id >= ?", (top - 1,))
+    con.close()
+    assert routing.rewards(db, key_file(tmp_path)) == {}, "cut: no pass, nothing counted"
+
+
+@pytest.mark.scenario("Credit follows the signed plan")
+def test_credit_follows_the_signed_plan_not_the_routing_table(tmp_path: Path) -> None:
+    """Row 1: the implementer, arm and seed come from the plan row the ledger signed; an
+    edit to the unsigned routing table moves no credit."""
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass")])
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE routing SET vendor = 'B', model = 'b1' WHERE role = 'implementer'")
+    con.close()
+    assert routing.rewards(db, key_file(tmp_path)) == {("A", "a1"): (1, 0)}
+
+
+def test_a_run_without_a_signed_plan_earns_nothing(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass")])
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM ledger WHERE event = 'plan'")
+    con.close()
+    with pytest.raises(routing.RoutingError, match="integrity"):
+        routing.rewards(db, key_file(tmp_path))  # the cut breaks the chain
+
+
+@pytest.mark.scenario("One plan per run, even from two connections")
+def test_a_second_plan_row_for_a_run_is_refused_by_the_database(tmp_path: Path) -> None:
+    """Row 6: the one-plan rule is a uniqueness constraint, not a check before insert."""
+    db = tmp_path / "runs.db"
+    write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass")])
+    with sqlite3.connect(db) as con, pytest.raises(sqlite3.IntegrityError):
+        con.execute(
+            "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
+            " config_digest, ts) SELECT run_id, role, 'B', 'b1', arm, reason, seed, code_sha,"
+            " config_digest, ts FROM routing WHERE role = 'implementer'"
+        )
+    con.close()
+
+
+@pytest.mark.scenario("A signed number must be finite")
+def test_a_non_finite_or_misshapen_signed_event_is_refused(tmp_path: Path) -> None:
+    """Row 7: the gates never sign NaN, and a NaN or a non-object detail under a valid MAC
+    is refused when read."""
+    db = tmp_path / "runs.db"
+    reg = Registry(db, key_file=key_file(tmp_path))
+    assert reg.sign("r", "gate", mean_improvement=float("nan")) is False
+    assert read_ledger(db, key_file(tmp_path)) == []
+    assert reg.sign("r", "gate", mean_improvement=0.3) is True
+    assert reg._key is not None
+    for detail in ('{"mean_improvement":NaN}', "[1, 2]"):
+        with sqlite3.connect(db) as con:
+            last = con.execute("SELECT mac FROM ledger ORDER BY id DESC LIMIT 1").fetchone()[0]
+            from experiment_graph.registry import _mac
+
+            mac = _mac(reg._key, last, "r", "gate", detail, 1.0)
+            con.execute(
+                "INSERT INTO ledger(run_id, event, detail, ts, mac) VALUES('r','gate',?,1.0,?)",
+                (detail, mac),
+            )
+        con.close()
+        with pytest.raises(LedgerError, match=r"finite|object"):
+            read_ledger(db, key_file(tmp_path))
+        with sqlite3.connect(db) as con:
+            con.execute("DELETE FROM ledger WHERE id = (SELECT MAX(id) FROM ledger)")
+        con.close()
+
+
+THIRDS = """
+[routing]
+allow_same_vendor = false
+exploration_floor = 0.1
+min_runs = 1
+max_shift = 0.1
+
+[[implementer]]
+vendor = "A"
+model = "a1"
+share = 0.3333333333333333
+
+[[implementer]]
+vendor = "B"
+model = "b1"
+share = 0.3333333333333333
+
+[[implementer]]
+vendor = "D"
+model = "d1"
+share = 0.3333333333333334
+
+[[verifier]]
+vendor = "C"
+model = "c1"
+
+[fixed]
+coordinator = { vendor = "A", model = "a1" }
+proposer = { vendor = "A", model = "a1" }
+finisher = { vendor = "C", model = "c1" }
+"""
+
+
+@pytest.mark.scenario("Proposed shares still load")
+def test_proposed_shares_load_back(tmp_path: Path) -> None:
+    """Row 8: three thirds with a 0.1 shift, written to six digits, summed to 0.999999,
+    which the loader refuses. The proposal's TOML must load as a config."""
+    path = tmp_path / "routing.toml"
+    path.write_text(THIRDS, encoding="utf-8")
+    config = routing.load_config(path)
+    new = (1 / 3 + 0.1, 1 / 3 - 0.1, 1 / 3)
+    text = routing._proposal_text(config, [(3, 0), (0, 3), (1, 1)], new, "2026-12-10")
+    block = text[text.index("[[implementer]]") :].split("```")[0]
+    shares = [i["share"] for i in tomllib.loads(block)["implementer"]]
+    assert abs(sum(shares) - 1) <= 1e-9, shares
+
+
+@pytest.mark.scenario("An ablation proposal says the arm is a label")
+def test_an_ablation_proposal_never_claims_a_component_was_switched_off() -> None:
+    """Row 5: graph.build(arm=...) records the arm and switches nothing off, so the
+    proposal must not say a component was switched off."""
+    from experiment_graph import ablate
+
+    source = Path(ablate.__file__).read_text(encoding="utf-8")
+    texts = re.findall(r'"([^"]*switched off[^"]*)"', source)
+    assert not [t for t in texts if "nothing" not in t], texts

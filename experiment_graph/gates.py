@@ -1742,6 +1742,7 @@ class FinisherGate(Gate):
                 + f" | finisher said: {said}"
             )
             _set_artifact(action, OUTCOME, why)
+            self.sign(ctx, "end")  # the run's end marker: routing counts only ended runs
             return action, meta
         if unsure:
             # A plainly inconclusive gate (a check exited 2, e.g. a binding that compared
@@ -1787,6 +1788,7 @@ class FinisherGate(Gate):
             f" {str(gate['code_sha'])[:12]}; the result is {label_note(gate)} | {said}"
         )
         _set_artifact(action, OUTCOME, action["final"])
+        self.sign(ctx, "end")
         return action, meta
 
 

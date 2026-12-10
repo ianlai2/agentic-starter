@@ -44,6 +44,7 @@ class FakeRun:
     # (job passed, no gate) or "gate". Empty: "gate" when `gate` is set, else "verifier".
     stage: str = ""
     signed_arm: str | None = None  # the arm the gates sign; None: the planned arm
+    ended: bool = True  # the finisher signed the run's end marker
 
     @property
     def signed_stage(self) -> str:
@@ -81,7 +82,7 @@ def _sign(registry: Registry, run_id: str, run: FakeRun, arm: str) -> None:
 
 
 def write_runs(
-    path: Path, runs: Iterable[FakeRun], key: Path | None = None, arm: str = ""
+    path: Path, runs: Iterable[FakeRun], key: Path | None = None, arm: str = "", end: bool = True
 ) -> list[str]:
     records = RunRecords(str(path))
     registry = Registry(path, key_file=key)
@@ -91,6 +92,8 @@ def write_runs(
             run_id = run.run_id or f"run{next(_ids):04d}"
             ids.append(run_id)
             _sign(registry, run_id, run, arm)
+            if end and run.ended:
+                registry.sign(run_id, "end")
 
             def call(
                 agent: str,
@@ -175,7 +178,9 @@ def record_plan(
     roles = {r: routing.Choice("fixed", "m", "fixed by config") for r in routing.ROLES}
     roles["implementer"] = routing.Choice(*implementer, "test")
     plan = routing.Plan(roles, seed, arm, "f" * 64)
-    routing.record(path, run_id, plan, code_sha="c" * 40, mailbox=mailbox(path))
+    routing.record(
+        path, run_id, plan, code_sha="c" * 40, mailbox=mailbox(path), key_file=key_file(path.parent)
+    )
 
 
 def write_planned(path: Path, runs: Iterable[FakeRun], arm: str = "") -> list[str]:
@@ -184,12 +189,15 @@ def write_planned(path: Path, runs: Iterable[FakeRun], arm: str = "") -> list[st
     from experiment_graph import routing
 
     runs = list(runs)
-    ids = write_runs(path, runs, key_file(path.parent), arm)
+    ids = write_runs(path, runs, key_file(path.parent), arm, end=False)
     if not ids:
         with sqlite3.connect(path) as db:
             db.executescript(routing.SCHEMA)
         db.close()
         return ids
+    registry = Registry(path, key_file=key_file(path.parent))
     for run_id, run in zip(ids, runs, strict=True):
         record_plan(path, run_id, run.implementer, arm, run.seed)
+        if run.ended:
+            registry.sign(run_id, "end")  # the finisher signs it last
     return ids

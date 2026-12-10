@@ -44,7 +44,7 @@ from typing import Any
 
 from .metrics import MetricsError, connect, planned_runs
 from .reflect import new_change
-from .registry import LedgerError, Signed, read_ledger, work_tree_of
+from .registry import LedgerError, Registry, Signed, read_ledger, work_tree_of
 
 ROLES = ("coordinator", "proposer", "implementer", "verifier", "finisher")
 FIXED = ("coordinator", "proposer", "finisher")
@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS routing(
   run_id TEXT NOT NULL, role TEXT NOT NULL, vendor TEXT NOT NULL, model TEXT NOT NULL,
   arm TEXT NOT NULL, reason TEXT NOT NULL, seed INTEGER NOT NULL, code_sha TEXT NOT NULL,
   config_digest TEXT NOT NULL, ts REAL NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS routing_one_plan ON routing(run_id, role);
 """
 COLUMNS = ("seed", "code_sha", "config_digest")  # added by batch 5; older tables lack them
 
@@ -244,32 +245,45 @@ def outside_work_trees(runs_db: Path) -> Path:
 def outcome(events: list[Signed]) -> str | None:
     """How one run counts for its implementer, from its signed ledger rows in order.
 
-    Only what the implementer is answerable for counts:
+    Nothing counts until the run's signed ``end`` marker (the finisher signs it, with the
+    number of the run's stage rows before it) is its last stage row and counts them all: a run still
+    computing, or one whose tail was cut, counts neither way (codex round 2, rows 2, 4).
+    Then the latest decisive row wins, in order (row 3: a reworked handoff whose job
+    fails after an earlier gate pass is a failure):
 
-    - the last ``gate`` row: ``pass`` is a pass, ``fail`` a failure, ``inconclusive``
-      doesn't count (too little evidence either way);
-    - no gate row, and the ``job`` (verify on the implementer's code) failed, or the
-      handoff was refused: a failure;
-    - approved, and the implementer never handed anything off: a failure (it had the
-      work and didn't finish it);
-    - handed off, then nothing signed after the job: doesn't count (it stopped at the
-      verifier stage or in the orchestrator, which isn't the implementer's doing);
-    - never approved: doesn't count (it stopped before the implementer had any work).
+    - ``gate``: ``pass`` or ``fail``; ``inconclusive`` doesn't count;
+    - ``job`` failed, or a ``handoff`` was refused: a failure;
+    - a new accepted handoff or a passing job reopens the run: it counts only if a later
+      gate decides it;
+    - approved, and the implementer never handed anything off: a failure.
     """
-    last: dict[str, dict[str, Any]] = {}
-    for e in events:
-        last[e.event] = e.detail
-    if "gate" in last:
-        result = last["gate"].get("result")
-        return result if result in ("pass", "fail") else None
-    if last.get("job", {}).get("result") == "fail":
+    events = [e for e in events if e.event != "plan"]  # the plan may be signed any time
+    if not events or events[-1].event != "end":
+        return None
+    if events[-1].detail.get("rows") != len(events) - 1:
+        return None
+    state: str | None = None
+    approved = handed = False
+    for e in events[:-1]:
+        result = e.detail.get("result")
+        if e.event == "approved":
+            approved = True
+        elif e.event == "handoff":
+            handed = True
+            state = "fail" if result == "refused" else None
+        elif e.event == "job":
+            state = "fail" if result == "fail" else None
+        elif e.event == "gate":
+            state = result if result in ("pass", "fail") else None
+    if approved and not handed:
         return "fail"
-    handoff = last.get("handoff", {}).get("result")
-    if handoff == "refused":
-        return "fail"
-    if "approved" in last and handoff is None:
-        return "fail"
-    return None
+    return state
+
+
+def signed_plan(events: list[Signed]) -> dict[str, Any] | None:
+    """The plan the ledger signed for this run (`record`): implementer, arm, seed."""
+    plans = [e.detail for e in events if e.event == "plan"]
+    return plans[0] if len(plans) == 1 else None
 
 
 def signed_runs(runs_db: Path, key_file: Path) -> dict[str, list[Signed]]:
@@ -317,13 +331,15 @@ def rewards(runs_db: Path, key_file: Path) -> dict[tuple[str, str], tuple[int, i
     out: dict[tuple[str, str], tuple[int, int]] = {}
     for run in planned or []:
         events = signed.get(run.run_id, [])
-        if run.arm or signed_arm(events) not in (None, ""):
-            continue
+        plan = signed_plan(events)
+        if plan is None or plan.get("arm") or signed_arm(events) not in (None, ""):
+            continue  # no signed plan, or an ablation run: the routing table isn't signed
         result = outcome(events)
         if result is None:
             continue
-        passes, fails = out.get(run.implementer, (0, 0))
-        out[run.implementer] = (passes + (result == "pass"), fails + (result == "fail"))
+        who = (str(plan.get("vendor")), str(plan.get("model")))
+        passes, fails = out.get(who, (0, 0))
+        out[who] = (passes + (result == "pass"), fails + (result == "fail"))
     return out
 
 
@@ -386,10 +402,14 @@ def _run_exists(mailbox: Path, run_id: str) -> bool:
     return row is not None
 
 
-def record(runs_db: Path, run_id: str, plan: Plan, *, code_sha: str, mailbox: Path) -> None:
+def record(
+    runs_db: Path, run_id: str, plan: Plan, *, code_sha: str, mailbox: Path, key_file: Path
+) -> None:
     """Write one routing row per role for this run, with its seed, code SHA and config
-    digest. The run must exist in the orchestrator's store (`mailbox`, the db_path the
-    Orchestrator was given): a plan for a run that never started is refused."""
+    digest, and sign the implementer, arm and seed into the ledger (`key_file`): rewards
+    and ablation read only the signed copy. The run must exist in the orchestrator's
+    store (`mailbox`, the db_path the Orchestrator was given): a plan for a run that
+    never started is refused. One plan per run is a uniqueness constraint."""
     if not run_id:
         raise RoutingError("record needs the run_id the plan was used for")
     if not SHA.fullmatch(code_sha):
@@ -402,9 +422,14 @@ def record(runs_db: Path, run_id: str, plan: Plan, *, code_sha: str, mailbox: Pa
             f"run {run_id} isn't in the orchestrator's store {mailbox}: record a plan only"
             " for a run id Orchestrator.start_run returned"
         )
+    try:
+        ledger = Registry(runs_db, key_file=key_file)
+    except LedgerError as err:
+        raise RoutingError(str(err)) from err
     runs_db.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(runs_db, timeout=30) as db:
         db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
         have = {r[1] for r in db.execute("PRAGMA table_info(routing)")}
         if missing := [c for c in COLUMNS if c not in have]:
             raise RoutingError(
@@ -426,6 +451,12 @@ def record(runs_db: Path, run_id: str, plan: Plan, *, code_sha: str, mailbox: Pa
             ],
         )  # fmt: skip
     db.close()
+    implementer = plan.roles["implementer"]
+    if not ledger.sign(
+        run_id, "plan", vendor=implementer.vendor, model=implementer.model, arm=plan.arm,
+        seed=plan.seed, code_sha=code_sha, config_digest=plan.config_digest,
+    ):  # fmt: skip
+        raise RoutingError(f"run {run_id}: the plan couldn't be signed into {runs_db}'s ledger")
 
 
 @dataclass(frozen=True)
@@ -448,7 +479,7 @@ def _proposal_text(
     toml = []
     for c, share in zip(config.implementers, new, strict=True):
         toml += ["[[implementer]]", f'vendor = "{c.vendor}"', f'model = "{c.model}"']
-        toml += [f"share = {share:.6g}", ""]
+        toml += [f"share = {share!r}", ""]  # full precision: the loader needs a sum of 1
     return "\n".join(
         [
             f"# Routing {date}",
