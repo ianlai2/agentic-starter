@@ -18,6 +18,24 @@ The template SHALL contain `graph/` exactly as the upstream tree at the commit r
 - **WHEN** the vendoring test runs
 - **THEN** it fails and names the recorded upstream commit to re-vendor from
 
+### Requirement: One command vendors graph/, and a check says when the record no longer holds
+`scripts/vendor_graph.py vendor` SHALL copy `graph/` from an upstream checkout at a full 40-character commit with `git archive`, and write `vendor/graph.json` with the repo, branch, commit, tree of `graph/`, the different-vendor verdict at that commit (its commit, PASS or FAIL with an optional label, the reviewer's and implementer's vendors, and where it is posted), the owner's decision, a status, and the earlier commits. It SHALL refuse before touching anything when the commit is not a full id or not in the checkout, the verdict is at another commit or from the implementer's vendor, a FAIL verdict has no owner's decision, or `graph/` has uncommitted changes. `scripts/vendor_graph.py check` SHALL fail when the recorded commit is missing from the upstream checkout, when the recorded tree is not upstream's `graph/` at that commit or not `graph/` as committed, when the verdict field is empty or unusable, or when it can't find the branch to compare with, and SHALL print how many commits the pin is behind that branch. Its tests use local git repos only.
+
+#### Scenario: One command vendors graph/ from a named commit
+- **GIVEN** an upstream checkout and a verdict at its commit
+- **WHEN** `vendor` runs with a full commit id
+- **THEN** `graph/` is that commit's tree and the record names the commit, tree and verdict; a short id, a commit not in the checkout, or a FAIL without the owner's decision is refused and nothing is written
+
+#### Scenario: The staleness check says how far behind the pin is
+- **GIVEN** a pin and an upstream branch three commits ahead of it
+- **WHEN** `check` runs
+- **THEN** it prints that the pin is 3 commits behind that branch
+
+#### Scenario: The staleness check fails when the record no longer holds
+- **GIVEN** a record whose commit is gone upstream, whose tree differs from the committed `graph/`, or whose verdict is empty, from the implementer's vendor, at another commit, or FAIL without the owner's decision
+- **WHEN** `check` runs
+- **THEN** it fails and says which
+
 ### Requirement: The lifecycle is a strict pipeline
 The experiment graph SHALL have exactly these edges: coordinator → proposer; proposer → human, implementer, finisher; implementer → job; job → verifier, finisher; verifier → finisher, implementer. Only the finisher can finish. The proposer's edge to the finisher carries a declined proposal, and the job's carries a refused handoff or a failed `verify` launch; neither can pass a gate, because the finisher's PASS needs a passing gate. The coordinator SHALL have no edge to the verifier, and the implementer SHALL have no edge to the finisher: a refused handoff reaches the finisher through the job, which is code. The handoff SHALL be the implementer worktree's branch and HEAD as code reads them, never the agent's own artifact, and a cancelled implementer hands nothing off. Unless `live_agents=True` is passed, `build` SHALL allow only offline runners: upstream's `ScriptedRunner`, or an instance of a class the caller names in `offline_runners`, and never a runner that starts a CLI. A runner's own claim to be offline SHALL count for nothing. Every other runner SHALL be refused, including one `build` doesn't recognise. Vendoring `runner-containment` doesn't lift this: live agents stay off until a human clears them for each CLI and OS.
 

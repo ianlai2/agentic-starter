@@ -118,6 +118,7 @@ The first version of the audit missed the baseline case: it counted only files i
 - Codex next round, PR 3 (10 Dec), each test before its code: row 5 ended `FAIL: no passing gate (gate inconclusive, verdict fail)`; rows 2 to 4 gave `Failed: DID NOT RAISE ValueError` for the package initialiser, the smoke script and both relative imports (`4 failed`). After: the gate-input and read tests `49 passed`, and the graph suite with the mutants exited 0.
 - Live-run driver (steering item 1): the tests were written first and failed at collection (`ImportError: cannot import name 'live_run' from 'experiment_graph'`); they passed with the module written, so six mutants show what each catches. A run with no outcome made BLOCKED: `assert 'BLOCKED' == 'DEAD'` (`test_a_run_that_died_is_never_reported_as_blocked`). The wait for the reply counted as wall time: `assert 10000.0 == 0.0` from `Stop(reason='not approved', seconds=10000.0, ...)` (`test_the_driver_kills_the_whole_tree_at_its_own_limit[ask]`). The others (only the child killed, a composed approval, an approval at another commit read as the clone's, a verifier agent's block counted as the judge's) are in `tests/mutants.toml` and run in CI.
 - Run end states (steering item 2, design only): `tests/graph/pending_test_run_ends.py`, not collected until the re-vendor renames it, fails today as intended: `assert 'stalled' == 'awaiting_acceptance'` for a cooperative run on a gate not isolated, and `AttributeError: module 'experiment_graph.gates' has no attribute 'run_end'` for a blocked run against a dead one. Design: design.md, "Run end states (lands with the re-vendor)".
+- Vendor script (task 10.1): `tests/test_vendor_graph.py` was red first (`ModuleNotFoundError: No module named 'vendor_graph'`), then 23 passed. Mutants `a FAIL verdict is vendored without the owner's decision` and `the staleness check trusts the recorded tree` are caught (`tests/test_mutants.py`).
 
 ## Spec gaps not closed
 
@@ -126,6 +127,7 @@ The first version of the audit missed the baseline case: it counted only files i
 - Live-run driver: who wrote the reply file can't be checked (the mailbox records only "human"); the report states the delegation as the owner decided it, and the driver enters the file as written, without checking it names the asked digest (the proposer gate refuses any other).
 - Live-run driver: no test starts `live_child` (it builds live runners); the live run itself is its first run. A case's goal steers a live agent but can't force it: a leak caught by another check, or no leak, reports UNEXPECTED, not as the expected block.
 - Live-run driver: the end marker the reward reads is refused in memory only (`Registry._unsigned`), lost on a restart; restart safety is queued after the live run, as the next item on this change, not only this line.
+- [unstated-mechanism] The staleness check can't see that the verdict was really posted where the record says, or that the owner's decision is genuine: it reads what the person vendoring wrote, and the PR's reviewer reads it.
 
 ## Decisions made while user away
 

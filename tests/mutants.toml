@@ -367,3 +367,17 @@ file = "experiment_graph/live_run.py"
 find = '        r"^checks failed: .*\bjudge\b",'
 replace = '        r"",'
 test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"
+
+[[mutant]]
+name = "a FAIL verdict is vendored without the owner's decision"
+file = "scripts/vendor_graph.py"
+find = '    if word == "FAIL" and (not isinstance(decision, str) or not decision.strip()):'
+replace = "    if False:"
+test = "tests/test_vendor_graph.py::test_the_check_fails_without_a_usable_different_vendor_verdict"
+
+[[mutant]]
+name = "the staleness check trusts the recorded tree"
+file = "scripts/vendor_graph.py"
+find = "    ours = _out(root, \"rev-parse\", \"HEAD:graph\")"
+replace = "    ours = tree"
+test = "tests/test_vendor_graph.py::test_the_check_fails_when_the_tree_does_not_match"
