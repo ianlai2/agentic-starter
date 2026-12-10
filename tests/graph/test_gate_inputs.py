@@ -4,6 +4,7 @@ own evidence."""
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import unicodedata
 from pathlib import Path
@@ -495,6 +496,62 @@ def test_the_files_the_scoring_commands_run_must_be_protected(
     covered = bare.replace('["configs/eval.toml"]', '["configs/eval.toml", "scoring/"]')
     base = commit(repo, {"experiments/verify.toml": covered})
     assert "scoring/" in gates.declared_protected(repo, base)
+
+
+@pytest.mark.scenario("The scoring commands' package initialisers and smoke script are protected")
+def test_a_module_command_s_package_initialiser_must_be_protected(repo: Path) -> None:
+    """Codex, next round, row 2 on PR 3: `python -m scoring.eval` runs
+    `scoring/__init__.py` before the protected scorer, and only `scoring/eval.py` was
+    checked, so a changed initialiser changed the scoring unseen."""
+    settings = (
+        '[verify]\neval = "python -m scoring.eval"\n'
+        'protected = ["scoring/eval.py", "configs/eval.toml"]\n'
+    )
+    files = {"scoring/__init__.py": "", "scoring/eval.py": "", "configs/eval.toml": ""}
+    base = commit(repo, {**files, "experiments/verify.toml": settings})
+    with pytest.raises(ValueError, match=r"`eval` runs scoring/__init__\.py, which is unprotected"):
+        gates.declared_protected(repo, base)
+    covered = settings.replace('"scoring/eval.py"', '"scoring/"')
+    base = commit(repo, {"experiments/verify.toml": covered})
+    assert "scoring/" in gates.declared_protected(repo, base)  # the control
+
+
+@pytest.mark.scenario("The scoring commands' package initialisers and smoke script are protected")
+def test_the_smoke_command_s_script_must_be_protected(repo: Path) -> None:
+    """Row 3 on PR 3: only `eval` and `baseline` were inspected, so an unprotected
+    `smoke.py` that `verify launch` runs could be replaced with anything."""
+    settings = (
+        '[verify]\nsmoke = "python smoke.py"\neval = "python train.py --seed {seed}"\n'
+        'protected = ["train.py"]\n'
+    )
+    base = commit(repo, {"train.py": "", "smoke.py": "", "experiments/verify.toml": settings})
+    with pytest.raises(ValueError, match=r"`smoke` runs smoke\.py, which is unprotected"):
+        gates.declared_protected(repo, base)
+
+
+@pytest.mark.scenario("A protected script imports an unprotected local module")
+@pytest.mark.parametrize(
+    ("source", "local"),
+    [("from .. import helper\n", "pkg/helper.py"), ("from ..util import f\n", "pkg/util.py")],
+    ids=["parent-name", "parent-module"],
+)
+def test_a_relative_import_resolves_from_the_script_s_package(
+    repo: Path, source: str, local: str
+) -> None:
+    """Row 4 on PR 3: relative imports lost their depth and were looked up beside the
+    script and at the root, so `from .. import helper` in pkg/scoring/eval.py never
+    found pkg/helper.py, which stayed unprotected."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/scoring/__init__.py": "",
+        "pkg/scoring/eval.py": source,
+        "pkg/helper.py": "",
+        "pkg/util.py": "",
+    }
+    settings = '[verify]\nprotected = ["pkg/scoring/", "pkg/__init__.py"]\n'
+    base = commit(repo, {**files, "experiments/verify.toml": settings})
+    with pytest.raises(ValueError, match=rf"imports {re.escape(local)}"):
+        gates.declared_protected(repo, base)
 
 
 @pytest.mark.scenario("A protected script imports an unprotected local module")

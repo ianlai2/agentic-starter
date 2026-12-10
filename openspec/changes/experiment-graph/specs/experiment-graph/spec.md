@@ -136,9 +136,14 @@ A handoff whose diff from the approved base touches the judge, `threshold.toml`,
 - **THEN** it refuses, naming the module, and accepts once it is listed
 
 #### Scenario: The files the scoring commands run are protected
-- **GIVEN** a `protected` list that leaves out a file the `eval` or `baseline` command runs (a script argument, or the module of `-m`)
+- **GIVEN** a `protected` list that leaves out a file the `smoke`, `eval` or `baseline` command runs (a script argument, or the module of `-m`)
 - **WHEN** the gate reads `protected` at the approved base
 - **THEN** it refuses, naming the command and the file, and accepts once the file is listed
+
+#### Scenario: The scoring commands' package initialisers and smoke script are protected
+- **GIVEN** `eval = "python -m scoring.eval"` with only `scoring/eval.py` protected while `scoring/__init__.py` exists, or a `smoke` command whose script is unprotected
+- **WHEN** the gate reads `protected` at the approved base
+- **THEN** it refuses, naming the command and the initialiser or script, and accepts once its folder is listed
 
 #### Scenario: A module that shadows a scoring import
 - **GIVEN** an implementer that tunes the model and also adds `numpy.py` next to the protected `train.py`
@@ -208,6 +213,11 @@ Until a canary probe proves the gate isolated (agentgraph's work, re-vendored he
 - **GIVEN** a cooperative run whose checks all pass, with the real `isolation_problems`
 - **WHEN** the run ends
 - **THEN** its outcome starts "INCONCLUSIVE (gate not isolated)", names the human gate, the gate's result is "inconclusive (gate not isolated)", and nothing is recorded as a pass
+
+#### Scenario: A plainly inconclusive gate stays inconclusive
+- **GIVEN** a gate whose checks don't fail but one is inconclusive (a binding that compared nothing, exit 2), and an agent that agrees
+- **WHEN** the verifier and the finisher run
+- **THEN** the verdict is `inconclusive`, not `fail`; there is no rework and no pass record, and the outcome starts "INCONCLUSIVE", naming the inconclusive check, with the run's end state "inconclusive"
 
 #### Scenario: A run the human gate accepts with an inconclusive test gate
 - **GIVEN** a gate result and the human gate's decision

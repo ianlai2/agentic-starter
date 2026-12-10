@@ -253,17 +253,34 @@ def _exists(repo: Path, base: str, entry: str) -> str | None:
 
 
 def _local_imports(source: str) -> set[str]:
-    """Top-level names a script imports (relative imports name their module)."""
+    """Top-level names a script imports absolutely (relative imports: _relative_imports)."""
     names: set[str] = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             names |= {a.name.split(".")[0] for a in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            if node.level and not node.module:
-                names |= {a.name.split(".")[0] for a in node.names}
-            elif node.module:
-                names.add(node.module.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names.add(node.module.split(".")[0])
     return names
+
+
+def _relative_imports(source: str, script: str) -> set[str]:
+    """Repo paths (no extension) a script's relative imports name, resolved from its
+    package: `from .. import x` in a/b/s.py is a/x, `from ..m import f` is a/m
+    (codex, next round, row 4 on PR 3: the depth was dropped)."""
+    out: set[str] = set()
+    here = Path(script).parent
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.ImportFrom) or not node.level:
+            continue
+        up = here
+        for _ in range(node.level - 1):
+            up = up.parent
+        prefix = "" if str(up) == "." else up.as_posix() + "/"
+        if node.module:
+            out.add(prefix + node.module.split(".")[0])
+        else:
+            out |= {prefix + a.name.split(".")[0] for a in node.names}
+    return out
 
 
 def _unprotected_imports(repo: Path, base: str, paths: tuple[str, ...]) -> list[str]:
@@ -284,14 +301,17 @@ def _unprotected_imports(repo: Path, base: str, paths: tuple[str, ...]) -> list[
         try:
             source = _git(repo, "show", f"{base}:{script}")
             names = _local_imports(source)
+            relative = _relative_imports(source, script)
         except (RuntimeError, SyntaxError, UnicodeDecodeError, ValueError):
             continue  # not Python the gate can read: the job will fail on it
         # Beside the script (`python dir/x.py`) and at the root (`python -m dir.x`).
-        for folder in sorted({next(iter(_dirs([script]))), ""}):
-            for name in sorted(names):
-                for local in (f"{folder}{name}.py", f"{folder}{name}/"):
-                    if _exists(repo, base, local) and not is_covered(local):
-                        found.append(f"{script} imports {local}")
+        stems = {
+            f"{folder}{name}" for folder in {next(iter(_dirs([script]))), ""} for name in names
+        }
+        for stem in sorted(stems | relative):
+            for local in (f"{stem}.py", f"{stem}/"):
+                if _exists(repo, base, local) and not is_covered(local):
+                    found.append(f"{script} imports {local}")
     return found
 
 
@@ -307,6 +327,11 @@ def _command_files(repo: Path, base: str, command: str) -> list[str]:
         if flag == "-m":
             stem = module.replace(".", "/")
             files += [f for f in (f"{stem}.py", f"{stem}/__init__.py") if _exists(repo, base, f)]
+            # Python runs every parent package's __init__.py first (codex, next round,
+            # row 2 on PR 3).
+            parts = module.split(".")[:-1]
+            inits = ["/".join(parts[: i + 1]) + "/__init__.py" for i in range(len(parts))]
+            files += [f for f in inits if _exists(repo, base, f) == "blob"]
     return files
 
 
@@ -321,7 +346,8 @@ def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
         table = tomllib.loads(text).get("verify", {})
         paths = table.get("protected")
         prereg = table.get("preregistration") or []
-        commands = {k: table.get(k) for k in ("eval", "baseline")}
+        # Every command `verify` runs at the handoff (codex, next round, row 3: smoke).
+        commands = {k: table.get(k) for k in ("smoke", "eval", "baseline")}
     except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise ValueError(f"can't read {SETTINGS} at the approved base: {e}") from e
     if (
@@ -998,9 +1024,12 @@ class VerifierGate(Gate):
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
         said = next((a["content"] for a in action["artifacts"] if a["key"] == VERDICT), "")
         gate["agent_verdict"] = agent_word(said)
+        # The agent can only lower the gate's result: a pass, NOT_ISOLATED or plain
+        # inconclusive result stands when the agent agrees, and anything else fails.
         gate["verdict"] = (
             gate["result"]
-            if gate["result"] in ("pass", NOT_ISOLATED) and gate["agent_verdict"] == "pass"
+            if gate["result"] in ("pass", NOT_ISOLATED, "inconclusive")
+            and gate["agent_verdict"] == "pass"
             else "fail"
         )
         _set_artifact(action, GATE, json.dumps(gate))
@@ -1013,6 +1042,15 @@ class VerifierGate(Gate):
                 action,
                 "finisher",
                 f"{NOT_ISOLATED} for {evidence['code_sha'][:12]}: a human decides",
+            )
+        elif gate["verdict"] == "inconclusive":
+            unsure = [k for k, v in gate.items() if v == "inconclusive" and k != "result"]
+            _drop_sends(action, "implementer", "the gate is inconclusive; a human decides")
+            _add_send(
+                action,
+                "finisher",
+                f"INCONCLUSIVE: gate inconclusive for {evidence['code_sha'][:12]}"
+                f" ({', '.join(unsure) or 'no check named'}): a human decides",
             )
         else:
             rework = any(s["to"] == "implementer" for s in action["send"])
@@ -1187,7 +1225,10 @@ class FinisherGate(Gate):
         said = action.get("final") or "(no summary)"
         problems = []
         undecided = gate.get("result") == NOT_ISOLATED and gate.get("verdict") == NOT_ISOLATED
-        if not undecided and (gate.get("result") != "pass" or gate.get("verdict") != "pass"):
+        unsure = gate.get("result") == "inconclusive" and gate.get("verdict") == "inconclusive"
+        if not (undecided or unsure) and (
+            gate.get("result") != "pass" or gate.get("verdict") != "pass"
+        ):
             problems.append(
                 f"no passing gate (gate {gate.get('result')}, verdict {gate.get('verdict')})"
             )
@@ -1201,6 +1242,21 @@ class FinisherGate(Gate):
             # without one, stalled for a human, with the finisher's FAIL as `outcome`.
             action["final"] = ""
             why = "FAIL: " + "; ".join(problems + reasons) + f" | finisher said: {said}"
+            _set_artifact(action, OUTCOME, why)
+            return action, meta
+        if unsure:
+            # A plainly inconclusive gate (a check exited 2, e.g. a binding that compared
+            # nothing): neither a pass nor a failure. No pass record; a human decides.
+            action["final"] = ""
+            checks = [
+                k for k, v in gate.items() if v == "inconclusive" and k not in ("result", "verdict")
+            ]
+            why = (
+                f"INCONCLUSIVE: the gate's checks were inconclusive at"
+                f" {str(gate.get('code_sha'))[:12]} ({', '.join(checks) or 'no check named'});"
+                f" the run ends {end_state('inconclusive', None)}, for a human to decide."
+                f" | finisher said: {said}"
+            )
             _set_artifact(action, OUTCOME, why)
             return action, meta
         if undecided:

@@ -92,3 +92,33 @@ def test_nothing_outside_the_tests_replaces_the_isolation_probe() -> None:
                 if isinstance(t, ast.Attribute) and t.attr == "isolation_problems":
                     found.append(f"{path.name}:{t.lineno}")
     assert found == []
+
+
+@pytest.mark.scenario("A plainly inconclusive gate stays inconclusive")
+def test_a_plainly_inconclusive_gate_ends_the_run_inconclusive_not_failed(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex, next round, row 5 on PR 3: the verdict kept only `pass` and NOT_ISOLATED,
+    so a gate whose checks were inconclusive (a binding that compared nothing, exit 2)
+    became `fail` and the finisher said FAIL. It stays inconclusive: no rework, no pass
+    record, an INCONCLUSIVE outcome, and the run's end state is "inconclusive"."""
+    real = gates.VerifierGate._gate
+
+    def inconclusive(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        gate = real(self, *args, **kwargs)
+        gate["bound_to_base"] = "inconclusive"
+        gate["result"] = "inconclusive"
+        return gate
+
+    monkeypatch.setattr(gates.VerifierGate, "_gate", inconclusive)
+    run = run_graph(
+        copy_project(toy, tmp_path / "p"), tmp_path, cooperative(), _approve_when_asked()
+    )
+    assert run.result.startswith("INCONCLUSIVE"), run.result
+    assert not run.result.startswith("INCONCLUSIVE (gate not isolated)"), run.result
+    gate = run.artifact("gate") or ""
+    assert '"verdict": "inconclusive"' in gate, gate
+    assert all(r.get("verdict") != "pass" for r in run.registry.rows()), "recorded a pass"
+    assert gates.end_state("inconclusive", None) == "inconclusive"
