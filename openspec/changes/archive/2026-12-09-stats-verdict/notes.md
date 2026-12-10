@@ -13,6 +13,7 @@
 - [config] Same review, rows 2 and 4: `math.log2(1 / alpha)` overflowed for alpha 1e-320 and raised instead of refusing, and `resamples=0` was accepted on the exact path → seeds needed is `ceil(-log2(alpha))`, and `paired_permutation_test` checks `resamples` before choosing a path (`test_the_permutation_test_refuses_bad_resamples_on_every_path`).
 - [missing-test] Same review, row 3: the meta-test listed only modules that already had `CHECKS`, so a new module with a public check and no registration was never looked at → every `ml_checks` module with a public function must register `CHECKS` or be named in `NOT_CHECK_MODULES` with a reason (`test_every_module_with_public_functions_registers_checks_or_says_why`, control `test_a_module_with_a_public_check_and_no_registration_is_found`).
 - [wrong-command] Item 4: `assert_significant_improvement` now calls `_insufficient` too, so the mutant "a 3-seed verdict reads as not significant" matched twice (stale); found by the full mutant run before the push, after the same miss on item 3 → it targets the verdict's own line.
+- [spec-contradiction] Item 5's restack (2026-12-10): experiment-graph's new scenarios arrived only in its archived change, because this branch archived that change, so governance found five test markers that named no current spec scenario → the same scenarios and the new requirement are applied to `openspec/specs/experiment-graph/spec.md` (`tests/test_governance.py::test_repo_scenarios_all_name_a_test`).
 
 ## Proofs that checks fail
 
