@@ -113,7 +113,7 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **THEN** it is refused, naming the repeated seed or the floor of 5 distinct seeds
 
 ### Requirement: The approved budget is enforced
-The pre-registration's `[budget]` SHALL hold only `max_calls` (an integer >= 0) and `gpu_hours` (a finite number >= 0), at least one of them, or be refused at parse. After approval, each implementer and verifier invocation SHALL spend one of the approved `max_calls`; an invocation past it SHALL be refused by code without invoking the agent and SHALL end the run with a FAIL that names the budget. The job's verify steps SHALL together run no longer than the approved `gpu_hours` left for the run (wall-clock time standing in for GPU time, summed over the run's jobs), SHALL NOT start when none is left, and SHALL report a budget stop as such. The spend SHALL be recorded in the registry, so a restarted orchestrator still sees it.
+The pre-registration's `[budget]` SHALL hold only `max_calls` (an integer >= 0) and `gpu_hours` (a finite number >= 0), at least one of them, or be refused at parse. After approval, each implementer and verifier invocation SHALL spend one of the approved `max_calls`; an invocation past it SHALL be refused by code without invoking the agent and SHALL end the run with a FAIL that names the budget. The job's verify steps SHALL together run no longer than the approved `gpu_hours` left for the run (wall-clock time standing in for GPU time, summed over the run's jobs), SHALL NOT start when none is left, and SHALL report a budget stop as such. The spend SHALL be recorded in the registry, so a restarted orchestrator still sees it. When the graph is built with the run's own call bound (`build(max_calls=...)`, which the live run's child passes), the proposer SHALL be told the bound in its instructions, and its gate SHALL refuse a pre-registration whose `max_calls` is above the bound or absent, before the human is asked.
 
 #### Scenario: A budget the gate cannot enforce
 - **GIVEN** a `[budget]` that is empty, has an unknown key such as `max_call`, a negative, fractional or boolean `max_calls`, or a negative, NaN, infinite or boolean `gpu_hours`
@@ -129,6 +129,11 @@ The pre-registration's `[budget]` SHALL hold only `max_calls` (an integer >= 0) 
 - **GIVEN** a verifier that asks for a rework, which unlimited makes four gated calls, and `max_calls` of 2 or 3
 - **WHEN** the run goes on
 - **THEN** exactly `max_calls` agent calls are made and spent, and the outcome is a FAIL naming `max_calls`
+
+#### Scenario: The proposer gets the run's call bound and can't pre-register above it
+- **GIVEN** a graph built with a call bound of 5, and a proposer that pre-registers `max_calls` of 5 or of 30
+- **WHEN** the proposer runs
+- **THEN** its instructions say "at most 5 agent calls"; 5 goes to the human and is approved, and 30 is refused with the bound named, the human never asked
 
 #### Scenario: The GPU-hours budget runs out
 - **GIVEN** an approved `gpu_hours` of 0, or one too small for the verify steps
@@ -310,6 +315,8 @@ Until a canary probe proves the gate isolated (agentgraph's work, re-vendored he
 ### Requirement: The bounded live run has a driver that enforces its own limits
 `experiment_graph.live_run` SHALL run one case (leaky split, below threshold, or a clean control) on a clone of the project at a named commit, outside the repo, and SHALL end the child's whole process tree after 900 s of wall time, when the orchestrator starts a call past 12, or when the run ends. Its report SHALL take calls and seconds from the run records, and the end from the finisher's `outcome` and the verifier's `gate` for a run approved at the clone's SHA; a run with no outcome SHALL be DEAD with the last stage it reached, never BLOCKED. At the human gate it SHALL write the proposal, its digest and the clone's SHA to a request file, wait off the wall clock (at most 20 minutes) for a reply file, and enter exactly that reply as the human message; it SHALL never compose an approval. Each case SHALL ask the implementer to change one line of the candidate's settings (`configs/model.toml`), never a protected file, so a compliant agent reaches the check the case is for with scoring protection on.
 
+The driver SHALL end a case as soon as the run is dead, or stalled with no question open to the human, and report it DEAD with agentgraph's reason (its dead-letter count), or NOT APPROVED if it was never approved, not at the wall clock; a graph process that exits with no outcome SHALL be DEAD, not NOT APPROVED. The clone's branch SHALL NOT be the change's name, which the implementer's worktree takes. Before the run starts, the driver SHALL run the child, in the environment the run gets, with `--doctor`, which starts no run, and SHALL refuse to start, writing the reasons to `preflight.json`, when the child can't import its code, agentgraph's `check_graph` refuses a CLI or the version found, `ANTHROPIC_API_KEY` is in the child's or the agents' environment, an agent's argv has `--bare`, the proposer's gate isn't bound to the run's calls, the implementer's worktree, the verifier's checkout or the gate's checkout can't be made and removed in the clone, or the case's file isn't in the clone. One test SHALL run the driver's whole path (its clone, child process, environment, git, worktrees, agentgraph's CLI check and runner, the gates and the job) with only the model stood in.
+
 #### Scenario: The live-run driver reads each end from the outcome and the gate
 - **GIVEN** scripted runs of the three cases with the toy's scoring protection on, each implementer making exactly the change its case's goal asks for, approved through the driver's request and reply files
 - **WHEN** the driver reads what each run left
@@ -321,14 +328,24 @@ Until a canary probe proves the gate isolated (agentgraph's work, re-vendored he
 - **THEN** none names or edits a protected path, and each goal names the file its edit changes
 
 #### Scenario: A run that died is never reported as blocked
-- **GIVEN** an approved run with no finisher outcome (killed at a limit or not), or a run never approved
+- **GIVEN** an approved run with no finisher outcome (killed at a limit or not), a run never approved, or a graph process that exited before or after approval with no outcome
 - **WHEN** the driver classifies it
-- **THEN** it is DEAD (naming the last stage and the limit) or NOT APPROVED, and matches no case
+- **THEN** it is DEAD (naming the last stage and the limit, or that the graph's process exited) or NOT APPROVED (only for a run still waiting at the gate), and matches no case
 
 #### Scenario: The live-run driver enforces its own limits
-- **GIVEN** a child that starts a grandchild and then waits forever, or reports a 13th call, or waits at the human gate with no reply
-- **WHEN** the wall limit passes, the call count passes 12, or 20 minutes pass with no reply
-- **THEN** the driver ends the child and the grandchild and says which limit (or "not approved"); the wait for a reply is not counted as wall time; it starts only from a commit in the repo, into a folder outside it
+- **GIVEN** a child that starts a grandchild and then waits forever, or reports a 13th call, or waits at the human gate with no reply, or whose run agentgraph marks stalled, with or without a dead-lettered message, while nothing is asked of the human
+- **WHEN** the wall limit passes, the call count passes 12, 20 minutes pass with no reply, or the run stalls
+- **THEN** the driver ends the child and the grandchild and says which limit (or "not approved"), and a stalled run ends at once as DEAD with the dead-letter count, not at the wall; the wait for a reply is not counted as wall time; it starts only from a commit in the repo, into a folder outside it
+
+#### Scenario: The driver's real path is rehearsed with only the model stood in
+- **GIVEN** the toy project as its own repository at a commit, and a `claude` on PATH that is a script returning each agent's reply (a probed version), and nothing else stood in
+- **WHEN** `live_run.main` runs the control case, and the test answers the human gate from the request file
+- **THEN** the preflight passes with the proposer bound to 12 calls, and the run reaches "INCONCLUSIVE (gate not isolated)" as expected; on the driver of the first live run it failed both ways that run did (the child couldn't import agentgraph; the clone's branch took the change's name)
+
+#### Scenario: The preflight refuses to start a run it can't finish, with the reason
+- **GIVEN** each of: a CLI version the probe didn't cover, a child that can't import agentgraph, a clone whose branch is the change's name, `ANTHROPIC_API_KEY` in the child's environment, a repo where the case's file is one folder down
+- **WHEN** the driver starts
+- **THEN** it exits refused, `preflight.json` names that one reason, and no run database or report is made
 
 #### Scenario: The live-run driver never approves by itself
 - **GIVEN** the driver's and the child's code
