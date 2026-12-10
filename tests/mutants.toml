@@ -181,8 +181,8 @@ test = "tests/graph/test_routing.py::test_vendor_spelling_doesnt_make_a_verifier
 [[mutant]]
 name = "ablation runs earn the implementer a reward"
 file = "experiment_graph/routing.py"
-find = "        if run.arm or signed_arm(events) not in (None, \"\"):\n            continue\n"
-replace = ""
+find = "        if plan is None or plan.get(\"arm\") or signed_arm(events) not in (None, \"\"):"
+replace = "        if plan is None:"
 test = "tests/graph/test_routing.py::test_ablation_runs_earn_no_reward"
 
 [[mutant]]
@@ -216,15 +216,15 @@ test = "tests/graph/test_ledger.py::test_a_deleted_middle_row_fails_the_check"
 [[mutant]]
 name = "a run that stopped outside the implementer stage counts against it"
 file = "experiment_graph/routing.py"
-find = "    if \"approved\" in last and handoff is None:\n        return \"fail\"\n    return None\n"
-replace = "    return \"fail\"\n"
+find = "    if approved and not handed:\n        return \"fail\"\n"
+replace = "    if not handed:\n        return \"fail\"\n"
 test = "tests/graph/test_routing.py::test_only_implementer_stage_failures_count"
 
 [[mutant]]
 name = "an inconclusive gate counts as a failure"
 file = "experiment_graph/routing.py"
-find = "        return result if result in (\"pass\", \"fail\") else None"
-replace = "        return \"pass\" if result == \"pass\" else \"fail\""
+find = "            state = result if result in (\"pass\", \"fail\") else None"
+replace = "            state = \"pass\" if result == \"pass\" else \"fail\""
 test = "tests/graph/test_routing.py::test_only_implementer_stage_failures_count"
 
 [[mutant]]
@@ -258,8 +258,8 @@ test = "tests/graph/test_ablate.py::test_pairs_share_a_seed_and_an_implementer"
 [[mutant]]
 name = "ablation's arm switch isn't checked"
 file = "experiment_graph/ablate.py"
-find = "        if said is not None and said != p.arm:"
-replace = "        if False:"
+find = "            or (said is not None and said != p.arm)\n"
+replace = ""
 test = "tests/graph/test_ablate.py::test_a_run_whose_signed_arm_isnt_its_plan_is_left_out"
 
 [[mutant]]
