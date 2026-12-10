@@ -1,6 +1,7 @@
 """The scratch_repo fixture must give each test an empty git repo and an isolated HOME."""
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -324,6 +325,46 @@ def test_the_bash_rule_catches_the_windows_mistake() -> None:
         ")\n"
     )
     assert bare_bash_calls(past) == [2]
+
+
+DOTGIT_WRITE = re.compile(r"""["']\.git["']\)\.write_(?:text|bytes)\(""")
+NEW_FILE = "# a new file, not one git made"
+
+
+def dotgit_overwrites(source: str) -> list[int]:
+    """Lines that write over a `.git` file in place: Git for Windows creates `.git` hidden,
+    and Windows refuses to open a hidden file for writing. Delete it first (the line
+    before unlinks it), or mark a file the test itself creates with NEW_FILE."""
+    lines = source.splitlines()
+    return [
+        i
+        for i, line in enumerate(lines, 1)
+        if DOTGIT_WRITE.search(line)
+        and NEW_FILE not in line
+        and not (i > 1 and '.git").unlink()' in lines[i - 2])
+    ]
+
+
+def test_tests_never_write_over_a_dotgit_in_place() -> None:
+    """[platform] The tampered-`.git` test wrote over the worktree's `.git` and failed only
+    on Windows (run 48641385042): the write was refused, so nothing was tested."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in dotgit_overwrites(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f".git written over in place at {found}: unlink it first"
+
+
+def test_the_dotgit_rule_catches_the_windows_mistake() -> None:
+    """The writes as they were committed, and the fix."""
+    git = '(workdir / ".git")'  # split, so this file doesn't match its own rule
+    past = f"def _no_gitdir(workdir, tmp):\n    {git}.write_text('not a pointer')\n"
+    assert dotgit_overwrites(past) == [2]
+    fixed = f"    {git}.unlink()\n    {git}.write_text(text)\n"
+    assert dotgit_overwrites(fixed) == []
 
 
 PRODUCT_DIRS = ("kits", "scripts", "experiment_graph")

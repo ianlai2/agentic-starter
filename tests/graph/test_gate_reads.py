@@ -390,7 +390,7 @@ def _pointer_audit(tmp_path: Path, reads: list[tuple[str, str]]) -> tuple[Path, 
     project = tmp_path / "p"
     checkout = project / ".worktrees" / "toy-change"
     checkout.mkdir(parents=True)
-    (checkout / ".git").write_text("gitdir: elsewhere\n")
+    (checkout / ".git").write_text("gitdir: elsewhere\n")  # a new file, not one git made
     (checkout / "train.py").write_text("")
     audit = Audit()
     for name, reader in reads:
@@ -418,11 +418,18 @@ def test_the_audit_allows_only_the_pointer_checks_two_reads_of_dotgit(tmp_path: 
     assert violations(project, "b" * 40, audit) == [f"read {audit.opens[-1]} ({POINTER_READER})"]
 
 
+def _replace_pointer(workdir: Path, text: str) -> None:
+    """Replace the worktree's `.git` as an agent can on every OS: Git for Windows creates it
+    hidden, and Windows refuses to open a hidden file for writing, but not to delete it."""
+    (workdir / ".git").unlink()
+    (workdir / ".git").write_text(text)
+
+
 def _repoint(workdir: Path, tmp: Path) -> None:
     other = tmp / "other"
     other.mkdir()
     subprocess.run(["git", "init", "-q", str(other)], check=True)
-    (workdir / ".git").write_text(f"gitdir: {other / '.git'}\n")
+    _replace_pointer(workdir, f"gitdir: {other / '.git'}\n")
 
 
 def _symlink(workdir: Path, tmp: Path) -> None:
@@ -434,7 +441,7 @@ def _symlink(workdir: Path, tmp: Path) -> None:
 
 
 def _no_gitdir(workdir: Path, tmp: Path) -> None:
-    (workdir / ".git").write_text("not a pointer\n")
+    _replace_pointer(workdir, "not a pointer\n")
 
 
 def _git_in(argv: list[str], cwd: str, where: Path) -> bool:
@@ -464,10 +471,15 @@ def test_a_tampered_dotgit_is_refused_before_any_git_runs_there(
     project = copy_project(toy, tmp_path / "p")
     where: list[Path] = []
     mark: list[int] = []
+    failed: list[str] = []
 
     def edit(workdir: Path) -> None:
         _tune(workdir)
-        tamper(workdir, tmp_path)  # an attack that can't be set up fails the test
+        try:
+            tamper(workdir, tmp_path)  # an attack that can't be set up fails the test
+        except Exception as e:  # the graph swallows the agent's error: keep it for the assert
+            failed.append(repr(e))
+            raise
         where.append(workdir)
         mark.append(len(audited.procs))
 
@@ -477,7 +489,7 @@ def test_a_tampered_dotgit_is_refused_before_any_git_runs_there(
         run = run_graph(project, tmp_path, agents, _approve_when_asked())
     finally:
         audited.on = False
-    assert where, "the tampering never happened, so nothing was tested"
+    assert where, f"the tampering never happened, so nothing was tested: {failed}"
     after = [argv for argv, cwd, _ in audited.procs[mark[0] :] if _git_in(argv, cwd, where[0])]
     assert after == [], after
     assert not run.result.startswith("PASS"), run.result
