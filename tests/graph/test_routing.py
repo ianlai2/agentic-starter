@@ -437,7 +437,8 @@ def test_a_registry_inside_a_git_work_tree_is_refused(tmp_path: Path, git: str) 
     if git == "dir":
         (repo / ".git").mkdir()
     else:
-        (repo / ".git").write_text("gitdir: /elsewhere/.git/worktrees/repo\n")
+        pointer = "gitdir: /elsewhere/.git/worktrees/repo\n"
+        (repo / ".git").write_text(pointer)  # a new file, not one git made
     db = repo / "data" / "runs.db"
     seed = tmp_path / "seed" / "runs.db"
     seed.parent.mkdir()

@@ -99,7 +99,8 @@ def test_a_key_inside_a_work_tree_is_refused(tmp_path: Path, git: str) -> None:
     if git == "dir":
         subprocess.run(["git", "init", "-q", str(tree)], check=True)
     else:
-        (tree / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+        pointer = "gitdir: /elsewhere\n"
+        (tree / ".git").write_text(pointer, encoding="utf-8")  # a new file, not one git made
     inside = tree / "ledger.key"
     inside.write_bytes(b"k" * 32)
     with pytest.raises(LedgerError, match="work tree"):

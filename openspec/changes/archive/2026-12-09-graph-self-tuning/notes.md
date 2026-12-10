@@ -31,6 +31,7 @@
 - [gate-trusts-agent] Codex's comment on PR 4, row 1: `routing.rewards` iterated the unsigned routing table and then looked up each run's signed rows, so deleting the routing rows of the failed runs (4 passes, 4 fails) made the rewards (4, 0) → rewards iterate the plans the ledger signed; the routing table is only checked for a run planned twice (`test_deleting_routing_rows_hides_no_signed_failure`). The sweep found the same in `ablate.compare`, which now reports a signed run with no routing row as mismatched (`test_a_signed_run_missing_from_the_routing_table_is_reported`).
 - [gate-trusts-agent] Codex's comment on PR 4, row 3: `Registry.sign` swallowed a failed write, and the finisher's end marker counted only the rows that existed, so a run with a signed gate pass whose rework's failing job couldn't be written still ended on the old pass → once a stage row of a run fails to sign, the registry refuses that run's end marker, so the run counts neither way (`test_a_failed_stage_sign_keeps_an_old_pass_from_counting`).
 - [wrong-command] Restacking onto experiment-graph `a4361ea`, the AGENTS.md resolver kept this branch's copy of the nondeterminism row, so the branch undid the row the base had just extended (caught by comparing the branch's delta before and after the restack) → the row is put back in its own commit; the delta check before each push is what catches it
+- [wrong-command] Linux CI failed at `8ac76ac` (run 48647986176): the new `.git` lint from experiment-graph `877f11a` found two writes in this branch's own tests (`test_ledger.py`, `test_routing.py`). My sweep for the class ran only on the branch I changed, not on the branches stacked on it. Both write a new file the test made, not one git made → marked as such; after a restack, the new lint runs on every branch above it before the push.
 
 ## Proofs that checks fail
 
@@ -58,6 +59,7 @@
 - Plainly inconclusive end (10 Dec), the test before the fix: `AssertionError: ['approved', 'handoff', 'job', 'gate']` (no `end`); after: reward and isolation tests `25 passed`.
 - Codex rows 1 and 3 on PR 4 (10 Dec), the tests before the fixes: `AssertionError: assert {('A', 'a1'): (4, 0)} == {('A', 'a1'): (4, 4)}` (row 1); `AssertionError: assert True is False` where `True = sign('run0001', 'end')` (row 3); the ablation sweep, `assert () == ('run0001',)`.
 - After the re-vendor at agentgraph `56005bb`, `test_fixture_matches_a_real_graph_run` failed: `At index 5 diff: (verifier, ok, v-verifier, scripted, pass, pass) != (verifier, ok, v-verifier, scripted, inconclusive (gate not isolated), pass)`. agentgraph rewrites the verifier record of a gate not on its isolated list; the fixture now copies that with `FakeRun(recorded_gate=...)`.
+- At `8ac76ac`, `test_tests_never_write_over_a_dotgit_in_place` failed: `.git written over in place at ['tests/graph/test_ledger.py:102', 'tests/graph/test_routing.py:440']` (run 48647986176, `test (ubuntu-latest)`, 1 failed, 901 passed). With the two marked, it passes (6 passed with the two work-tree tests).
 
 ## Spec gaps not closed
 
