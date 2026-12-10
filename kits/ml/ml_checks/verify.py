@@ -454,14 +454,18 @@ def launch(root: Path) -> str:
 
 
 def _seed_metrics(root: Path, command: str, seed: int, out: Path, timeout: float, what: str) -> Any:
-    _inside_runs(root, out.parent)
+    in_runs = out.is_relative_to(root / RUNS_DIR)  # a caller may write elsewhere (a temp dir)
+    if in_runs:
+        _inside_runs(root, out.parent)
     out.parent.mkdir(parents=True, exist_ok=True)
-    _inside_runs(root, out)
+    if in_runs:
+        _inside_runs(root, out)
     out.unlink(missing_ok=True)
     # Quote the path: the command is split with shell rules, and a repo path can contain spaces.
     cmd = command.replace("{seed}", str(seed)).replace("{out}", shlex.quote(out.as_posix()))
     _run(root, cmd, timeout, f"{what} (seed {seed})")
-    _inside_runs(root, out)  # the eval may have swapped its folder for a link
+    if in_runs:
+        _inside_runs(root, out)  # the eval may have swapped its folder for a link
     if not out.is_file():
         raise VerifyError(f"{what} (seed {seed}) did not write metrics to {{out}}: {cmd}")
     data = json.loads(out.read_text(encoding="utf-8"))

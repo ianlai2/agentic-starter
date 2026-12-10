@@ -520,6 +520,20 @@ def test_a_run_folder_swapped_for_a_link_mid_run_is_refused(project: Path, tmp_p
     assert sorted(p.name for p in outside.iterdir()) == ["seed-0.json"]  # the eval's own
 
 
+def test_seed_metrics_written_outside_the_repository_are_read(
+    project: Path, tmp_path: Path
+) -> None:
+    """The link check covers the repository's runs folder only: a caller that writes a
+    seed's metrics to its own folder (the experiment graph's gate, to a temp dir) is
+    not refused for it."""
+    from ml_checks import verify as v
+
+    py = Path(sys.executable).as_posix()
+    out = tmp_path / "elsewhere" / "seed-1.json"
+    got = v._seed_metrics(project, f"{py} train.py seed={{seed}} out={{out}}", 1, out, 30, "eval")
+    assert got == {"accuracy": pytest.approx(0.851)}
+
+
 # --- second review (2c1b993) -------------------------------------------------------
 
 
