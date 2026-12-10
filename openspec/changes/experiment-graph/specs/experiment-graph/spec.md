@@ -311,7 +311,7 @@ The driver SHALL end a case as soon as the run is dead, or stalled with no quest
 #### Scenario: A run that died is never reported as blocked
 - **GIVEN** an approved run with no finisher outcome (killed at a limit or not), a run never approved, or a graph process that exited before or after approval with no outcome
 - **WHEN** the driver classifies it
-- **THEN** it is DEAD (naming the last stage and the limit, or that the graph's process exited) or NOT APPROVED (only for a run still waiting at the gate), and matches no case
+- **THEN** it is DEAD (naming the last stage and the limit, or that the graph's process exited) or NOT APPROVED (only for a run never approved that agentgraph hasn't marked dead or dead-lettered and whose graph process didn't exit), and matches no case
 
 #### Scenario: The live-run driver enforces its own limits
 - **GIVEN** a child that starts a grandchild and then waits forever, or reports a 13th call, or waits at the human gate with no reply, or whose run agentgraph marks stalled, with or without a dead-lettered message, while nothing is asked of the human
