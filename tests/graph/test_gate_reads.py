@@ -58,6 +58,7 @@ SOURCES = {
     "gates._unprotected_imports: git ls-tree": "names under a protected folder at the base",
     "gates._unprotected_imports: git show": "the protected scripts at the approved base",
     "gates.declared_protected: git show": "experiments/verify.toml at the approved base",
+    "gates.command_import_folders: git show": "the verify commands, at the approved base",
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
     "gates.protected_changes: git diff": "names that differ, base to handoff; no content",
     "gates.registered_terms: git show": "verify.toml and the pre-registration files at HEAD",
@@ -81,7 +82,7 @@ SOURCES = {
     "registry.Registry._write: sqlite3.connect": "appends HMAC-signed ledger rows; the key is"
     " refused inside a work tree",
     "registry._key: read_bytes": "the ledger key, refused inside any git work tree",
-    "registry.read_ledger: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
+    "registry._read_signed: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
     " against the key",
     "routing._run_exists: sqlite3.connect": "the orchestrator's store, read-only, existence"
     " only: a forged run can only add an unfinished plan, which counts as a failure",
