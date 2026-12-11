@@ -320,7 +320,7 @@ if mode == "quiet stall":  # approved, then nothing queued and nothing asked: it
                (json.dumps({"digest": "d" * 64, "base": "a" * 40, "by": "human"}),))
 if mode in ("ask", "stalled"):  # "stalled": dead-lettered while a question is open
     db.execute("INSERT INTO artifacts VALUES ('r1', 'approval_request', ?)",
-               (json.dumps({"digest": "d" * 64}),))
+               (json.dumps({"digest": "d" * 64, "code": "d" * 64, "run": "r1", "base": "a" * 40}),))
     db.execute("INSERT INTO messages VALUES ('r1', 'proposer', 'human', ?)",
                ("Approve this pre-registration? Reply `approve dddddddddddd` to start.",))
 keep = []
@@ -676,8 +676,16 @@ def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
     n = len(REHEARSED_CALLS[case])
     assert report["calls"] == {"records": n, "orchestrator": n}, report
     assert report["sequence"] == REHEARSED_CALLS[case], report
+    # Steering's item (5) after the fourth attempt: the report says how agentgraph left the
+    # run, never "running". A FAIL is closed as agentgraph closes a quiet run (`stalled`, its
+    # own words); ending it failed with the FAIL's text needs upstream's `goal_failed`.
+    run = report["run"]
+    assert run["status"] == RUN_STATUS[case], report
+    if case != "control":
+        assert "no pending messages and no final answer" in run["result"], report
 
 
+RUN_STATUS = {"control": "inconclusive", "leaky": "stalled", "below-threshold": "stalled"}
 PLAIN = ["coordinator", "proposer", "proposer", "implementer", "job", "verifier", "finisher"]
 REHEARSED_CALLS = {"control": PLAIN, "leaky": [*PLAIN[:5], "finisher"], "below-threshold": PLAIN}
 

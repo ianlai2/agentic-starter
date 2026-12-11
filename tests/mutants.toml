@@ -421,8 +421,8 @@ test = "tests/graph/test_live_run.py::test_no_case_goal_names_a_protected_path"
 [[mutant]]
 name = "a stalled run with dead letters runs on to the wall clock"
 file = "experiment_graph/live_run.py"
-find = " or snap.status in ENDED or dead(snap):"
-replace = " or snap.status in ENDED:"
+find = " or snap.status in ENDED or dead(snap)\n"
+replace = " or snap.status in ENDED\n"
 test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
 
 [[mutant]]
@@ -610,8 +610,8 @@ test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_
 [[mutant]]
 name = "the verifier isn't told to judge the change only"
 file = "experiment_graph/graph.py"
-find = "against the approved threshold. Read the diff and the gate. Judge the change only: whether"
-replace = "against the approved threshold. Read the diff and the gate. Judge the run: whether"
+find = "Read the diff and the gate. Judge the\nchange only: whether"
+replace = "Read the diff and the gate. Judge the\nrun: whether"
 test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_told_to_judge_the_change_only"
 
 [[mutant]]
@@ -627,3 +627,38 @@ file = "experiment_graph/live_run.py"
 find = '''        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"'''
 replace = '''        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"'''
 test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
+
+[[mutant]]
+name = "the approval code hashes the pre-registration alone, not the run and the base"
+file = "experiment_graph/gates.py"
+find = "    framed = json.dumps([run_id, base, text], ensure_ascii=False)"
+replace = "    framed = text"
+test = "tests/graph/test_bind.py::test_the_approval_code_binds_the_run_and_the_base"
+
+[[mutant]]
+name = "the verifier is told to read a diff nobody hands it"
+file = "experiment_graph/gates.py"
+find = '            + verifier_diff(self.repo, str(approval["base"]), str(evidence["code_sha"])),'
+replace = "            ,"
+test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_handed_the_diff_against_the_approved_base"
+
+[[mutant]]
+name = "the finisher sees only the start of what the gates recorded"
+file = "experiment_graph/gates.py"
+find = "        return dataclasses.replace(inp, system=inp.system + finisher_record(inp.artifacts))"
+replace = "        return inp"
+test = "tests/graph/test_experiment_graph.py::test_the_finisher_is_handed_the_gate_verdict_and_approval_whole"
+
+[[mutant]]
+name = "the driver reports a FAIL run while agentgraph still has it running"
+file = "experiment_graph/live_run.py"
+find = '            closing = snap.artifacts.get(OUTCOME) is not None and snap.status == "running"'
+replace = "            closing = False"
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[below-threshold]"
+
+[[mutant]]
+name = "an approval code from any agent is taken as the human's"
+file = "experiment_graph/gates.py"
+find = '        replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]'
+replace = '        replies = [m["content"] for m in inp.inbox]'
+test = "tests/graph/test_bind.py::test_the_right_code_from_another_agent_approves_nothing"

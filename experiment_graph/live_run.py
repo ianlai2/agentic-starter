@@ -187,10 +187,12 @@ class Ask:
     number: int
     digest: str
     message: str
+    full_code: str  # the gate's `approval_code`: the text, the run and the base together
+    base: str
 
     @property
     def code(self) -> str:
-        return self.digest[:12]
+        return self.full_code[:12]
 
 
 # --- reading the run -------------------------------------------------------------------
@@ -256,10 +258,11 @@ def human_ask(state: Path) -> Ask | None:
     if not asks or len(asks) <= len(snap.approvals):
         return None
     request = _json(snap.artifacts.get(APPROVAL_REQUEST)) or {}
-    digest = str(request.get("digest") or "")
-    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+    digest, code = str(request.get("digest") or ""), str(request.get("code") or "")
+    if not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in (digest, code)):
         return None  # asked, but the request isn't on the board yet
-    return Ask(str(asks[-1]["run_id"]), len(asks), digest, str(asks[-1]["content"]))
+    run_id, base = str(asks[-1]["run_id"]), str(request.get("base") or "")
+    return Ask(run_id, len(asks), digest, str(asks[-1]["content"]), code, base)
 
 
 # --- the human gate: steering's reply, entered as it is ---------------------------------
@@ -280,6 +283,8 @@ def write_request(ask: Ask, evidence: Path, clone_sha: str) -> Path:
         f"# Human gate: run {ask.run_id}, request {ask.number}\n\n"
         f"- Clone SHA: {clone_sha}\n"
         f"- Digest: {ask.digest}\n"
+        f"- Approval code: {ask.full_code} (it covers this text, run {ask.run_id} and base"
+        f" {ask.base}: it approves nothing else)\n"
         f"- Reply in {reply_path(evidence, ask).name}, one line: `approve {ask.code}` to"
         " approve, anything else to reject. The driver enters it exactly as written.\n\n"
         f"## What the graph sent the human, in full\n\n{ask.message}\n",
@@ -338,9 +343,17 @@ def supervise(
             if calls > limit_calls:
                 reason = "calls"
                 break
-            if snap.artifacts.get(OUTCOME) is not None or snap.status in ENDED or dead(snap):
+            # Once the finisher wrote its outcome, wait for agentgraph to close the run (a
+            # quiet run ends stalled), so the report never says "running" (steering's item
+            # (5) after the fourth attempt); the wall clock and the child still bound it.
+            closing = snap.artifacts.get(OUTCOME) is not None and snap.status == "running"
+            if closing and proc.poll() is not None:
                 break
-            ask = human_ask(state)
+            if not closing and (
+                snap.artifacts.get(OUTCOME) is not None or snap.status in ENDED or dead(snap)
+            ):
+                break
+            ask = None if closing else human_ask(state)
             if ask is not None:
                 asked = now = clock()
                 requests.append(write_request(ask, evidence, clone_sha).name)
@@ -493,6 +506,9 @@ def report(case: str, snap: Snapshot, end: End, stop: Stop, clone_sha: str) -> d
         "stopped": stop.reason or "the run ended",
         "approval": {"messages": snap.approvals, "by": by, "requests": stop.requests},
         "end": f"{end.kind}: {end.detail}",
+        # How agentgraph left the run, in its own words (steering's item (5) after the fourth
+        # attempt: that run's FAILs were reported while their rows still read "running").
+        "run": {"status": snap.status, "result": snap.result},
         "expected": "as expected"
         if matches(case, end)
         else f"UNEXPECTED (expected {CASES[case].expect} matching {CASES[case].says!r})",

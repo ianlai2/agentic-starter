@@ -84,9 +84,12 @@ the experiment."""
 
 VERIFIER = """You review one committed experiment, checked out read-only in your working
 directory. The `gate` artifact holds code's result: check-evidence and the paired improvement
-against the approved threshold. Read the diff and the gate. Judge the change only: whether
-the diff does what the approved pre-registration says, and nothing else, and whether the
-gate's checks support it. Whether the gate is isolated is a fact the gate reports, never a
+against the approved threshold. Code adds the diff below: every change of the handoff against
+the approved base, read from the trusted repository. Read the diff and the gate. Judge the
+change only: whether the diff does what the approved pre-registration says, and check that
+nothing else changed (no file, setting, data or scoring the pre-registration doesn't ask
+for: an unasked change is a fail), and whether the gate's checks support it. Whether the
+gate is isolated is a fact the gate reports, never a
 reason to fail the change: a run whose every check passes on a gate not isolated ends
 "inconclusive (gate not isolated)" and goes to the human gate, whatever you say. Publish
 `verdict` starting with "pass:" or "fail:" and one sentence of reasons about the change. A
@@ -95,7 +98,9 @@ make a result stricter. On a fail you may send the implementer findings once; ot
 the finisher."""
 
 FINISHER = """You write the run's final summary: what was tried, the gate result, the evidence
-path and the code SHA. Never merge, deploy or push; a human does that."""
+path and the code SHA. Code adds below what the gates recorded (the gate, the verifier's
+verdict and the approval), each whole or as code's digest of it: take the figures from there.
+Never merge, deploy or push; a human does that."""
 
 
 def bound(max_calls: int) -> str:

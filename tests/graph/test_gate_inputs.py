@@ -189,7 +189,7 @@ class Inner:
 
 
 def board(base: str) -> dict[str, str]:
-    approval = {"digest": gates.digest(PREREG), "base": base, "by": "human"}
+    approval = gates.approval_record(PREREG, "r", base)
     return {gates.PREREG: PREREG, gates.APPROVAL: json.dumps(approval)}
 
 

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from agentgraph.core import InvalidAction
+from agentgraph.core import HUMAN, InvalidAction, RunContext
 
 from experiment_graph import bind, gates
 from ml_checks import verify as ml_verify
@@ -387,3 +389,88 @@ def test_registered_terms_the_gate_cant_read_are_refused(
     repo, head = _committed(tmp_path, files)
     with pytest.raises(ValueError, match=re.escape(said)):
         gates.registered_terms(repo, head)
+
+
+def _proposer_step(
+    gate: gates.ProposerGate,
+    run_id: str,
+    board: dict[str, str],
+    said: list[str],
+    wrote: str = "",
+    sender: str = HUMAN,
+) -> dict[str, Any]:
+    """One proposer turn through the gate's `after`: the human's lines in the inbox, and
+    a pre-registration written by the agent, if any."""
+    action: dict[str, Any] = {"notes": "", "send": [], "artifacts": [], "final": ""}
+    if wrote:
+        action["artifacts"].append({"key": gates.PREREG, "content": wrote})
+    inp = SimpleNamespace(
+        artifacts=board, inbox=[{"from": sender, "content": line} for line in said]
+    )
+    out, _ = gate.after(inp, RunContext(run_id, "proposer"), action, {})  # type: ignore[no-untyped-call]
+    return {a["key"]: a["content"] for a in out["artifacts"]}
+
+
+def asked_text(gate: gates.ProposerGate, run_id: str, text: str) -> str:
+    """The question the gate sends the human for `text` in `run_id`."""
+    action: dict[str, Any] = {"notes": "", "send": [], "artifacts": [], "final": ""}
+    action["artifacts"].append({"key": gates.PREREG, "content": text})
+    inp = SimpleNamespace(artifacts={}, inbox=[])
+    out, _ = gate.after(inp, RunContext(run_id, "proposer"), action, {})  # type: ignore[no-untyped-call]
+    return str(next(s["content"] for s in out["send"] if s["to"] == HUMAN))
+
+
+def gate_head(gate: gates.ProposerGate) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(gate.repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+        text=True,
+    )  # fmt: skip
+    return out.stdout.strip()
+
+
+@pytest.mark.scenario("An approval code from another run or another base")
+def test_the_approval_code_binds_the_run_and_the_base(tmp_path: Path) -> None:
+    """Steering's item (1) after the fourth live attempt: two runs on different bases were
+    asked to approve the same code, because it hashed the pre-registration text alone. The
+    code a human types names this run and this base too: the same text approved in another
+    run, or after the base moved, is not approved."""
+    gate = _gate_on(tmp_path, "[]")
+    text = _prereg()
+    asked = _proposer_step(gate, "run-a", {}, [], wrote=text)
+    request = json.loads(asked[gates.APPROVAL_REQUEST])
+    found = re.search(r"`approve ([0-9a-f]{12})`", asked_text(gate, "run-a", text))
+    assert found, "the question names no code"
+    code = found.group(1)
+    board = {gates.PREREG: text}
+    assert gates.APPROVAL in _proposer_step(gate, "run-a", board, [f"approve {code}"])
+    # The same text and code, typed in another run, approves nothing.
+    assert gates.APPROVAL not in _proposer_step(gate, "run-b", board, [f"approve {code}"])
+    assert request["run"] == "run-a" and request["code"].startswith(code), request
+    assert request["base"] == gate_head(gate), request
+    approval = _proposer_step(gate, "run-a", board, [f"approve {code}"])[gates.APPROVAL]
+    assert gates.approved({**board, gates.APPROVAL: approval}, "run-a") is not None
+    # The same approval, carried into another run's board, approves nothing there.
+    assert gates.approved({**board, gates.APPROVAL: approval}, "run-b") is None
+    # The same run after the base moved: the code shown was made at the old base.
+    (gate.repo / "other.txt").write_text("moved\n", encoding="utf-8")
+    for args in (
+        ["add", "-A"],
+        ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "move"],
+    ):
+        subprocess.run(["git", "-C", str(gate.repo), *args], check=True, capture_output=True)
+    assert gates.APPROVAL not in _proposer_step(gate, "run-a", board, [f"approve {code}"])
+
+
+@pytest.mark.scenario("Approval from someone other than the human")
+def test_the_right_code_from_another_agent_approves_nothing(tmp_path: Path) -> None:
+    """The run-level test's forged approval arrives before any pre-registration exists, so it
+    can't see the sender filter (advisor review): here the right code, for this run and base,
+    reaches the gate from the coordinator once the pre-registration is on the board."""
+    gate = _gate_on(tmp_path, "[]")
+    text = _prereg()
+    found = re.search(r"`approve ([0-9a-f]{12})`", asked_text(gate, "run-a", text))
+    assert found, "the question names no code"
+    board = {gates.PREREG: text}
+    said = [f"approve {found.group(1)}"]
+    assert gates.APPROVAL not in _proposer_step(gate, "run-a", board, said, sender="coordinator")
+    assert gates.APPROVAL in _proposer_step(gate, "run-a", board, said)
