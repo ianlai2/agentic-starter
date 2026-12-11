@@ -21,6 +21,7 @@ import math
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import time
 import tomllib
@@ -448,14 +449,42 @@ class Registered:
     files: tuple[tuple[str, dict[str, Any]], ...]
     seeds: tuple[int, ...]
     used_seeds: tuple[int, ...] | None
+    recorded: tuple[tuple[int, tuple[str, ...]], ...] = ()  # seed, the runs that used it
+
+    def used(self, seeds: Iterable[int] | None = None) -> set[int]:
+        """The seeds that aren't fresh: `used_seeds` (no list: every one of `seeds`, the
+        project's unless given), and every seed another run recorded in the registry."""
+        listed = set(self.seeds if seeds is None else seeds)
+        marked = listed if self.used_seeds is None else set(self.used_seeds)
+        return marked | {seed for seed, _ in self.recorded}
+
+    def recorded_by(self, seeds: Iterable[int]) -> list[str]:
+        """The runs in the registry that recorded any of `seeds` as used."""
+        wanted = set(seeds)
+        return sorted({r for seed, runs in self.recorded if seed in wanted for r in runs})
 
 
-def registered_terms(repo: Path, base: str) -> Registered:
+def recorded_seeds(registry: Registry | None, run_id: str) -> dict[int, list[str]]:
+    """The seeds other runs recorded as used in the registry (`Registry.use_seeds`, written
+    by the job before it runs them). One the gate can't read is a ValueError: the callers
+    fail closed, as for `used_seeds` they can't read."""
+    if registry is None:
+        return {}
+    try:
+        return registry.used_seeds(besides=run_id)
+    except sqlite3.Error as e:
+        raise ValueError(f"the seeds recorded in the registry can't be read: {e}") from e
+
+
+def registered_terms(
+    repo: Path, base: str, recorded: dict[int, list[str]] | None = None
+) -> Registered:
     """The terms the project registers, as committed at `base` (never a working copy):
     each `preregistration` file of experiments/verify.toml with the metric,
     min_improvement, higher_is_better and alpha it states (alpha unstated is the
-    default), the `seeds` it lists and its `used_seeds`. Anything it can't read, or a
-    list that names no file, is a ValueError naming the file."""
+    default), the `seeds` it lists and its `used_seeds`, with the seeds other runs
+    `recorded` in the registry (`recorded_seeds`). Anything it can't read, or a list that
+    names no file, is a ValueError naming the file."""
     try:
         table = tomllib.loads(_git(repo, "show", f"{base}:{SETTINGS}")).get("verify", {})
     except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
@@ -488,7 +517,20 @@ def registered_terms(repo: Path, base: str) -> Registered:
         if missing := [k for k in TERMS if k not in terms]:
             raise ValueError(f"pre-registration {rel} at the base doesn't state {missing}")
         found.append((rel, {k: terms.get(k, DEFAULT_ALPHA) for k in COMPARED}))
-    return Registered(tuple(found), tuple(seeds), None if used is None else tuple(used))
+    return Registered(
+        tuple(found),
+        tuple(seeds),
+        None if used is None else tuple(used),
+        tuple((seed, tuple(runs)) for seed, runs in sorted((recorded or {}).items())),
+    )
+
+
+def _recorded(reg: Registered) -> str:
+    """What the registry adds to `used_seeds`, for the proposer and the human."""
+    if not reg.recorded:
+        return ""
+    seeds = [seed for seed, _ in reg.recorded]
+    return f"; recorded as used by earlier runs in this registry: {seeds}"
 
 
 def _toml(value: Any) -> str:
@@ -503,7 +545,9 @@ def _used(used: tuple[int, ...] | None) -> str:
     return "no list, so every seed counts as used" if used is None else repr(list(used))
 
 
-def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
+def proposer_brief(
+    repo: Path, base: str, max_calls: int | None, recorded: dict[int, list[str]] | None = None
+) -> str:
     """What the proposer must pre-register, read by code at `base` with the reader the
     proposer gate checks against (`registered_terms`), for the proposer's input: the terms
     each registered file states, the seeds the job runs, the used and fresh seeds, the
@@ -512,7 +556,7 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
     other value, and each refusal costs one of the run's calls (steering, before the
     fourth live attempt). Terms the reader can't read are said, never guessed."""
     try:
-        reg = registered_terms(repo, base)
+        reg = registered_terms(repo, base, recorded)
     except ValueError as e:
         return (
             f"\n\nCode could not read the registered terms at the base {base[:12]}: {e}. The"
@@ -525,10 +569,10 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
     for k in COMPARED:
         lines.append(f"- {k}: " + "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files))
     lines.append(f"- seeds the job runs ({SETTINGS} seeds): {list(reg.seeds)}")
-    used = set(reg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
+    used = reg.used()
     fresh = [s for s in reg.seeds if s not in used]
     lines.append(
-        f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)}; fresh: "
+        f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)}{_recorded(reg)}; fresh: "
         + (
             f"{fresh}; confirmatory = true is allowed only if every seed is fresh"
             if fresh
@@ -929,14 +973,31 @@ class ProposerGate(Gate):
         repo: Path,
         arm: str = "",
         max_calls: int | None = None,
+        registry: Registry | None = None,
     ):
         super().__init__(inner, edges)
         self.repo, self.arm, self.max_calls = repo, arm, max_calls
+        self.registry = registry
+
+    def _recorded(self, run_id: str) -> dict[int, list[str]] | None:
+        """The registry's recorded seeds, or None when it can't be read (the brief says so)."""
+        try:
+            return recorded_seeds(self.registry, run_id)
+        except ValueError:
+            return None
 
     def brief(self, inp: AgentInput) -> AgentInput:
         base = _git(self.repo, "rev-parse", "HEAD")
+        recorded = self._recorded(inp.run_id)
+        said = (
+            ""
+            if recorded is not None
+            else "\n\nCode could not read the seeds recorded as used in the registry: leave"
+            " confirmatory out; the gate refuses a confirmatory pre-registration until it can."
+        )
         return dataclasses.replace(
-            inp, system=inp.system + proposer_brief(self.repo, base, self.max_calls)
+            inp,
+            system=inp.system + proposer_brief(self.repo, base, self.max_calls, recorded) + said,
         )
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
@@ -955,7 +1016,7 @@ class ProposerGate(Gate):
                     f" set max_calls to at most {self.max_calls}"
                 )
                 fix.append(f"max_calls at most {self.max_calls}")
-            self._registered(parse_preregistration(written), over, fix)
+            self._registered(parse_preregistration(written), ctx.run_id, over, fix)
         replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]
         codes = [m.group(1).lower() for m in map(APPROVE.match, replies) if m]
         current = board.get(PREREG)
@@ -991,7 +1052,7 @@ class ProposerGate(Gate):
                 f"Approve this pre-registration? Reply `approve {code[:12]}` to start "
                 f"the implementation, or anything else to stop. The code covers this text, run"
                 f" {ctx.run_id} and base {base}: it approves nothing else.\n\n{new}\n\n"
-                + self._registered(prereg),
+                + self._registered(prereg, ctx.run_id),
             )
         if new is not None or approval is None:
             _drop_sends(action, "implementer", "no human approval for the current pre-registration")
@@ -1000,6 +1061,7 @@ class ProposerGate(Gate):
     def _registered(
         self,
         prereg: Preregistration,
+        run_id: str = "",
         problems: list[str] | None = None,
         fixes: list[str] | None = None,
     ) -> str:
@@ -1014,7 +1076,7 @@ class ProposerGate(Gate):
         a refusal for the retry."""
         base = _git(self.repo, "rev-parse", "HEAD")
         try:
-            reg = registered_terms(self.repo, base)
+            reg = registered_terms(self.repo, base, recorded_seeds(self.registry, run_id))
         except ValueError as err:
             raise InvalidAction(
                 "; ".join([*(problems or []), f"[pre-registration] {err}"])
@@ -1044,8 +1106,9 @@ class ProposerGate(Gate):
                 f" seeds the job runs; the proposal {list(prereg.seeds)}: write seeds ="
                 f" {list(reg.seeds)}"
             )
-        # No used_seeds list: no seed is known fresh, so every one counts as used.
-        used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
+        # No used_seeds list: no seed is known fresh, so every one counts as used; nor is a
+        # seed another run in the registry recorded as used.
+        used = reg.used(prereg.seeds)
         stale = sorted(s for s in prereg.seeds if s in used)
         fresh = [s for s in prereg.seeds if s not in used]
         fix += fixes or []
@@ -1053,7 +1116,8 @@ class ProposerGate(Gate):
             fix.append("no confirmatory")
             differ.append(
                 f"[pre-registration] confirmatory = true, but seeds {stale} are marked used"
-                f" ({SETTINGS} at the base: {_used(reg.used_seeds)}): a result on them confirms"
+                f" ({SETTINGS} at the base: {_used(reg.used_seeds)}{_recorded(reg)}): a result"
+                " on them confirms"
                 " nothing. Drop `confirmatory` (the run is then exploratory), or the project"
                 " lists fresh seeds first"
             )
@@ -1065,7 +1129,7 @@ class ProposerGate(Gate):
             lines.append(f"- {k}: proposed {_shown(mine[k])}; {side}")
         lines.append(f"- seeds: proposed {list(prereg.seeds)}; {SETTINGS} {list(reg.seeds)}")
         lines.append(
-            f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)};"
+            f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)}{_recorded(reg)};"
             f" fresh among the proposed: {fresh or 'none'}"
         )
         kind = "a confirmatory" if prereg.confirmatory else "an exploratory"
@@ -1282,6 +1346,14 @@ class ExperimentJob:
         seconds, by = self.limit(inp, ctx)
         if seconds <= 0:
             msg = f"FAIL: budget: no gpu_hours left under {by}; the job did not run"
+            return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
+        # The approved seeds count as used from here on, whatever the run's end: a later
+        # run on them in this registry is exploratory. Unrecorded, nothing runs.
+        seeds = parse_preregistration(inp.artifacts[PREREG]).seeds
+        try:
+            self.registry.use_seeds(ctx.run_id, seeds)
+        except sqlite3.Error as e:
+            msg = f"FAIL: seeds {list(seeds)} couldn't be recorded as used ({e}); nothing ran"
             return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
         # Charge the whole allowance before the work, atomically: a killed orchestrator
         # leaves the charge, and a concurrent job of this run sees it (codex round 3).
@@ -1570,7 +1642,7 @@ class VerifierGate(Gate):
         gate["bound_to_base"] = state(r.returncode, r.timed_out)  # bind exits 2: inconclusive
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         gate.update(judge(checkout, evidence, prereg))
-        gate.update(seed_label(self.repo, base, prereg))
+        gate.update(seed_label(self.repo, base, prereg, self.registry, ctx.run_id))
         parts = ("checkout", "check_evidence", "bound_to_base", "judge")
         gate["result"] = overall([gate[k] for k in parts])
         gate["isolation"] = isolation_problems(self.repo)
@@ -1690,35 +1762,48 @@ def judge(checkout: Path, record: dict[str, Any], prereg: Preregistration) -> di
 LABELS = ("exploratory", "confirmatory")
 
 
-def seed_label(repo: Path, base: str, prereg: Preregistration) -> dict[str, Any]:
+def seed_label(
+    repo: Path,
+    base: str,
+    prereg: Preregistration,
+    registry: Registry | None = None,
+    run_id: str = "",
+) -> dict[str, Any]:
     """The seeds the project marks as used at the approved base (`used_seeds`, read like
     the threshold, with `git show`), which of the run's seeds are fresh, and the result's
     label: confirmatory only for a `confirmatory = true` pre-registration whose every seed
     is fresh, exploratory otherwise. With no `used_seeds` list every seed counts as used;
-    a list the gate can't read makes the result exploratory, never confirmatory."""
+    a list the gate can't read makes the result exploratory, never confirmatory. A seed
+    another run recorded as used in the registry is not fresh either (`recorded_seeds`),
+    and a registry the gate can't read makes the result exploratory too."""
     try:
-        reg = registered_terms(repo, base)
+        reg = registered_terms(repo, base, recorded_seeds(registry, run_id))
     except ValueError as e:
         return {
             "label": "exploratory",
             "used_seeds": None,
+            "recorded_seeds": [],
             "fresh_seeds": [],
-            "label_why": f"{SETTINGS} at the base can't be read: {e}",
+            "label_why": f"{SETTINGS} at the base, or the registry, can't be read: {e}",
         }
     used = None if reg.used_seeds is None else list(reg.used_seeds)
-    marked = set(prereg.seeds) if used is None else set(used)
+    marked = reg.used(prereg.seeds)
     fresh = sorted(s for s in set(prereg.seeds) if s not in marked)
+    stale = sorted(set(prereg.seeds) - set(fresh))
+    by = reg.recorded_by(stale)
     confirmed = prereg.confirmatory and len(fresh) == len(set(prereg.seeds))
     why = (
         "a confirmatory pre-registration whose every seed is fresh"
         if confirmed
         else "not pre-registered as confirmatory"
         if not prereg.confirmatory
-        else f"seeds {sorted(set(prereg.seeds) - set(fresh))} were run before"
+        else f"seeds {stale} were run before"
+        + (f" (recorded as used by run {', '.join(by)} in the registry)" if by else "")
     )
     return {
         "label": "confirmatory" if confirmed else "exploratory",
         "used_seeds": used,
+        "recorded_seeds": [seed for seed, _ in reg.recorded],
         "fresh_seeds": fresh,
         "label_why": why,
     }

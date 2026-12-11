@@ -6,6 +6,11 @@ agentgraph's ``run_records``, so ``reflect`` can join them.
 ``spend`` is what each run has spent of its approved budget (calls, gpu_hours). It is
 here, not in the gate's memory, so a restarted orchestrator still sees it.
 
+``seeds`` is every seed a run's job was about to run, recorded before it ran them: the
+gates count them as used, besides the project's ``used_seeds``, so a later run on them
+in this registry is exploratory. Unsigned, like ``spend``: the registry is kept outside
+every git work tree, where no implementer writes.
+
 ``ledger`` is what routing and ablation learn from, and nothing else: the gates sign
 each stage outcome of a run (``approved``, ``handoff``, ``job``, ``gate``) with an
 HMAC-SHA256 key read from a file outside every git work tree, and each row's MAC covers
@@ -28,6 +33,7 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +51,8 @@ CREATE TABLE IF NOT EXISTS spend(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS spend_run ON spend(run_id, kind);
+CREATE TABLE IF NOT EXISTS seeds(
+  run_id TEXT NOT NULL, seed INTEGER NOT NULL, ts REAL NOT NULL, PRIMARY KEY(run_id, seed));
 CREATE TABLE IF NOT EXISTS ledger(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, ts REAL NOT NULL,
@@ -279,6 +287,24 @@ class Registry:
             used = float("inf")  # unknown use keeps the whole reservation
         with self._lock, self._connect() as db:
             db.execute("UPDATE spend SET amount = MIN(amount, ?) WHERE id = ?", (used, row_id))
+
+    def use_seeds(self, run_id: str, seeds: Iterable[int]) -> None:
+        """Record `seeds` as used by `run_id`, before its job runs them: a later run on
+        them is exploratory. A seed already recorded for the run is kept as it was (a
+        rework runs the same seeds); a failed write raises, and the job then runs nothing."""
+        rows = [(run_id, int(s), time.time()) for s in seeds]
+        with self._lock, self._connect() as db:
+            db.executemany("INSERT OR IGNORE INTO seeds(run_id, seed, ts) VALUES(?, ?, ?)", rows)
+
+    def used_seeds(self, besides: str = "") -> dict[int, list[str]]:
+        """Each seed a run recorded as used (`use_seeds`), with the runs that used it, but
+        for the run `besides` (the asking run's own seeds don't make it stale)."""
+        found: dict[int, list[str]] = {}
+        with self._connect() as db:
+            q = "SELECT seed, run_id FROM seeds WHERE run_id != ? ORDER BY seed, ts, run_id"
+            for row in db.execute(q, (besides,)):
+                found.setdefault(int(row["seed"]), []).append(str(row["run_id"]))
+        return found
 
     def take(self, run_id: str, kind: str, limit: float) -> bool:
         """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,

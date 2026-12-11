@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from toy_helpers import Project, copy_project
 from waits import until, until_sync
 
 from experiment_graph import live_run
+from experiment_graph.registry import Registry
 from paths import REPO_ROOT
 
 # --- what a run left, read from the scripted graph's own databases -----------------------
@@ -635,11 +637,17 @@ def template_head() -> str:
 
 
 def rehearse(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, **plan: Any
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    template: Path = REPO_ROOT,
+    sha: str | None = None,
+    **plan: Any,
 ) -> tuple[int, dict[str, Any], str]:
     """`live_run.main` with only the model stood in (`plan` goes to `fake_cli`), the human
     gate answered as steering does, from the request file: the exit code, the report and
-    the child's log."""
+    the child's log. The project is built from `template` at `sha` (this checkout's
+    commit unless given)."""
     fake_cli(tmp_path / "bin", live_run.CASES[case], **plan)
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
     evidence = tmp_path / "work" / "evidence"
@@ -654,8 +662,8 @@ def rehearse(
     steering = threading.Thread(target=answer, daemon=True)
     steering.start()
     code = live_run.main(
-        ["--case", case, "--template-sha", template_head(), "--agents", "claude-cli:sonnet",
-         "--work", str(tmp_path / "work"), "--template", str(REPO_ROOT),
+        ["--case", case, "--template-sha", sha or template_head(), "--agents", "claude-cli:sonnet",
+         "--work", str(tmp_path / "work"), "--template", str(template),
          "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"]
     )  # fmt: skip
     report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
@@ -967,3 +975,66 @@ def test_the_runs_twelve_calls_can_all_be_spent(
     assert report["sequence"] == calls, report
     assert report["calls"] == {"records": 12, "orchestrator": 12}, report
     assert report["stopped"] == "the run ended", report
+
+
+FRESH = [8, 9, 10, 11, 12]  # never run in the toy: its verify.toml marks 0 to 7 used
+
+
+def fresh_template(tmp_path: Path) -> tuple[Path, str]:
+    """A template commit whose toy lists seeds 8 to 12 to run: this checkout's commit,
+    cloned, with only the toy's `seeds` line changed and committed. The driver builds the
+    project from it with its own builder, as from any template commit; nothing is edited
+    in the built project."""
+    clone = tmp_path / "template"
+    git = ["git", "-c", "user.name=rehearsal", "-c", "user.email=rehearsal@example.invalid"]
+    subprocess.run([*git, "clone", "--quiet", "--no-local", str(REPO_ROOT), str(clone)], check=True)
+    subprocess.run([*git, "-C", str(clone), "checkout", "--quiet", template_head()], check=True)
+    settings = clone / live_run.TEMPLATE_TOY / "experiments" / "verify.toml"
+    text = settings.read_text(encoding="utf-8")
+    line = re.search(r"^seeds = \[.*$", text, flags=re.M)
+    assert line, text
+    settings.write_text(text.replace(line.group(0), f"seeds = {FRESH}"), encoding="utf-8")
+    subprocess.run([*git, "-C", str(clone), "commit", "--quiet", "-am", "fresh seeds"], check=True)
+    sha = subprocess.run(
+        [*git, "-C", str(clone), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    return clone, sha
+
+
+CONFIRMATORY_PREREG = REHEARSAL_PREREG.replace(f"seeds = {SEEDS}", f"seeds = {FRESH}").replace(
+    "[budget]", "confirmatory = true\n[budget]"
+)
+
+
+@pytest.mark.scenario("The confirmatory path is rehearsed on fresh seeds")
+def test_the_confirmatory_path_is_rehearsed_on_fresh_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every toy result so far is exploratory: the toy's seeds have all been run. Here the
+    driver builds its project from a template commit whose toy lists seeds 8 to 12, never
+    run, and the stand-in proposer pre-registers them with `confirmatory = true`. The
+    human is asked to approve a confirmatory pre-registration; the control ends
+    inconclusive (the gate is not isolated) with the result labelled confirmatory, never
+    "not a confirmed pass"; and the run's seeds are recorded as used in the run's
+    registry, so a later run on them in that registry is exploratory. The driver's
+    control pattern is the toy's, exploratory, so its report reads UNEXPECTED here."""
+    assert "confirmatory = true\n[budget]" in CONFIRMATORY_PREREG
+    template, sha = fresh_template(tmp_path)
+    code, report, log = rehearse(
+        tmp_path, monkeypatch, "control", template=template, sha=sha, prereg=CONFIRMATORY_PREREG
+    )
+    evidence = tmp_path / "work" / "evidence"
+    asked = (evidence / "request-1.md").read_text(encoding="utf-8")
+    assert "Approving this approves a confirmatory pre-registration (confirmatory = true)." in (
+        " ".join(asked.split())
+    ), asked
+    end = report["end"]
+    assert end.startswith(live_run.NOT_ISOLATED_END + ": every check passed"), (end, log[-2000:])
+    assert "The result is confirmatory (a confirmatory pre-registration whose every seed is" in (
+        " ".join(end.split())
+    ), end
+    assert "not a confirmed pass" not in end, end
+    assert report["expected"].startswith("UNEXPECTED"), report  # the toy's pattern: exploratory
+    assert code == 1
+    recorded = Registry(tmp_path / "work" / "state" / "runs.db").used_seeds()
+    assert sorted(recorded) == FRESH, recorded

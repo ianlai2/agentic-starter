@@ -24,6 +24,7 @@ import pytest
 from agentgraph.core import (
     HUMAN,
     AgentInput,
+    InvalidAction,
     Limits,
     Orchestrator,
     PreconditionMissing,
@@ -1517,6 +1518,45 @@ def test_the_gate_records_seed_freshness_and_labels_the_result(
     assert run.result.startswith(f"PASS ({label})"), run.result
     if label == "exploratory":
         assert "not a confirmed pass" in run.result, run.result
+
+
+@pytest.mark.scenario("A seed a run recorded as used is not fresh again")
+def test_a_seed_a_run_recorded_as_used_is_not_fresh_again(toy: Project, tmp_path: Path) -> None:
+    """Steering, on the confirmatory rehearsal: nothing recorded the seeds a run used, so
+    a second run on them could be confirmatory again. The job records the approved seeds
+    in the registry before it runs them; for any later run in that registry the proposer's
+    brief lists them as used, the proposer gate refuses `confirmatory = true` on them
+    before the human is asked, and the verifier's label is exploratory, naming the run."""
+    project = copy_project(toy, tmp_path / "p")
+    _mark_used(project, [0, 1, 2])  # seeds 3 to 7 are fresh at the base
+    confirm = PREREG.replace("[budget]", "confirmatory = true\n[budget]")
+
+    def propose_this(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": confirm})
+
+    first = run_graph(project, tmp_path, cooperative(proposer=propose_this), _approve_when_asked())
+    gate = json.loads(first.artifact("gate") or "{}")
+    assert gate.get("label") == "confirmatory", gate  # its own seeds don't make it stale
+    assert first.registry.used_seeds() == {s: [first.run_id] for s in SEEDS}
+    assert first.registry.used_seeds(besides=first.run_id) == {}
+
+    base = gates._git(project.root, "rev-parse", "HEAD")
+    later = "a-later-run"
+    recorded = gates.recorded_seeds(first.registry, later)
+    brief = gates.proposer_brief(project.root, base, 12, recorded)
+    assert f"recorded as used by earlier runs in this registry: {SEEDS}" in brief, brief
+    assert "fresh: none, so leave confirmatory out" in brief, brief
+    proposer = gates.ProposerGate(None, [], project.root, registry=first.registry)
+    with pytest.raises(InvalidAction, match=r"confirmatory = true, but seeds \[3, 4, 5, 6, 7\]"):
+        proposer._registered(gates.parse_preregistration(confirm), later)
+    label = gates.seed_label(
+        project.root, base, gates.parse_preregistration(confirm), first.registry, later
+    )
+    assert label["label"] == "exploratory", label
+    assert label["used_seeds"] == [0, 1, 2] and label["recorded_seeds"] == SEEDS, label
+    assert f"recorded as used by run {first.run_id} in the registry" in label["label_why"], label
 
 
 @pytest.mark.scenario("The verifier is handed the diff against the approved base")

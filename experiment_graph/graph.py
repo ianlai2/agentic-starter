@@ -160,7 +160,9 @@ def build(
         ),
         Node(
             "proposer",
-            ProposerGate(checked("proposer", "read-only"), e["proposer"], root, arm, max_calls),
+            ProposerGate(
+                checked("proposer", "read-only"), e["proposer"], root, arm, max_calls, registry
+            ),
             PROPOSER if max_calls is None else PROPOSER + bound(max_calls),
             e["proposer"],
             workdir=work,
