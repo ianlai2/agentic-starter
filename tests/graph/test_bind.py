@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agentgraph.core import InvalidAction
 
 from experiment_graph import bind, gates
 from ml_checks import verify as ml_verify
@@ -215,10 +216,66 @@ def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
     )
     (repo / "threshold.toml").write_text(THRESHOLD.replace("0.01", "0.5"))  # not committed
     terms = {"metric": "accuracy", "min_improvement": 0.01, "higher_is_better": True}
-    assert gates.registered_terms(repo, head) == (
-        [("threshold.toml", terms), ("experiment.md", terms)],
-        [3, 4, 5, 6, 7],
+    assert gates.registered_terms(repo, head) == gates.Registered(
+        files=(("threshold.toml", terms), ("experiment.md", terms)),
+        seeds=(3, 4, 5, 6, 7),
+        used_seeds=None,
     )
+
+
+def _prereg(extra: str = "") -> str:
+    return THRESHOLD + "seeds = [3, 4, 5, 6, 7]\n" + extra + "[budget]\nmax_calls = 9\n"
+
+
+def _gate_on(tmp_path: Path, used: str | None) -> gates.ProposerGate:
+    settings = SETTINGS.format(files='["threshold.toml"]')
+    if used is not None:
+        settings += f"used_seeds = {used}\n"
+    files = {"experiments/verify.toml": settings, "threshold.toml": THRESHOLD}
+    repo, _ = _committed(tmp_path, files)
+    return gates.ProposerGate(None, [], repo)
+
+
+@pytest.mark.scenario("A pre-registration that doesn't say confirmatory is exploratory")
+def test_a_preregistration_that_doesnt_say_confirmatory_is_exploratory(tmp_path: Path) -> None:
+    """Steering's condition 1: nothing becomes confirmatory by omission."""
+    assert gates.parse_preregistration(_prereg()).confirmatory is False
+    shown = _gate_on(tmp_path, "[]")._registered(gates.parse_preregistration(_prereg()))
+    assert "an exploratory pre-registration (confirmatory = false)" in shown, shown
+    for value in ('"yes"', "1", "[]"):
+        with pytest.raises(ValueError, match="confirmatory = true or false"):
+            gates.parse_preregistration(_prereg(f"confirmatory = {value}\n"))
+
+
+@pytest.mark.scenario("A confirmatory pre-registration on used seeds")
+@pytest.mark.parametrize(
+    ("used", "refused"),
+    [("[0, 1, 2, 3, 4, 5, 6, 7]", "[3, 4, 5, 6, 7]"), ("[5]", "[5]"), (None, "[3, 4, 5, 6, 7]")],
+    ids=["all-used", "one-used", "no-list"],
+)
+def test_a_confirmatory_preregistration_on_used_seeds_is_refused(
+    tmp_path: Path, used: str | None, refused: str
+) -> None:
+    """A seed `used_seeds` marks has run, so a result on it confirms nothing; with no
+    `used_seeds` list the gate can't tell, and counts every seed as used."""
+    gate = _gate_on(tmp_path, used)
+    confirmatory = gates.parse_preregistration(_prereg("confirmatory = true\n"))
+    with pytest.raises(InvalidAction, match=re.escape(f"seeds {refused} are marked used")):
+        gate._registered(confirmatory)
+    shown = gate._registered(gates.parse_preregistration(_prereg()))  # exploratory: allowed
+    assert "an exploratory pre-registration" in shown, shown
+
+
+@pytest.mark.scenario("A confirmatory pre-registration on fresh seeds")
+def test_a_confirmatory_preregistration_on_fresh_seeds_is_shown_as_confirmatory(
+    tmp_path: Path,
+) -> None:
+    shown = _gate_on(tmp_path, "[0, 1, 2]")._registered(
+        gates.parse_preregistration(_prereg("confirmatory = true\n"))
+    )
+    assert "used seeds (experiments/verify.toml used_seeds): [0, 1, 2]" in shown, shown
+    assert "fresh among the proposed: [3, 4, 5, 6, 7]" in shown, shown
+    assert "a confirmatory pre-registration (confirmatory = true)" in shown, shown
 
 
 @pytest.mark.parametrize(
@@ -245,6 +302,14 @@ def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
                 "t.toml": 'metric = "accuracy"\n',
             },
             "doesn't state ['min_improvement', 'higher_is_better']",
+        ),
+        (
+            {
+                "experiments/verify.toml": SETTINGS.format(files='["t.toml"]')
+                + 'used_seeds = ["3"]\n',
+                "t.toml": THRESHOLD,
+            },
+            "`used_seeds` must be a list of integers",
         ),
     ],
 )

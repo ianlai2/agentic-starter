@@ -514,3 +514,24 @@ file = "experiment_graph/gates.py"
 find = "                + self._registered(prereg),"
 replace = "                + '',"
 test = "tests/graph/test_experiment_graph.py::test_the_human_sees_the_registered_terms_beside_the_proposal"
+
+[[mutant]]
+name = "a pre-registration that doesn't say confirmatory is confirmatory"
+file = "experiment_graph/gates.py"
+find = '    confirmatory = data.get("confirmatory", False)'
+replace = '    confirmatory = data.get("confirmatory", True)'
+test = "tests/graph/test_bind.py::test_a_preregistration_that_doesnt_say_confirmatory_is_exploratory"
+
+[[mutant]]
+name = "a confirmatory pre-registration may use seeds marked used"
+file = "experiment_graph/gates.py"
+find = "        if prereg.confirmatory and stale:"
+replace = "        if False:"
+test = "tests/graph/test_bind.py::test_a_confirmatory_preregistration_on_used_seeds_is_refused"
+
+[[mutant]]
+name = "with no used_seeds list every seed counts as fresh"
+file = "experiment_graph/gates.py"
+find = "        used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)"
+replace = "        used = set(reg.used_seeds or ())"
+test = "tests/graph/test_bind.py::test_a_confirmatory_preregistration_on_used_seeds_is_refused[no-list]"

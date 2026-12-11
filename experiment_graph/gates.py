@@ -146,6 +146,9 @@ class Preregistration:
     seeds: tuple[int, ...]
     budget: Budget
     digest: str
+    # Steering's condition 1: only `confirmatory = true` makes a run confirmatory; a
+    # pre-registration that doesn't say so is exploratory.
+    confirmatory: bool = False
 
 
 def digest(text: str) -> str:
@@ -185,7 +188,15 @@ def parse_preregistration(text: str) -> Preregistration:
             " run, so list every seed once"
         )
     budget = parse_budget(data.get("budget"))
-    return Preregistration(metric, float(bar), higher, tuple(seeds), budget, digest(text))
+    confirmatory = data.get("confirmatory", False)
+    if not isinstance(confirmatory, bool):
+        raise ValueError(
+            "preregistration: confirmatory = true or false (left out, the run is exploratory),"
+            f" got {confirmatory!r}"
+        )
+    return Preregistration(
+        metric, float(bar), higher, tuple(seeds), budget, digest(text), confirmatory=confirmatory
+    )
 
 
 def _json(board: dict[str, str], key: str) -> dict[str, Any] | None:
@@ -341,11 +352,22 @@ TOML_BLOCK = re.compile(r"^```toml[ \t]*\r?\n(.*?)^```", re.M | re.S)
 TERMS = ("metric", "min_improvement", "higher_is_better")
 
 
-def registered_terms(repo: Path, base: str) -> tuple[list[tuple[str, dict[str, Any]]], Any]:
+@dataclasses.dataclass(frozen=True)
+class Registered:
+    """What a project registers at a commit: each pre-registration file's terms, the
+    seeds the job runs, and the seeds marked used (None: no list, so none is known fresh)."""
+
+    files: tuple[tuple[str, dict[str, Any]], ...]
+    seeds: Any
+    used_seeds: tuple[int, ...] | None
+
+
+def registered_terms(repo: Path, base: str) -> Registered:
     """The terms the project registers, as committed at `base` (never a working copy):
     each `preregistration` file of experiments/verify.toml with the metric,
-    min_improvement and higher_is_better it states, and the `seeds` it lists. Anything
-    it can't read, or a list that names no file, is a ValueError naming the file."""
+    min_improvement and higher_is_better it states, the `seeds` it lists and its
+    `used_seeds`. Anything it can't read, or a list that names no file, is a ValueError
+    naming the file."""
     try:
         table = tomllib.loads(_git(repo, "show", f"{base}:{SETTINGS}")).get("verify", {})
     except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
@@ -353,6 +375,9 @@ def registered_terms(repo: Path, base: str) -> tuple[list[tuple[str, dict[str, A
     files = table.get("preregistration")
     if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files):
         raise ValueError(f"{SETTINGS} at the base lists no `preregistration` files to compare")
+    used = table.get("used_seeds")
+    if used is not None and (not isinstance(used, list) or any(type(s) is not int for s in used)):
+        raise ValueError(f"{SETTINGS} at the base: `used_seeds` must be a list of integers")
     found = []
     for rel in files:
         try:
@@ -372,7 +397,12 @@ def registered_terms(repo: Path, base: str) -> tuple[list[tuple[str, dict[str, A
         if missing := [k for k in TERMS if k not in terms]:
             raise ValueError(f"pre-registration {rel} at the base doesn't state {missing}")
         found.append((rel, {k: terms[k] for k in TERMS}))
-    return found, table.get("seeds")
+    seeds = table.get("seeds")
+    return Registered(
+        tuple(found),
+        tuple(seeds) if isinstance(seeds, list) else seeds,
+        None if used is None else tuple(used),
+    )
 
 
 def _toml(value: Any) -> str:
@@ -381,6 +411,14 @@ def _toml(value: Any) -> str:
 
 def _shown(value: Any) -> str:
     return json.dumps(value) if isinstance(value, bool) else repr(value)
+
+
+def _seeds(seeds: Any) -> str:
+    return repr(list(seeds)) if isinstance(seeds, tuple) else repr(seeds)
+
+
+def _used(used: tuple[int, ...] | None) -> str:
+    return "no list, so every seed counts as used" if used is None else repr(list(used))
 
 
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
@@ -798,12 +836,13 @@ class ProposerGate(Gate):
 
     def _registered(self, prereg: Preregistration) -> str:
         """Refuse terms other than the ones the project registers at HEAD (bind would refuse
-        them after the job: the third live attempt approved 0.01 against a registered 0.15);
-        otherwise the block, written by the gate, that shows the human the registered terms
-        beside the proposal. Unreadable terms are refused too (fail closed)."""
+        them after the job: the third live attempt approved 0.01 against a registered 0.15),
+        and a confirmatory pre-registration on a seed marked used; otherwise the block,
+        written by the gate, that shows the human the proposal beside what is registered.
+        Unreadable terms are refused too (fail closed)."""
         base = _git(self.repo, "rev-parse", "HEAD")
         try:
-            files, seeds = registered_terms(self.repo, base)
+            reg = registered_terms(self.repo, base)
         except ValueError as err:
             raise InvalidAction(f"[pre-registration] {err}") from None
         mine = {"metric": prereg.metric, "min_improvement": prereg.min_improvement}
@@ -811,17 +850,42 @@ class ProposerGate(Gate):
         differ = [
             f"[pre-registration] {rel} at the base registers {k} {terms[k]!r}, the proposal"
             f" {mine[k]!r}: write {k} = {_toml(terms[k])}"
-            for rel, terms in files
+            for rel, terms in reg.files
             for k in TERMS
             if terms[k] != mine[k]
         ]
         if differ:
             raise InvalidAction("; ".join(differ))
-        lines = [f"Registered at the base {base[:12]}:"]
-        lines += [
-            f"- {rel}: " + ", ".join(f"{k} {_shown(t[k])}" for k in TERMS) for rel, t in files
-        ]
-        lines.append(f"- {SETTINGS} seeds: {seeds!r}")
+        # No used_seeds list: no seed is known fresh, so every one counts as used.
+        used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
+        stale = sorted(s for s in prereg.seeds if s in used)
+        fresh = [s for s in prereg.seeds if s not in used]
+        if prereg.confirmatory and stale:
+            raise InvalidAction(
+                f"[pre-registration] confirmatory = true, but seeds {stale} are marked used"
+                f" ({SETTINGS} at the base: {_used(reg.used_seeds)}): a result on them confirms"
+                " nothing. Drop `confirmatory` (the run is then exploratory), or the project"
+                " lists fresh seeds first"
+            )
+        lines = [f"The proposal beside what the base {base[:12]} registers:"]
+        for k in TERMS:
+            side = "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files)
+            lines.append(f"- {k}: proposed {_shown(mine[k])}; {side}")
+        lines.append(f"- seeds: proposed {list(prereg.seeds)}; {SETTINGS} {_seeds(reg.seeds)}")
+        lines.append(
+            f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)};"
+            f" fresh among the proposed: {fresh or 'none'}"
+        )
+        kind = "a confirmatory" if prereg.confirmatory else "an exploratory"
+        lines.append(
+            f"Approving this approves {kind} pre-registration"
+            f" (confirmatory = {_shown(prereg.confirmatory)})"
+            + (
+                "."
+                if prereg.confirmatory
+                else ": its result can't be reported as a confirmed pass."
+            )
+        )
         return "\n".join(lines)
 
 

@@ -495,11 +495,16 @@ def test_the_human_sees_the_registered_terms_beside_the_proposal(
     run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
     ask = _human_asks(run.orc, run.run_id)[0]
     base = project.git("rev-parse", "HEAD").strip()[:12]
-    assert f"Registered at the base {base}" in ask, ask
-    assert "threshold.toml: metric 'accuracy', min_improvement 0.15, higher_is_better true" in ask
-    assert "experiment.md: metric 'accuracy', min_improvement 0.15, higher_is_better true" in ask
-    assert "experiments/verify.toml seeds: [3, 4, 5, 6, 7]" in ask, ask
-    assert ask.index("Registered at the base") > ask.index(PREREG.splitlines()[0]), ask
+    assert f"The proposal beside what the base {base} registers:" in ask, ask
+    side = "experiment.md {v}; threshold.toml {v}"  # verify.toml's order
+    for term, value in (("metric", "'accuracy'"), ("min_improvement", "0.15")):
+        assert f"- {term}: proposed {value}; " + side.format(v=value) in ask, ask
+    assert "- higher_is_better: proposed true; " + side.format(v="true") in ask, ask
+    assert "- seeds: proposed [3, 4, 5, 6, 7]; experiments/verify.toml [3, 4, 5, 6, 7]" in ask
+    used = "used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]"
+    assert f"- {used}; fresh among the proposed: none" in ask, ask
+    assert "an exploratory pre-registration (confirmatory = false)" in ask, ask
+    assert ask.index("The proposal beside") > ask.index(PREREG.splitlines()[0]), ask
     assert run.artifact("approval") is not None
 
 
@@ -819,7 +824,7 @@ def test_approved_text_must_match_the_committed_threshold(toy: Project, tmp_path
     threshold = project.root / "threshold.toml"
 
     async def raises_the_bar_then_approves(orc: Orchestrator, run_id: str) -> None:
-        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))
+        await until("the gate asked the human to approve", lambda: bool(_human_asks(orc, run_id)))
         text = threshold.read_text(encoding="utf-8")
         assert "min_improvement = 0.15" in text
         threshold.write_text(text.replace("min_improvement = 0.15", "min_improvement = 0.2"))
