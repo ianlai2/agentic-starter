@@ -1195,3 +1195,10 @@ file = "tests/test_mutants.py"
 find = '    _git(dest, "fetch", "-q", "--no-tags", "--depth", "1", root.resolve().as_uri(), head)'
 replace = '    _git(dest, "fetch", "-q", "--no-tags", str(root.resolve()), head)'
 test = "tests/test_mutants.py::test_the_copy_of_a_shallow_checkout_can_be_cloned"
+
+[[mutant]]
+name = "a target that fails unchanged is named without its own failure (steering, after CI at 62ff88a)"
+file = "tests/test_mutants.py"
+find = '            " nothing: the copy or the test must be fixed, not the mutant" + "".join(own)'
+replace = '            " nothing: the copy or the test must be fixed, not the mutant"'
+test = "tests/test_mutants.py::test_a_target_that_fails_unchanged_is_shown_with_its_own_failure"

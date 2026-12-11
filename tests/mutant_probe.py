@@ -15,10 +15,14 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 PYTEST = Path(pytest.__file__).resolve().parent.parent / "_pytest"
+TAIL = 12  # lines of a failing report kept
 
 
 def _record(rep: pytest.TestReport, call: pytest.CallInfo[Any]) -> dict[str, Any]:
     row: dict[str, Any] = {"nodeid": rep.nodeid, "when": rep.when, "outcome": rep.outcome}
+    if rep.failed:
+        # The end of the report, so a target that fails unchanged is shown with its cause.
+        row["tail"] = "\n".join(rep.longreprtext.splitlines()[-TAIL:])
     if rep.failed and call.excinfo is not None:
         tb = call.excinfo.traceback
         raised = Path(str(tb[-1].path)).resolve() if len(tb) else Path()

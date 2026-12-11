@@ -63,6 +63,14 @@ The test job SHALL choose each shard by `TEST_SHARD` alone; the CI check SHALL r
 - **WHEN** the run ends
 - **THEN** its output names the slowest mutant first, with the number of mutants and their total time, then each mutant's time, slowest first, from pytest's own durations; a run with no mutant prints none of it
 
+### Requirement: A push is of a commit whose whole shards passed
+The run before a push SHALL be `scripts/prepush.py run`, which runs the five shards from a depth-1 clone of the commit to be pushed (as CI checks out) and records the result against that commit id; it is green only when every shard exits 0 and their passed counts add up to the suite collected in that clone. The pre-push hook that `scripts/prepush.py install` writes, opt-in and installed by nothing else, SHALL refuse a push of a commit with no green record, naming the command that makes one. A hook can be skipped (`--no-verify`, a clone without it) and its record is a local file: CI on both systems remains the check that counts.
+
+#### Scenario: A commit that fails only in its whole shard is refused at push
+- **GIVEN** a commit with a test that passes alone and fails in its whole shard, and the hook installed
+- **WHEN** the run before a push records it and the commit is pushed
+- **THEN** the record is not green and names the shard, and the push is refused with the command that makes a record; once a fixed commit's record is green, its push goes through
+
 ### Requirement: The PR body check holds the merge line
 The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
 

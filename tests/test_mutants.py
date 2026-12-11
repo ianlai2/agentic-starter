@@ -128,10 +128,12 @@ def caught(copy: Path, mutant: dict[str, Any], baseline: list[dict[str, Any]]) -
     unchanged = [r for r in baseline if _matches(r["nodeid"], mutant["test"])]
     bad = [r["nodeid"] for r in unchanged if r["outcome"] != "passed"]
     if not unchanged or bad:
+        own = [f"\n{r['nodeid']} ({r['when']}), its own failure:\n{r['tail']}" for r in unchanged
+               if r["outcome"] != "passed" and r.get("tail")]  # fmt: skip
         return (
             f"{mutant['test']} doesn't pass unchanged in the harness's copy"
             f" ({bad or 'it did not run'}), so its failure with the mistake would prove"
-            " nothing: the copy or the test must be fixed, not the mutant"
+            " nothing: the copy or the test must be fixed, not the mutant" + "".join(own)
         )
     target = copy / mutant["file"]
     original = target.read_text(encoding="utf-8")
@@ -316,6 +318,32 @@ def test_a_mutant_counts_only_when_its_test_fails_by_an_assertion(tmp_path: Path
     assert "set-up or teardown" in judge(rows, t + "test_setup")
     assert judge(rows, t + "test_passes") == "the test passed with the mistake put back"
     assert judge(rows, t + "test_absent") == "the test didn't run"
+
+
+UNCHANGED_FAILS = """
+def test_clones():
+    raise RuntimeError("cloning the template failed: Failed to traverse parents of commit")
+
+
+def test_never_collected(missing_fixture):
+    pass
+"""
+
+
+def test_a_target_that_fails_unchanged_is_shown_with_its_own_failure(tmp_path: Path) -> None:
+    """Steering, after CI at 62ff88a: an unchanged target that failed in the copy was named
+    with "doesn't pass unchanged" and its id alone, so the cause had to be reproduced by
+    hand. The refusal carries the last lines of the target's own report, which CI keeps."""
+    (tmp_path / "tests").mkdir()
+    shutil.copy(ROOT / "tests" / "mutant_probe.py", tmp_path / "tests" / "mutant_probe.py")
+    (tmp_path / "tests" / "test_u.py").write_text(UNCHANGED_FAILS, encoding="utf-8")
+    rows = _probe(tmp_path, ["tests/test_u.py"], tmp_path / "probe.jsonl", timeout=120)
+    mutant = {"name": "m", "file": "tests/test_u.py", "find": "x", "replace": "y"}
+    why = caught(tmp_path, {**mutant, "test": "tests/test_u.py::test_clones"}, rows)
+    assert "doesn't pass unchanged" in why
+    assert "RuntimeError: cloning the template failed: Failed to traverse parents" in why
+    why = caught(tmp_path, {**mutant, "test": "tests/test_u.py::test_never_collected"}, rows)
+    assert "fixture 'missing_fixture' not found" in why
 
 
 CALC = """
