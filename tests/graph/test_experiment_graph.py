@@ -463,7 +463,8 @@ def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, bud
     ("old", "new", "said"),
     [("min_improvement = 0.15", "min_improvement = 0.01", "min_improvement 0.15"),
      ('metric = "accuracy"', 'metric = "auc"', "metric 'accuracy'"),
-     ("higher_is_better = true", "higher_is_better = false", "higher_is_better True")],
+     ("higher_is_better = true", "higher_is_better = false", "higher_is_better True"),
+     ("higher_is_better = true", "higher_is_better = true\nalpha = 0.1", "alpha 0.05")],
 )  # fmt: skip
 def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
     toy: Project, tmp_path: Path, old: str, new: str, said: str
@@ -597,6 +598,7 @@ def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Pa
         'metric = "accuracy"',
         "min_improvement = 0.15",
         "higher_is_better = true",
+        "alpha = 0.05",  # this branch compares alpha too; unstated, it is the default
         f"seeds = {SEEDS}",
         "max_calls = 12",
     ):
@@ -623,6 +625,7 @@ def test_the_human_sees_the_registered_terms_beside_the_proposal(
     for term, value in (("metric", "'accuracy'"), ("min_improvement", "0.15")):
         assert f"- {term}: proposed {value}; " + side.format(v=value) in ask, ask
     assert "- higher_is_better: proposed true; " + side.format(v="true") in ask, ask
+    assert "- alpha: proposed 0.05; " + side.format(v="0.05") in ask, ask
     assert "- seeds: proposed [3, 4, 5, 6, 7]; experiments/verify.toml [3, 4, 5, 6, 7]" in ask
     used = "used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]"
     assert f"- {used}; fresh among the proposed: none" in ask, ask

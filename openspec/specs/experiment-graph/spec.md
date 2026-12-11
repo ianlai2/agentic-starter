@@ -90,7 +90,7 @@ The experiment graph SHALL have exactly these edges: coordinator → proposer; p
 - **THEN** it raises and builds nothing, while a `ScriptedRunner` and an instance of a class in `offline_runners` build, and a runner with a `command` is refused even when its class is listed
 
 ### Requirement: No implementation before an approved pre-registration
-The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget; it SHALL be refused with fewer than 5 distinct seeds or with a seed listed more than once. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold.
+The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget; it SHALL be refused with fewer than 5 distinct seeds or with a seed listed more than once. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold. Before the human is asked, the proposer gate SHALL compare the pre-registration's `metric`, `min_improvement`, `higher_is_better` and `alpha` (unstated is 0.05, as the binding reads it) with every `preregistration` file `experiments/verify.toml` lists, each as committed at the trusted repository's HEAD (the base the approval records), and SHALL refuse a pre-registration whose terms differ, naming the file, the registered value and what to write, and one whose registered terms it can't read. A pre-registration MAY set `confirmatory = true` (a boolean; left out, it is false and the run is exploratory). The proposer gate SHALL read `used_seeds`, the seeds the project marks as run, from `experiments/verify.toml` at the same base; with no such list every seed counts as used. It SHALL refuse a confirmatory pre-registration that lists a used seed, and a `used_seeds` that isn't a list of integers. The question to the human SHALL show, after the proposer's text and apart from it, each term proposed beside each registered file's value, the proposed seeds beside the project's, the used seeds and which proposed seeds are fresh, and whether the human is approving an exploratory or a confirmatory pre-registration.
 
 #### Scenario: Implementer before approval
 - **GIVEN** a pre-registration that no human has approved
@@ -103,9 +103,34 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **THEN** the implementer's agent is not invoked
 
 #### Scenario: Pre-registration changed after approval
-- **GIVEN** an approval, then a new pre-registration with a lower `min_improvement`
+- **GIVEN** an approval, then a new pre-registration with another budget (a lower `min_improvement` is refused before it gets that far, below)
 - **WHEN** the implementer is messaged
 - **THEN** it is refused, because the approval names a different pre-registration
+
+#### Scenario: The proposer can't pre-register terms other than the registered ones
+- **GIVEN** a project whose `threshold.toml` and `experiment.md` register metric `accuracy`, `min_improvement` 0.15, `higher_is_better` true and `alpha` 0.05 at HEAD
+- **WHEN** the proposer pre-registers `min_improvement` 0.01, or metric `auc`, or `higher_is_better` false, or `alpha` 0.1
+- **THEN** its gate refuses it before the human is asked, and the refusal the proposer gets back names the file, the registered value and the line to write; no approval is recorded
+
+#### Scenario: The human sees the registered terms beside the proposal
+- **GIVEN** a pre-registration that matches the registered terms
+- **WHEN** its gate asks the human to approve it
+- **THEN** the question shows, after the proposer's text and with the base's short SHA, each of metric, `min_improvement`, `higher_is_better` and `alpha` as proposed beside each registered file's value, the proposed seeds beside those `experiments/verify.toml` lists, its `used_seeds` and which proposed seeds are fresh, and that the human approves an exploratory pre-registration; the approval code is the digest of the proposer's text only
+
+#### Scenario: A pre-registration that doesn't say confirmatory is exploratory
+- **GIVEN** a pre-registration without `confirmatory`, or with a value that isn't a boolean
+- **WHEN** its gate parses it
+- **THEN** it is exploratory and the question to the human says so; a non-boolean value is refused, so nothing becomes confirmatory by omission
+
+#### Scenario: A confirmatory pre-registration on used seeds
+- **GIVEN** `confirmatory = true` and seeds of which all, or one, are in the project's `used_seeds`, or a project with no `used_seeds` list
+- **WHEN** its gate reads it
+- **THEN** it is refused, naming the used seeds; the same pre-registration without `confirmatory` is accepted as exploratory
+
+#### Scenario: A confirmatory pre-registration on fresh seeds
+- **GIVEN** `confirmatory = true` and seeds none of which the project marks as used
+- **WHEN** its gate asks the human
+- **THEN** the question shows the used seeds, the proposed seeds as fresh, and that the human approves a confirmatory pre-registration
 
 #### Scenario: A pre-registration that repeats a seed
 - **GIVEN** a pre-registration whose seeds are `[0, 1, 2, 3, 4, 4]`, or only `[0, 1, 2, 3]`

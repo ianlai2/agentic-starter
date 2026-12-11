@@ -218,6 +218,7 @@ def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
     )
     (repo / "threshold.toml").write_text(THRESHOLD.replace("0.01", "0.5"))  # not committed
     terms = {"metric": "accuracy", "min_improvement": 0.01, "higher_is_better": True}
+    terms["alpha"] = gates.DEFAULT_ALPHA  # unstated: the default, as bind reads it
     assert gates.registered_terms(repo, head) == gates.Registered(
         files=(("threshold.toml", terms), ("experiment.md", terms)),
         seeds=(3, 4, 5, 6, 7),

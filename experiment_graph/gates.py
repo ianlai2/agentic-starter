@@ -437,6 +437,7 @@ def _command_files(repo: Path, base: str, command: str) -> list[str]:
 # same pattern (`test_the_gate_and_bind_read_the_same_block` pins it).
 TOML_BLOCK = re.compile(r"^```toml[ \t]*\r?\n(.*?)^```", re.M | re.S)
 TERMS = ("metric", "min_improvement", "higher_is_better")
+COMPARED = (*TERMS, "alpha")  # alpha may go unstated: it is then the default, as in bind
 
 
 @dataclasses.dataclass(frozen=True)
@@ -452,9 +453,9 @@ class Registered:
 def registered_terms(repo: Path, base: str) -> Registered:
     """The terms the project registers, as committed at `base` (never a working copy):
     each `preregistration` file of experiments/verify.toml with the metric,
-    min_improvement and higher_is_better it states, the `seeds` it lists and its
-    `used_seeds`. Anything it can't read, or a list that names no file, is a ValueError
-    naming the file."""
+    min_improvement, higher_is_better and alpha it states (alpha unstated is the
+    default), the `seeds` it lists and its `used_seeds`. Anything it can't read, or a
+    list that names no file, is a ValueError naming the file."""
     try:
         table = tomllib.loads(_git(repo, "show", f"{base}:{SETTINGS}")).get("verify", {})
     except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
@@ -486,7 +487,7 @@ def registered_terms(repo: Path, base: str) -> Registered:
             raise ValueError(f"pre-registration {rel} at the base can't be read: {e}") from e
         if missing := [k for k in TERMS if k not in terms]:
             raise ValueError(f"pre-registration {rel} at the base doesn't state {missing}")
-        found.append((rel, {k: terms[k] for k in TERMS}))
+        found.append((rel, {k: terms.get(k, DEFAULT_ALPHA) for k in COMPARED}))
     return Registered(tuple(found), tuple(seeds), None if used is None else tuple(used))
 
 
@@ -521,7 +522,7 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
     lines = [
         f"\n\nRegistered at the base {base[:12]}, read by code (the gate refuses any other value):"
     ]
-    for k in TERMS:
+    for k in COMPARED:
         lines.append(f"- {k}: " + "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files))
     lines.append(f"- seeds the job runs ({SETTINGS} seeds): {list(reg.seeds)}")
     used = set(reg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
@@ -534,7 +535,7 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
             else "none, so leave confirmatory out: the result is exploratory"
         )
     )
-    values = {k: {repr(t[k]) for _, t in reg.files} for k in TERMS}
+    values = {k: {repr(t[k]) for _, t in reg.files} for k in COMPARED}
     if any(len(v) > 1 for v in values.values()):
         lines.append(
             "The registered files disagree, so the gate refuses every pre-registration until"
@@ -542,7 +543,7 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
         )
         return "\n".join(lines)
     terms = reg.files[0][1]
-    block = [f"{k} = {_toml(terms[k])}" for k in TERMS] + [f"seeds = {list(reg.seeds)}"]
+    block = [f"{k} = {_toml(terms[k])}" for k in COMPARED] + [f"seeds = {list(reg.seeds)}"]
     if max_calls is not None:
         lines.append(f"- this run's bound: at most {max_calls} agent calls")
         block += ["", "[budget]", f"max_calls = {max_calls}"]
@@ -1020,17 +1021,18 @@ class ProposerGate(Gate):
             ) from None
         mine = {"metric": prereg.metric, "min_improvement": prereg.min_improvement}
         mine["higher_is_better"] = prereg.higher_is_better
+        mine["alpha"] = prereg.alpha
         differ = [*(problems or [])]
         fix = [
             f"{k} = {value}"
-            for k in TERMS
+            for k in COMPARED
             for value in dict.fromkeys(_toml(t[k]) for _, t in reg.files if t[k] != mine[k])
         ]
         differ += [
             f"[pre-registration] {rel} at the base registers {k} {terms[k]!r}, the proposal"
             f" {mine[k]!r}: write {k} = {_toml(terms[k])}"
             for rel, terms in reg.files
-            for k in TERMS
+            for k in COMPARED
             if terms[k] != mine[k]
         ]
         # Finding (c): the job runs the project's seeds, and the judge compares them as a
@@ -1058,7 +1060,7 @@ class ProposerGate(Gate):
         if differ:
             raise InvalidAction(f"write {', '.join(fix)}; why: " + "; ".join(differ))
         lines = [f"The proposal beside what the base {base[:12]} registers:"]
-        for k in TERMS:
+        for k in COMPARED:
             side = "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files)
             lines.append(f"- {k}: proposed {_shown(mine[k])}; {side}")
         lines.append(f"- seeds: proposed {list(prereg.seeds)}; {SETTINGS} {list(reg.seeds)}")
