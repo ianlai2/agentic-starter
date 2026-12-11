@@ -86,7 +86,7 @@ The experiment graph SHALL have exactly these edges: coordinator → proposer; p
 - **THEN** it raises and builds nothing, while a `ScriptedRunner` and an instance of a class in `offline_runners` build, and a runner with a `command` is refused even when its class is listed
 
 ### Requirement: No implementation before an approved pre-registration
-The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget; it SHALL be refused with fewer than 5 distinct seeds or with a seed listed more than once. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold.
+The proposer SHALL publish a `preregistration` that parses and names the metric, `min_improvement`, seeds and compute budget; it SHALL be refused with fewer than 5 distinct seeds or with a seed listed more than once. The implementer SHALL run only when an `approval` written by code holds the hash of that exact pre-registration, and it SHALL NOT change the threshold. Before the human is asked, the proposer gate SHALL compare the pre-registration's `metric`, `min_improvement` and `higher_is_better` with every `preregistration` file `experiments/verify.toml` lists, each as committed at the trusted repository's HEAD (the base the approval records), and SHALL refuse a pre-registration whose terms differ, naming the file, the registered value and what to write, and one whose registered terms it can't read. The question to the human SHALL show, after the proposer's text and apart from it, that base and the terms and seeds it registers.
 
 #### Scenario: Implementer before approval
 - **GIVEN** a pre-registration that no human has approved
@@ -99,9 +99,19 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **THEN** the implementer's agent is not invoked
 
 #### Scenario: Pre-registration changed after approval
-- **GIVEN** an approval, then a new pre-registration with a lower `min_improvement`
+- **GIVEN** an approval, then a new pre-registration with another budget (a lower `min_improvement` is refused before it gets that far, below)
 - **WHEN** the implementer is messaged
 - **THEN** it is refused, because the approval names a different pre-registration
+
+#### Scenario: The proposer can't pre-register terms other than the registered ones
+- **GIVEN** a project whose `threshold.toml` and `experiment.md` register metric `accuracy`, `min_improvement` 0.15 and `higher_is_better` true at HEAD
+- **WHEN** the proposer pre-registers `min_improvement` 0.01, or metric `auc`, or `higher_is_better` false
+- **THEN** its gate refuses it before the human is asked, and the refusal the proposer gets back names the file, the registered value and the line to write; no approval is recorded
+
+#### Scenario: The human sees the registered terms beside the proposal
+- **GIVEN** a pre-registration that matches the registered terms
+- **WHEN** its gate asks the human to approve it
+- **THEN** the question shows, after the proposer's text, "Registered at the base" with the base's short SHA, each registered file's metric, `min_improvement` and `higher_is_better`, and the seeds `experiments/verify.toml` lists; the approval code is the digest of the proposer's text only
 
 #### Scenario: A pre-registration that repeats a seed
 - **GIVEN** a pre-registration whose seeds are `[0, 1, 2, 3, 4, 4]`, or only `[0, 1, 2, 3]`

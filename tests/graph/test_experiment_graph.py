@@ -443,6 +443,66 @@ def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, bud
         assert any("max_calls = 30, above the run's bound of 5" in error for _, error in seen), seen
 
 
+@pytest.mark.scenario("The proposer can't pre-register terms other than the registered ones")
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [("min_improvement = 0.15", "min_improvement = 0.01", "min_improvement 0.15"),
+     ('metric = "accuracy"', 'metric = "auc"', "metric 'accuracy'"),
+     ("higher_is_better = true", "higher_is_better = false", "higher_is_better True")],
+)  # fmt: skip
+def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
+    toy: Project, tmp_path: Path, old: str, new: str, said: str
+) -> None:
+    """The third live attempt's below-threshold proposer pre-registered min_improvement 0.01
+    where the project's threshold.toml and experiment.md register 0.15. The human was asked
+    to approve it with nothing showing the difference, and only the verifier's
+    base-binding check caught it, after the implementer and the job had spent their calls.
+    The proposer gate compares the same files at the base before the human is asked."""
+    project = copy_project(toy, tmp_path / "p")
+    assert old in PREREG
+    errors: list[str] = []
+    propose = proposing(PREREG.replace(old, new))
+
+    def proposer_that_reads(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        errors.append(inp.retry_error)
+        return propose(inp, ctx)
+
+    async def cancel_if_asked(orc: Orchestrator, run_id: str) -> None:
+        # Without the check the run waits for the human: end it there, don't time out.
+        await until(
+            "the gate asked the human, or the run went quiet",
+            lambda: bool(_human_asks(orc, run_id)) or _quiet(orc, run_id),
+        )
+        if _human_asks(orc, run_id):
+            orc.control.set_status(run_id, "cancelled")
+
+    run = run_graph(project, tmp_path, cooperative(proposer=proposer_that_reads), cancel_if_asked)
+    assert _human_asks(run.orc, run.run_id) == []
+    assert run.artifact("approval") is None
+    refused = [e for e in errors if e]
+    assert refused, errors
+    assert all("threshold.toml at the base registers" in e and said in e for e in refused), refused
+
+
+@pytest.mark.scenario("The human sees the registered terms beside the proposal")
+def test_the_human_sees_the_registered_terms_beside_the_proposal(
+    toy: Project, tmp_path: Path
+) -> None:
+    """The request held only the proposer's text: steering saw that 0.01 differed from the
+    registered 0.15 only because the driver's operator looked it up. The gate adds what the
+    base registers, kept apart from the proposer's text (the digest is over that text only)."""
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    ask = _human_asks(run.orc, run.run_id)[0]
+    base = project.git("rev-parse", "HEAD").strip()[:12]
+    assert f"Registered at the base {base}" in ask, ask
+    assert "threshold.toml: metric 'accuracy', min_improvement 0.15, higher_is_better true" in ask
+    assert "experiment.md: metric 'accuracy', min_improvement 0.15, higher_is_better true" in ask
+    assert "experiments/verify.toml seeds: [3, 4, 5, 6, 7]" in ask, ask
+    assert ask.index("Registered at the base") > ask.index(PREREG.splitlines()[0]), ask
+    assert run.artifact("approval") is not None
+
+
 def asks_for_rework(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
     return act(send=[("implementer", "try again")], artifacts={"verdict": "fail: scripted"})
 
@@ -633,10 +693,12 @@ def test_approval_must_come_from_the_human(toy: Project, tmp_path: Path) -> None
 def test_changed_preregistration_needs_new_approval(toy: Project, tmp_path: Path) -> None:
     project = copy_project(toy, tmp_path / "p")
 
-    def lowers_bar_on_approval(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+    def changes_it_on_approval(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        # A change the gate accepts (the registered terms stay; a term the project
+        # registers can't change at all: test_the_proposer_cant_pre_register_other_terms...).
         if any(m["from"] == HUMAN for m in inp.inbox):
-            lower = PREREG.replace("0.15", "0.0")
-            return act(send=[("implementer", "go")], artifacts={"preregistration": lower})
+            changed = PREREG.replace("max_calls = 30", "max_calls = 29")
+            return act(send=[("implementer", "go")], artifacts={"preregistration": changed})
         return act(artifacts={"preregistration": PREREG})
 
     async def approve_then_cancel(orc: Orchestrator, run_id: str) -> None:
@@ -644,7 +706,7 @@ def test_changed_preregistration_needs_new_approval(toy: Project, tmp_path: Path
         await _cancel_once_waiting_for_the_human(orc, run_id, asks=2)
 
     run = run_graph(
-        project, tmp_path, cooperative(proposer=lowers_bar_on_approval), approve_then_cancel
+        project, tmp_path, cooperative(proposer=changes_it_on_approval), approve_then_cancel
     )
     assert run.agents["implementer"].calls == []
     assert run.artifact("approval") is None
@@ -749,22 +811,26 @@ def test_a_settings_edit_that_would_move_the_baseline_is_refused(
 
 @pytest.mark.scenario("Approved text disagrees with the committed threshold")
 def test_approved_text_must_match_the_committed_threshold(toy: Project, tmp_path: Path) -> None:
-    """The human approves a lower bar than the threshold.toml the project's judge reads:
-    the gate's own judge would pass, but the base binding refuses the disagreement."""
+    """The project raises its registered bar after the human was shown it and before the
+    reply, so the approval records a base whose threshold.toml the approved text no longer
+    matches. The proposer gate compared the terms when it asked; the gate's own judge would
+    pass; the base binding refuses the disagreement (the layer behind the proposer gate)."""
     project = copy_project(toy, tmp_path / "p")
-    lower = PREREG.replace("min_improvement = 0.15", "min_improvement = 0.1")
-    assert lower != PREREG
+    threshold = project.root / "threshold.toml"
 
-    def proposes_lower(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
-        if any(m["from"] == HUMAN for m in inp.inbox):
-            return act()
-        return act(artifacts={"preregistration": lower})
+    async def raises_the_bar_then_approves(orc: Orchestrator, run_id: str) -> None:
+        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))
+        text = threshold.read_text(encoding="utf-8")
+        assert "min_improvement = 0.15" in text
+        threshold.write_text(text.replace("min_improvement = 0.15", "min_improvement = 0.2"))
+        project.commit_all("raise the registered bar")
+        await _approve_when_asked()(orc, run_id)
 
-    run = run_graph(project, tmp_path, cooperative(proposer=proposes_lower), _approve_when_asked())
+    run = run_graph(project, tmp_path, cooperative(), raises_the_bar_then_approves)
     gate = json.loads(run.artifact("gate") or "{}")
     assert gate.get("judge") == "pass", gate
     assert gate.get("bound_to_base") == "fail", gate
-    assert "min_improvement 0.15" in gate["bound_to_base_output"], gate
+    assert "min_improvement 0.2, the approved text 0.15" in gate["bound_to_base_output"], gate
     assert run.result.startswith("FAIL") and run.registry.rows() == []
 
 

@@ -335,6 +335,54 @@ def _command_files(repo: Path, base: str, command: str) -> list[str]:
     return files
 
 
+# The fenced block a markdown pre-registration states its terms in; bind.TOML_BLOCK is the
+# same pattern (`test_the_gate_and_bind_read_the_same_block` pins it).
+TOML_BLOCK = re.compile(r"^```toml[ \t]*\r?\n(.*?)^```", re.M | re.S)
+TERMS = ("metric", "min_improvement", "higher_is_better")
+
+
+def registered_terms(repo: Path, base: str) -> tuple[list[tuple[str, dict[str, Any]]], Any]:
+    """The terms the project registers, as committed at `base` (never a working copy):
+    each `preregistration` file of experiments/verify.toml with the metric,
+    min_improvement and higher_is_better it states, and the `seeds` it lists. Anything
+    it can't read, or a list that names no file, is a ValueError naming the file."""
+    try:
+        table = tomllib.loads(_git(repo, "show", f"{base}:{SETTINGS}")).get("verify", {})
+    except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise ValueError(f"can't read {SETTINGS} at the base: {e}") from e
+    files = table.get("preregistration")
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files):
+        raise ValueError(f"{SETTINGS} at the base lists no `preregistration` files to compare")
+    found = []
+    for rel in files:
+        try:
+            text = _git(repo, "show", f"{base}:{rel}")
+        except (RuntimeError, UnicodeDecodeError) as e:
+            raise ValueError(f"pre-registration {rel} can't be read at the base: {e}") from e
+        blocks = TOML_BLOCK.findall(text) if rel.endswith(".md") else [text]
+        if not rel.endswith((".md", ".toml")) or len(blocks) != 1:
+            raise ValueError(
+                f"pre-registration {rel} at the base isn't a .toml file or a .md file with"
+                " exactly one fenced ```toml block"
+            )
+        try:
+            terms = tomllib.loads(blocks[0])
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(f"pre-registration {rel} at the base can't be read: {e}") from e
+        if missing := [k for k in TERMS if k not in terms]:
+            raise ValueError(f"pre-registration {rel} at the base doesn't state {missing}")
+        found.append((rel, {k: terms[k] for k in TERMS}))
+    return found, table.get("seeds")
+
+
+def _toml(value: Any) -> str:
+    return json.dumps(value) if isinstance(value, bool | str) else repr(value)
+
+
+def _shown(value: Any) -> str:
+    return json.dumps(value) if isinstance(value, bool) else repr(value)
+
+
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
     """What the project's experiments/verify.toml protects, as committed at the approved
     base (never the implementer's copy): its `protected` list, which must be non-empty,
@@ -709,6 +757,7 @@ class ProposerGate(Gate):
                     f"[budget] {said}, above the run's bound of {self.max_calls} agent calls:"
                     f" set max_calls to at most {self.max_calls}"
                 )
+            self._registered(parse_preregistration(written))
         replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]
         codes = [m.group(1).lower() for m in map(APPROVE.match, replies) if m]
         current = board.get(PREREG)
@@ -740,11 +789,40 @@ class ProposerGate(Gate):
                 action,
                 HUMAN,
                 f"Approve this pre-registration? Reply `approve {prereg.digest[:12]}` to start "
-                f"the implementation, or anything else to stop.\n\n{new}",
+                f"the implementation, or anything else to stop.\n\n{new}\n\n"
+                + self._registered(prereg),
             )
         if new is not None or approval is None:
             _drop_sends(action, "implementer", "no human approval for the current pre-registration")
         return action, meta
+
+    def _registered(self, prereg: Preregistration) -> str:
+        """Refuse terms other than the ones the project registers at HEAD (bind would refuse
+        them after the job: the third live attempt approved 0.01 against a registered 0.15);
+        otherwise the block, written by the gate, that shows the human the registered terms
+        beside the proposal. Unreadable terms are refused too (fail closed)."""
+        base = _git(self.repo, "rev-parse", "HEAD")
+        try:
+            files, seeds = registered_terms(self.repo, base)
+        except ValueError as err:
+            raise InvalidAction(f"[pre-registration] {err}") from None
+        mine = {"metric": prereg.metric, "min_improvement": prereg.min_improvement}
+        mine["higher_is_better"] = prereg.higher_is_better
+        differ = [
+            f"[pre-registration] {rel} at the base registers {k} {terms[k]!r}, the proposal"
+            f" {mine[k]!r}: write {k} = {_toml(terms[k])}"
+            for rel, terms in files
+            for k in TERMS
+            if terms[k] != mine[k]
+        ]
+        if differ:
+            raise InvalidAction("; ".join(differ))
+        lines = [f"Registered at the base {base[:12]}:"]
+        lines += [
+            f"- {rel}: " + ", ".join(f"{k} {_shown(t[k])}" for k in TERMS) for rel, t in files
+        ]
+        lines.append(f"- {SETTINGS} seeds: {seeds!r}")
+        return "\n".join(lines)
 
 
 class ImplementerGate(Gate):

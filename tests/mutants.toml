@@ -500,3 +500,17 @@ file = "experiment_graph/live_child.py"
 find = "    problems += dry_job(Path(args.repo))"
 replace = "    pass"
 test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+
+[[mutant]]
+name = "the proposer gate lets terms other than the registered ones reach the human"
+file = "experiment_graph/gates.py"
+find = "        if differ:\n            raise InvalidAction"
+replace = "        if False:\n            raise InvalidAction"
+test = "tests/graph/test_experiment_graph.py::test_the_proposer_cant_pre_register_other_terms_than_the_projects"
+
+[[mutant]]
+name = "the human's question leaves out the registered terms"
+file = "experiment_graph/gates.py"
+find = "                + self._registered(prereg),"
+replace = "                + '',"
+test = "tests/graph/test_experiment_graph.py::test_the_human_sees_the_registered_terms_beside_the_proposal"

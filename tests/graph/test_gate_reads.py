@@ -60,6 +60,7 @@ SOURCES = {
     "gates.declared_protected: git show": "experiments/verify.toml at the approved base",
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
     "gates.protected_changes: git diff": "names that differ, base to handoff; no content",
+    "gates.registered_terms: git show": "verify.toml and the pre-registration files at HEAD",
     "gates.shadowing_additions: git diff": "names and modes the handoff adds; no content",
     "live_run.Case.apply: read_text": "the tests' stand-in for the agent; no gate calls it",
     "live_run.Case.problem: read_text": "the case's file in the driver's fresh clone, pre-run",

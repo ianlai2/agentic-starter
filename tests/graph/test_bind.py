@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -173,3 +174,83 @@ def test_the_gate_result_has_three_values(states: list[str], result: str) -> Non
     assert gates.overall(states) == result
     assert gates.state(2) == "inconclusive" and gates.state(0) == "pass"
     assert gates.state(1) == "fail" and gates.state(0, timed_out=True) == "fail"
+
+
+def test_the_gate_and_bind_read_the_same_block() -> None:
+    # The proposer gate reads the registered terms before approval, bind after the job:
+    # both must find the same fenced block in a markdown pre-registration.
+    assert gates.TOML_BLOCK.pattern == bind.TOML_BLOCK.pattern
+    assert gates.TOML_BLOCK.flags == bind.TOML_BLOCK.flags
+
+
+def _committed(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    for args in (
+        ["init", "-q", "-b", "main"],
+        ["add", "-A"],
+        ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"],
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    head = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    )
+    return repo, head.stdout.strip()
+
+
+SETTINGS = "[verify]\npreregistration = {files}\nseeds = [3, 4, 5, 6, 7]\n"
+
+
+def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
+    md = f"# Plan\n\n```toml\n{THRESHOLD}```\n"
+    repo, head = _committed(
+        tmp_path,
+        {
+            "experiments/verify.toml": SETTINGS.format(files='["threshold.toml", "experiment.md"]'),
+            "threshold.toml": THRESHOLD,
+            "experiment.md": md,
+        },
+    )
+    (repo / "threshold.toml").write_text(THRESHOLD.replace("0.01", "0.5"))  # not committed
+    terms = {"metric": "accuracy", "min_improvement": 0.01, "higher_is_better": True}
+    assert gates.registered_terms(repo, head) == (
+        [("threshold.toml", terms), ("experiment.md", terms)],
+        [3, 4, 5, 6, 7],
+    )
+
+
+@pytest.mark.parametrize(
+    ("files", "said"),
+    [
+        ({"experiments/verify.toml": SETTINGS.format(files="[]")}, "lists no `preregistration`"),
+        ({"experiments/verify.toml": "[verify\n"}, "can't read experiments/verify.toml"),
+        ({"experiments/verify.toml": SETTINGS.format(files='["t.toml"]')}, "t.toml can't be read"),
+        (
+            {"experiments/verify.toml": SETTINGS.format(files='["e.md"]'), "e.md": "# none\n"},
+            "exactly one fenced",
+        ),
+        (
+            {"experiments/verify.toml": SETTINGS.format(files='["t.txt"]'), "t.txt": THRESHOLD},
+            "isn't a .toml file",
+        ),
+        (
+            {"experiments/verify.toml": SETTINGS.format(files='["t.toml"]'), "t.toml": "x = ["},
+            "t.toml at the base can't be read",
+        ),
+        (
+            {
+                "experiments/verify.toml": SETTINGS.format(files='["t.toml"]'),
+                "t.toml": 'metric = "accuracy"\n',
+            },
+            "doesn't state ['min_improvement', 'higher_is_better']",
+        ),
+    ],
+)
+def test_registered_terms_the_gate_cant_read_are_refused(
+    tmp_path: Path, files: dict[str, str], said: str
+) -> None:
+    repo, head = _committed(tmp_path, files)
+    with pytest.raises(ValueError, match=re.escape(said)):
+        gates.registered_terms(repo, head)
