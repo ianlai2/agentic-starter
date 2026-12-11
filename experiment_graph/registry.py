@@ -8,13 +8,23 @@ here, not in the gate's memory, so a restarted orchestrator still sees it.
 
 ``seeds`` is every seed a run's job was about to run, recorded before it ran them: the
 gates count them as used, besides the project's ``used_seeds``, so a later run on them
-in this registry is exploratory. Unsigned, like ``spend``: the registry is kept outside
-every git work tree, where no implementer writes.
+in this registry is exploratory. With a key, the job also signs a ``seeds`` ledger row
+naming them, and ``used_seeds`` reads both, so deleting rows of this table makes no seed
+fresh (codex, PR 5 row 2). What stays open until the gate is isolated: code running as
+the same user can read the key and sign rows itself, and cutting the ledger's tail can
+drop the last ``seeds`` row (the table's row is then still there, unless deleted too).
 
 ``unsigned`` names each run with a stage row that couldn't be signed, written before
 ``sign`` returns, so a restarted orchestrator still refuses that run's end marker; when
 the database can't take that row either (locked), the run id goes to ``<runs.db>.unsigned``
 beside it, which ``sign`` reads too. Unsigned, like ``spend``.
+
+``written`` counts, per run, the stage rows this registry signed, in the same transaction
+as each row: the end marker is refused when the ledger holds fewer of the run's stage
+rows than were written, so a tail cut before the end is signed (a deleted failing job)
+leaves the run unended, in a restarted process too (codex, PR 4 row 3). Unsigned, like
+``spend``: code that can rewrite ``runs.db`` can rewrite this count too, which closes
+only with an isolated gate.
 
 ``ledger`` is what routing and ablation learn from, and nothing else: the gates sign
 each stage outcome of a run (``approved``, ``handoff``, ``job``, ``gate``) with an
@@ -61,6 +71,7 @@ CREATE TABLE IF NOT EXISTS seeds(
   run_id TEXT NOT NULL, seed INTEGER NOT NULL, ts REAL NOT NULL, PRIMARY KEY(run_id, seed));
 CREATE TABLE IF NOT EXISTS unsigned(
   run_id TEXT NOT NULL, event TEXT NOT NULL, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS written(run_id TEXT PRIMARY KEY, rows INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, ts REAL NOT NULL,
@@ -132,7 +143,11 @@ def read_ledger(runs_db: Path, key_file: Path) -> list[Signed]:
     No database or no ledger table yet is an empty ledger; one row that fails the
     check refuses the whole ledger (fail closed), naming the row.
     """
-    key = _key(key_file)
+    return _read_signed(runs_db, _key(key_file))
+
+
+def _read_signed(runs_db: Path, key: bytes) -> list[Signed]:
+    """`read_ledger` with the key's bytes already read."""
     if not runs_db.is_file():
         return []
     try:
@@ -286,6 +301,9 @@ class Registry:
                             "SELECT COUNT(*) FROM ledger WHERE run_id = ? AND event != 'plan'",
                             (run_id,),
                         ).fetchone()
+                        if int(n) < self._written(db, run_id):  # a cut tail: never ended
+                            db.execute("ROLLBACK")
+                            return False
                         body = json.dumps({"rows": int(n)}, separators=(",", ":"))
                     ts = time.time()
                     mac = _mac(self._key, last[0] if last else "", run_id, event, body, ts)
@@ -293,12 +311,25 @@ class Registry:
                         "INSERT INTO ledger(run_id, event, detail, ts, mac) VALUES(?, ?, ?, ?, ?)",
                         (run_id, event, body, ts, mac),
                     )
+                    if event not in ("end", "plan"):
+                        db.execute(
+                            "INSERT INTO written(run_id, rows) VALUES(?, 1) ON CONFLICT(run_id)"
+                            " DO UPDATE SET rows = rows + 1",
+                            (run_id,),
+                        )
                     db.execute("COMMIT")
                 finally:
                     db.close()
         except sqlite3.Error:
             return False
         return True
+
+    @staticmethod
+    def _written(db: sqlite3.Connection, run_id: str) -> int:
+        """The stage rows of `run_id` this registry signed (`written`); 0 for a run signed
+        before the count was kept."""
+        row = db.execute("SELECT rows FROM written WHERE run_id = ?", (run_id,)).fetchone()
+        return int(row[0]) if row else 0
 
     def rows(self) -> list[dict[str, Any]]:
         with self._connect() as db:
@@ -362,16 +393,35 @@ class Registry:
         rows = [(run_id, int(s), time.time()) for s in seeds]
         with self._lock, self._connect() as db:
             db.executemany("INSERT OR IGNORE INTO seeds(run_id, seed, ts) VALUES(?, ?, ?)", rows)
+        # With a key, the same seeds as a signed ledger row: deleting the table's rows
+        # then makes no seed fresh (codex, PR 5 row 2). Unsigned, the job runs nothing.
+        if self._key is not None and not self._write(
+            run_id, "seeds", {"seeds": sorted({r[1] for r in rows})}
+        ):
+            raise LedgerError(f"the seeds of run {run_id} couldn't be signed into the ledger")
 
     def used_seeds(self, besides: str = "") -> dict[int, list[str]]:
         """Each seed a run recorded as used (`use_seeds`), with the runs that used it, but
-        for the run `besides` (the asking run's own seeds don't make it stale)."""
+        for the run `besides` (the asking run's own seeds don't make it stale). With a key,
+        the signed ``seeds`` rows count too, so a seed deleted from the table stays used; a
+        ledger that fails its check raises LedgerError, and the callers fail closed."""
         found: dict[int, list[str]] = {}
         with self._connect() as db:
             q = "SELECT seed, run_id FROM seeds WHERE run_id != ? ORDER BY seed, ts, run_id"
             for row in db.execute(q, (besides,)):
                 found.setdefault(int(row["seed"]), []).append(str(row["run_id"]))
-        return found
+        if self._key is not None:
+            for e in _read_signed(self.path, self._key):
+                if e.event != "seeds" or e.run_id == besides:
+                    continue
+                listed = e.detail.get("seeds")
+                if not isinstance(listed, list) or not all(type(x) is int for x in listed):
+                    raise LedgerError(f"a signed seeds row of run {e.run_id} lists no seeds")
+                for seed in listed:
+                    runs = found.setdefault(seed, [])
+                    if e.run_id not in runs:
+                        runs.append(e.run_id)
+        return dict(sorted(found.items()))
 
     def take(self, run_id: str, kind: str, limit: float) -> bool:
         """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,

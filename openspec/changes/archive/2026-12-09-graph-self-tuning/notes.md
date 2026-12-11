@@ -39,6 +39,8 @@
 - [masked-failure] Codex review, PR 4 row 4: ablation's mean paired difference took every pair with two gate results, including pairs whose runs never ended → only counted pairs (both runs ended and counted) enter the mean, and the table says so; `test_ablation_means_only_over_ended_counted_pairs`, a mutant.
 - [gate-trusts-agent] Codex review, PR 4 row 5: deleting an ablation run's unsigned routing rows left it out of the pairs, and the proposal was still written → any run whose signed plan the routing table doesn't match blocks the proposal, naming the run; `test_deleted_routing_rows_block_the_proposal`, a mutant.
 
+- [gate-trusts-agent] Codex review, PR 4 row 3 (2026-12-11): a run's end marker counted the stage rows the ledger held when it was signed, so cutting a failing job row off the ledger's tail before the end was signed (the chain stays valid) let the end count only the earlier gate pass, in a restarted process too → the registry counts each run's stage rows as it signs them (`written`, in the same transaction as the row) and refuses the end marker when the ledger holds fewer; `test_a_ledger_cut_before_the_end_is_refused_after_a_restart`, the mutant "the end marker is signed over a ledger cut before it". Sweep: the plan row and the end marker are not counted, as `routing.outcome` does not count them; the job's new `seeds` row is counted, as `outcome` counts it.
+
 ## Proofs that checks fail
 
 - Defect 3: with the old `routing.py`, `test_a_registry_inside_a_git_work_tree_is_refused` fails for both a checkout and a linked worktree (`Failed: DID NOT RAISE`); the location check is a mutant.
@@ -73,11 +75,15 @@
 - Codex PR 4 row 4, before the fix: `assert 6 == 5`, the stratum's differences counting the pair whose arm run never ended (`mean_difference=0.7416666666666667` against `-0.05` over the five counted pairs).
 - Codex PR 4 row 5, before the fix: `test_deleted_routing_rows_block_the_proposal` failed with `AssertionError: proposed .../openspec/changes/ablate-2026-12-09/proposal.md`.
 
+- Codex PR 4 row 3, before the fix: `test_a_ledger_cut_before_the_end_is_refused_after_a_restart` failed with `AssertionError: the end was signed over a cut ledger` (`sign('cut2', 'end')` returned True).
+
 ## Spec gaps not closed
 
 - Codex's comment on PR 4, row 2: `registry._key` refuses a key inside a git work tree but can't establish that the candidate's code can't read the key; code that reads it can sign its own rows, a gate pass and an end marker included. Not fixed here: keeping the key from the candidate is part of the gate isolation that the owner decided on 10 Dec is agentgraph's work, and the docstring of `gates.isolation_problems` now names the ledger key among what the probe must prove unreadable (the function itself returns a fixed reason until the probe lands). Until then every run whose checks pass ends `inconclusive (gate not isolated)`, and rewards and ablation only propose changes behind a human gate.
 - The record of an unsigned stage (the `unsigned` table and `<runs.db>.unsigned`) is unsigned, like `spend`: anything that can write the registry's folder can delete it and let the end marker through. That is the same reach that can already cut the ledger's tail; the registry stays outside every work tree. When neither the database nor the file beside it can be written, only the process's memory keeps it, as before.
 - `metrics` counts a gate pass only where the verifier record says `pass`; at agentgraph `56005bb` every real run records `inconclusive (gate not isolated)`, so the gate pass rate of real runs is 0 until a gate is proven isolated. That is the intended reading (not isolated is not passed), but the report does not say why.
+
+- The `written` count (codex PR 4 row 3) is unsigned, like `spend`: code that can rewrite `runs.db` can lower it together with the ledger's tail. It closes only once the gate is isolated from what the implementer can run.
 
 ## Decisions made while user away
 

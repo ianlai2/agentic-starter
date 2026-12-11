@@ -84,6 +84,56 @@ def test_cutting_the_ledger_tail_never_makes_a_pass(tmp_path: Path) -> None:
     assert routing.rewards(db, key_file(tmp_path)) == {}, "cut: no pass, nothing counted"
 
 
+@pytest.mark.scenario("A ledger cut before the end marker is refused")
+def test_a_ledger_cut_before_the_end_is_refused_after_a_restart(tmp_path: Path) -> None:
+    """Codex, PR 4 row 3: the end marker counted the rows that survived, so deleting the
+    failing tail before the end was signed left a valid chain ending in a pass. The
+    writer counts what it signed for each run, in the same transaction, and refuses the
+    end when the ledger holds fewer, also in a restarted process."""
+    db = tmp_path / "runs.db"
+    record_plan(db, "cut2", ("A", "a1"))
+    reg = Registry(db, key_file=key_file(tmp_path))
+    reg.sign("cut2", "approved", arm="", digest="d" * 64)
+    reg.sign("cut2", "handoff", result="accepted", sha="c" * 40)
+    reg.sign("cut2", "job", result="pass")
+    reg.sign("cut2", "gate", result="pass", code_sha="c" * 40, mean_improvement=0.3)
+    reg.sign("cut2", "handoff", result="accepted", sha="d" * 40)
+    assert reg.sign("cut2", "job", result="fail", reason="the rework broke it") is True
+    with sqlite3.connect(db) as con:  # cut the failing job: the chain stays valid
+        con.execute("DELETE FROM ledger WHERE id = (SELECT MAX(id) FROM ledger)")
+    con.close()
+    del reg  # the orchestrator restarts
+    again = Registry(db, key_file=key_file(tmp_path))
+    assert again.sign("cut2", "end") is False, "the end was signed over a cut ledger"
+    assert routing.rewards(db, key_file(tmp_path)) == {}, "the cut pass counted"
+    record_plan(db, "whole", ("A", "a1"))
+    again.sign("whole", "approved", arm="", digest="e" * 64)
+    assert again.sign("whole", "end") is True  # a run whose rows are all there ends
+
+
+@pytest.mark.scenario("Deleting the seeds table makes no seed fresh")
+def test_deleting_the_seeds_table_makes_no_seed_fresh(tmp_path: Path) -> None:
+    """Codex, PR 5 row 2: the table of used seeds was unsigned, so deleting its rows made
+    used seeds fresh again. With a key, the job's record of its seeds is also a signed
+    ledger row, like a stage row, and the registry reads the used seeds from both."""
+    db = tmp_path / "runs.db"
+    reg = Registry(db, key_file=key_file(tmp_path))
+    reg.use_seeds("first", [3, 4, 5])
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM seeds")
+    con.close()
+    again = Registry(db, key_file=key_file(tmp_path))
+    assert again.used_seeds(besides="later") == {3: ["first"], 4: ["first"], 5: ["first"]}
+    assert again.used_seeds(besides="first") == {}  # a run's own seeds never make it stale
+    with sqlite3.connect(db) as con:  # a forged seeds row fails the chain: nothing is fresh
+        con.execute(
+            "INSERT INTO ledger(run_id, event, detail, ts, mac) VALUES('x','seeds','{}',1,'f')"
+        )
+    con.close()
+    with pytest.raises(LedgerError):
+        again.used_seeds(besides="later")
+
+
 @pytest.mark.scenario("Credit follows the signed plan")
 def test_credit_follows_the_signed_plan_not_the_routing_table(tmp_path: Path) -> None:
     """Row 1: the implementer, arm and seed come from the plan row the ledger signed; an

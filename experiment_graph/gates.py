@@ -42,7 +42,7 @@ from agentgraph.runners.env import child_env
 from agentgraph.runners.procs import run_tree
 from agentgraph.runners.worktree import SHA, Worktrees
 
-from .registry import Registry
+from .registry import LedgerError, Registry
 
 PREREG = "preregistration"
 APPROVAL = "approval"
@@ -472,7 +472,7 @@ def recorded_seeds(registry: Registry | None, run_id: str) -> dict[int, list[str
         return {}
     try:
         return registry.used_seeds(besides=run_id)
-    except sqlite3.Error as e:
+    except (sqlite3.Error, LedgerError) as e:
         raise ValueError(f"the seeds recorded in the registry can't be read: {e}") from e
 
 
@@ -1358,7 +1358,7 @@ class ExperimentJob:
         seeds = parse_preregistration(inp.artifacts[PREREG]).seeds
         try:
             self.registry.use_seeds(ctx.run_id, seeds)
-        except sqlite3.Error as e:
+        except (sqlite3.Error, LedgerError) as e:
             msg = f"FAIL: seeds {list(seeds)} couldn't be recorded as used ({e}); nothing ran"
             return RunResult(_act([("finisher", msg)]), {"vendor": self.vendor, "sha": sha})
         # Charge the whole allowance before the work, atomically: a killed orchestrator

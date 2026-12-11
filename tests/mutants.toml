@@ -20,8 +20,8 @@ test = "tests/graph/test_gate_inputs.py::test_a_cancelled_implementer_hands_noth
 [[mutant]]
 name = "evidence from another commit is judged"
 file = "experiment_graph/gates.py"
-find = '    code_sha = str(record.get("code_sha"))'
-replace = "    return"
+find = """    code_sha = str(record.get("code_sha"))\n"""
+replace = """    return  # the code below stays, so no name is left undefined\n    code_sha = str(record.get("code_sha"))\n"""
 test = "tests/graph/test_gate_inputs.py::test_evidence_from_another_commit_is_refused"
 
 [[mutant]]
@@ -1070,3 +1070,24 @@ file = "experiment_graph/ablate.py"
 find = "    if c.mismatched:  # a deleted or changed routing row blocks, never drops (PR 4 row 5)\n"
 replace = "    if False:\n"
 test = "tests/graph/test_ablate.py::test_deleted_routing_rows_block_the_proposal"
+
+[[mutant]]
+name = "the end marker is signed over a ledger cut before it (codex, PR 4 row 3)"
+file = "experiment_graph/registry.py"
+find = "                        if int(n) < self._written(db, run_id):  # a cut tail: never ended\n"
+replace = "                        if False:\n"
+test = "tests/graph/test_reward_integrity.py::test_a_ledger_cut_before_the_end_is_refused_after_a_restart"
+
+[[mutant]]
+name = "the job's seeds are not signed into the ledger (codex, PR 5 row 2)"
+file = "experiment_graph/registry.py"
+find = "        if self._key is not None and not self._write("
+replace = "        if False and not self._write("
+test = "tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_makes_no_seed_fresh"
+
+[[mutant]]
+name = "the used seeds are read from the unsigned table alone (codex, PR 5 row 2)"
+file = "experiment_graph/registry.py"
+find = "            for e in _read_signed(self.path, self._key):"
+replace = "            for e in _read_signed(self.path, self._key)[:0]:"
+test = "tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_makes_no_seed_fresh"

@@ -90,6 +90,11 @@ Routing rewards and ablation SHALL take each run's implementer, arm and seed fro
 - **WHEN** the orchestrator restarts (a new registry on the same file) and the finisher signs the end marker
 - **THEN** the end marker is refused, so the run counts neither way, while another run's end marker is still signed
 
+#### Scenario: A ledger cut before the end marker is refused
+- **GIVEN** a run with a signed gate pass and a later signed failing job, whose failing job row is deleted from the end of the ledger before the end marker is signed (the chain stays valid)
+- **WHEN** a restarted orchestrator (a new registry on the same file) signs the end marker
+- **THEN** the end marker is refused, because the registry counted the run's stage rows as it signed them and the ledger now holds fewer, so the run counts neither way; a run whose rows are all there still ends
+
 #### Scenario: One plan per run, even from two connections
 - **GIVEN** a run with a recorded plan
 - **WHEN** a second plan row for it is inserted directly

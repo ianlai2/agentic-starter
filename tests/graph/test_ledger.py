@@ -146,12 +146,13 @@ def test_a_passing_run_signs_every_stage(toy: Project, tmp_path: Path) -> None: 
     )  # fmt: skip
     assert run.result.startswith("PASS"), run.result
     got = events(tmp_path / "runs.db", k, run.run_id)
-    assert [e for e, _ in got] == ["approved", "handoff", "job", "gate", "end"]
-    assert got[4][1] == {"rows": 4}  # the end marker counts the stage rows before it
+    assert [e for e, _ in got] == ["approved", "handoff", "seeds", "job", "gate", "end"]
+    assert got[5][1] == {"rows": 5}  # the end marker counts the stage rows before it
     assert got[0][1]["arm"] == "no-reflect"
     assert got[1][1]["result"] == "accepted"
-    assert got[2][1]["result"] == "pass"
-    gate = got[3][1]
+    assert got[2][1] == {"seeds": [3, 4, 5, 6, 7]}  # the toy's seeds, signed before the job
+    assert got[3][1]["result"] == "pass"
+    gate = got[4][1]
     assert gate["result"] == "pass" and isinstance(gate["mean_improvement"], float)
     assert gate["code_sha"] == got[1][1]["sha"]
 

@@ -30,6 +30,8 @@
 - [prereg-order] Codex review, PR 5 row 1 (2026-12-11): a rework round reran the run's own seeds and kept the label confirmatory, although the first results on them informed the reworked candidate → the verifier's gate passes its own `rework` mark (it is the key's only writer) to `seed_label`, which labels a rework round exploratory with the reason that only the first evaluation on fresh seeds can confirm; the outcome and the end carry it; `test_a_rework_round_on_the_same_seeds_is_exploratory`, a mutant.
 - [masked-failure] Codex review, PR 5 row 4: `paired_differences` returned an infinite difference from finite metrics (`1e308` against `-1e308`) → the kit's reader, and in the same sweep the gate's, refuse it, naming the seed and the overflow; `test_differences_fail_closed[difference overflows]`, `test_finite_metrics_whose_difference_overflows_are_refused_by_name`, two mutants.
 
+- [gate-trusts-agent] Codex review, PR 5 row 2 (2026-12-11): the seeds a run used were kept only in the unsigned `seeds` table, so deleting its rows made used seeds fresh again and let a later run be labelled confirmatory on them → with a ledger key, `use_seeds` also signs a `seeds` ledger row naming them (the job runs nothing if that fails), and `used_seeds` reads the table and the signed rows together, refusing a ledger that fails its check, which the gates turn into a failed read (fail closed); `tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_makes_no_seed_fresh`, the mutants "the job's seeds are not signed into the ledger" and "the used seeds are read from the unsigned table alone". `test_a_passing_run_signs_every_stage` now expects the `seeds` row between `handoff` and `job`; `routing.outcome` ignores it and the end marker counts it.
+
 ## Proofs that checks fail
 
 - The review's blocker and risks 1–2, with the old `paired_differences` and `_validated`: `4 failed` (`[repeated seeds]`, `[unlisted seed]`, `[dict]`, `[str]`). The repeated-seed check is a mutant in `tests/mutants.toml`.
@@ -57,6 +59,8 @@
 - Codex PR 5 row 1, before the fix: `test_a_rework_round_on_the_same_seeds_is_exploratory` failed with `AssertionError: ['confirmatory', 'confirmatory']` (the labels the verifier saw in the first and the rework round).
 - Codex PR 5 row 4, before the fix: `test_differences_fail_closed[difference overflows]` `DID NOT RAISE CheckFailed`; the gate's reader, `DID NOT RAISE ValueError`.
 
+- Codex PR 5 row 2, before the fix: `test_deleting_the_seeds_table_makes_no_seed_fresh` failed with `AssertionError: assert {} == {3: ['first'], 4: ['first'], 5: ['first']}`.
+
 ## Spec gaps not closed
 
 - Codex's comment on PR 5, row 4: `skills/verify-experiment/SKILL.md` calls the test exact without the 16-seed cutoff and says three seeds are allowed, against the five-seed rule. Not fixed in this PR: an edited skill needs the latest weekly eval of the skills it touches and the ablation result (checklist item 13, which stays "not met" until a weekly eval has run), so the wording is fixed with the next edit of that skill. The code refuses what the text allows: fewer seeds than the alpha needs are "insufficient seeds", never a pass.
@@ -64,6 +68,8 @@
 - The record holds the seeds the human approved, written before the job runs; it does not read which seeds the job actually ran. The judge compares exactly the approved seeds (`test_a_job_with_more_seeds_than_approved_is_refused`), so a run on other seeds fails rather than counting.
 - The pre-registration block the proposer's brief offers has no `confirmatory` line, so a proposer that copies it is always exploratory; a confirmatory run needs the proposer to add the line. Left as it is: whether the brief offers `confirmatory = true` when every seed is fresh is steering's call.
 - The toy's fresh seeds 8-12 were measured on Linux only (control at C=0.5 minus the majority baseline: +0.175, +0.30, +0.15, +0.075, +0.375; mean 0.215 against the 0.15 bar). The confirmatory rehearsal runs them on both systems in CI; a Windows difference would show there.
+
+- The signed `seeds` row (codex PR 5 row 2) holds only against something that deletes table rows without the key. What stays open until the gate is isolated: code running as the same user can read the key and sign rows itself; cutting the ledger's tail can drop the last `seeds` row (the table's row is then still there, unless it is deleted too); without a key nothing is signed and the table alone counts.
 
 ## Decisions made while user away
 
