@@ -437,21 +437,21 @@ name = "the clone's branch is the change's name"
 file = "experiment_graph/live_run.py"
 find = 'BASE_BRANCH = "live-run-base"'
 replace = 'BASE_BRANCH = "live-run"'
-test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[clone branch is the change's-the implementer's worktree]"
 
 [[mutant]]
 name = "the driver starts a run its preflight refused"
 file = "experiment_graph/live_run.py"
 find = '    if checked["problems"]:'
 replace = "    if False:"
-test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[project not adopted-with the clone as the trusted tree]"
 
 [[mutant]]
 name = "a clone without the case's file is run"
 file = "experiment_graph/live_run.py"
 find = "    case = CASES[args.case].problem(clone)"
 replace = "    case = None"
-test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[the case's file is not in the project-configs/model.toml is not in the clone]"
 
 [[mutant]]
 name = "a budget above the run's call bound goes to the human"
@@ -479,7 +479,7 @@ name = "the preflight doesn't check that the child can import the kit"
 file = "experiment_graph/live_child.py"
 find = 'KIT = ("ml_checks",)'
 replace = "KIT = ()"
-test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[child can't import the kit-No module named 'ml_checks']"
 
 [[mutant]]
 name = "the stall clock passes the wall before the driver could see the stall"
@@ -500,7 +500,7 @@ name = "the preflight doesn't run the job's first step in the clone"
 file = "experiment_graph/live_child.py"
 find = "    problems += dry_job(Path(args.repo))"
 replace = "    pass"
-test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[the job's verify doctor fails-the job's verify doctor fails in the clone]"
 
 [[mutant]]
 name = "the proposer gate lets terms other than the registered ones reach the human"
@@ -529,6 +529,13 @@ file = "experiment_graph/gates.py"
 find = """            raise InvalidAction(f"write {', '.join(fix)}; why: " + "; ".join(differ))"""
 replace = """            raise InvalidAction("; ".join(differ))"""
 test = "tests/graph/test_experiment_graph.py::test_one_refusal_names_every_difference"
+
+[[mutant]]
+name = "a pre-registration published inside its fence is refused with no fix named"
+file = "experiment_graph/gates.py"
+find = """            "; publish the TOML lines alone, without the ``` lines""""
+replace = """            """""
+test = "tests/graph/test_bind.py::test_a_preregistration_published_inside_its_fence_is_refused_with_the_fix"
 
 [[mutant]]
 name = "the human's question leaves out the registered terms"
@@ -584,14 +591,14 @@ name = "every result is labelled confirmatory"
 file = "experiment_graph/gates.py"
 find = '        "label": "confirmatory" if confirmed else "exploratory",'
 replace = '        "label": "confirmatory",'
-test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result"
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result[the toy: every seed used]"
 
 [[mutant]]
 name = "a pass doesn't say it is exploratory"
 file = "experiment_graph/gates.py"
 find = '''            f" {str(gate['code_sha'])[:12]}; the result is {label_note(gate)} | {said}"'''
 replace = '''            f" {str(gate['code_sha'])[:12]} | {said}"'''
-test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result"
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result[the toy: every seed used]"
 
 [[mutant]]
 name = "a gate without a label reads as confirmatory"

@@ -160,7 +160,13 @@ def parse_preregistration(text: str) -> Preregistration:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as err:
-        raise ValueError(f"preregistration is not valid TOML: {err}") from None
+        # A model that copies the brief's block with its fence publishes markdown, not TOML.
+        fix = (
+            "; publish the TOML lines alone, without the ``` lines"
+            if re.search(r"^\s*```", text, re.M)
+            else ""
+        )
+        raise ValueError(f"preregistration is not valid TOML: {err}{fix}") from None
     metric = data.get("metric")
     if not isinstance(metric, str) or not metric:
         raise ValueError('preregistration needs metric = "<name>"')
@@ -461,7 +467,13 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
         block += ["", "[budget]", f"max_calls = {max_calls}"]
     else:
         lines.append("- add a [budget] table: max_calls and/or gpu_hours")
-    lines += ["A pre-registration the gate accepts:", "```toml", *block, "```"]
+    lines += [
+        "A pre-registration the gate accepts; publish these lines as the `preregistration`"
+        " artifact, without the ``` lines:",
+        "```toml",
+        *block,
+        "```",
+    ]
     return "\n".join(lines)
 
 

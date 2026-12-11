@@ -566,14 +566,20 @@ def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Pa
         briefs.append(inp.system)
         errors.append(inp.retry_error)
         block = re.search(r"```toml\n(.*?)```", inp.system, re.S)
-        assert block, inp.system
+        if block is None:  # nothing to copy: decline, so the run ends at once
+            return act(send=[("finisher", "the input offers no pre-registration")])
         return act(artifacts={"preregistration": block.group(1)})
+
+    async def approve_if_offered(orc: Orchestrator, run_id: str) -> None:
+        await until("the proposer was called", lambda: bool(briefs))
+        if "```toml" in briefs[0]:
+            await _approve_when_asked()(orc, run_id)
 
     run = run_graph(
         project,
         tmp_path,
         cooperative(proposer=proposer_from_the_brief),
-        _approve_when_asked(),
+        approve_if_offered,
         max_calls=12,
     )
     base = project.git("rev-parse", "HEAD").strip()[:12]

@@ -918,3 +918,25 @@ def test_a_rehearsed_proposer_refused_once_reaches_the_end_within_the_calls(
     assert len(calls) == (11 if rework else 8)
     request = (tmp_path / "work" / "evidence" / "request-1.md").read_text(encoding="utf-8")
     assert "min_improvement = 0.15" in request and f"seeds = {SEEDS}" in request, request
+
+
+@pytest.mark.scenario("The run's twelve calls can all be spent")
+def test_the_runs_twelve_calls_can_all_be_spent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steering, before the fourth attempt: the worst case with one refusal to spare.
+    The orchestrator refuses a call once 12 are spent, and the driver stops past 12; with
+    the proposer refused twice and the verifier's one rework round, the below-threshold
+    case spends all 12 and still ends as expected."""
+    wrong = REHEARSAL_PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05")
+    wrong = wrong.replace(f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]")
+    code, report, log = rehearse(
+        tmp_path, monkeypatch, "below-threshold", prereg=[wrong, wrong, FROM_BRIEF], rework=True
+    )
+    assert report["expected"] == "as expected", (report, log[-2000:])
+    assert code == 0
+    calls = ["coordinator", "proposer", "proposer", "proposer", "proposer", "implementer",
+             "job", "verifier", "implementer", "job", "verifier", "finisher"]  # fmt: skip
+    assert report["sequence"] == calls, report
+    assert report["calls"] == {"records": 12, "orchestrator": 12}, report
+    assert report["stopped"] == "the run ended", report

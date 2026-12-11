@@ -34,17 +34,20 @@ def act(
     }
 
 
-REJECTED = "Your previous attempt at these messages was rejected"
 FROM_BRIEF = "FROM_BRIEF"
 REWORKED = "- `rework` ("  # the board's index lists the gate's rework marker once it is set
 
 
 def proposal(prompt: str, planned: str | list[str]) -> str:
-    """The pre-registration to write: the plan's first, or its next once the gate refused
-    the last one (agentgraph puts the refusal in the retry's prompt). `FROM_BRIEF` copies
-    the pre-registration the gate's brief in the prompt offers, as a model told to would."""
+    """The pre-registration to write: the plan's first, then its next on each later draft
+    (a gate's refusal is retried; agentgraph's retry prompt carries only the latest one, so
+    the drafts are counted in a file beside the plan). `FROM_BRIEF` copies the
+    pre-registration the gate's brief in the prompt offers, as a model told to would."""
     texts = [planned] if isinstance(planned, str) else planned
-    text = texts[min(prompt.count(REJECTED), len(texts) - 1)]
+    drafts = PLAN.with_suffix(".drafts")
+    n = int(drafts.read_text(encoding="utf-8")) if drafts.exists() else 0
+    drafts.write_text(str(n + 1), encoding="utf-8")
+    text = texts[min(n, len(texts) - 1)]
     if text != FROM_BRIEF:
         return text
     block = re.search(r"```toml\n(.*?)```", prompt, re.S)

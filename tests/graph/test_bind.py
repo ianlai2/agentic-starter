@@ -276,6 +276,31 @@ def test_the_brief_says_when_the_registered_terms_cant_be_read(tmp_path: Path) -
     assert "```toml" not in brief, brief
 
 
+@pytest.mark.scenario("A pre-registration published inside its fence")
+def test_a_preregistration_published_inside_its_fence_is_refused_with_the_fix(
+    tmp_path: Path,
+) -> None:
+    """The brief offers its block inside a ```toml fence; a model that copies the fence
+    too publishes text that isn't TOML. The brief says to leave the fence out, and the
+    parse error names that fix (a parse error is refused alone, before the terms)."""
+    settings = SETTINGS.format(files='["threshold.toml"]')
+    repo, head = _committed(
+        tmp_path, {"experiments/verify.toml": settings, "threshold.toml": THRESHOLD}
+    )
+    brief = gates.proposer_brief(repo, head, 12)
+    assert "without the ``` lines" in brief, brief
+    block = re.search(r"```toml\n(.*?)```", brief, re.S)
+    assert block, brief
+    gates.parse_preregistration(block.group(1))  # the lines alone parse
+    copied = f"```toml\n{block.group(1)}```"
+    for fenced in (copied, f"Here it is:\n\n{copied}\n"):
+        with pytest.raises(ValueError, match="without the ``` lines"):
+            gates.parse_preregistration(fenced)
+    with pytest.raises(ValueError, match="not valid TOML") as plain:
+        gates.parse_preregistration("metric = ")
+    assert "```" not in str(plain.value)  # the hint only where a fence is
+
+
 @pytest.mark.scenario("Seeds other than the project's list")
 @pytest.mark.parametrize(
     ("seeds", "refused"),
