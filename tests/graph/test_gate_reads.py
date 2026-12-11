@@ -75,7 +75,20 @@ SOURCES = {
     "live_child.dry_job: process": "the kit via trusted_python on the clone, pre-run; only refuses",
     "live_run.read_reply: read_text": "steering's reply file, outside the clone; entered as is",
     "live_run.supervise: open": "the child's log, written, never read",
+    "metrics.connect: sqlite3.connect": "the registry, read-only; for a reward, routing and"
+    " ablate first refuse one inside a work tree (outside_work_trees)",
     "reflect._connect: sqlite3.connect": "the registry, read-only; reflect only proposes",
+    "registry.Registry._write: sqlite3.connect": "appends HMAC-signed ledger rows; the key is"
+    " refused inside a work tree",
+    "registry._key: read_bytes": "the ledger key, refused inside any git work tree",
+    "registry.read_ledger: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
+    " against the key",
+    "routing._run_exists: sqlite3.connect": "the orchestrator's store, read-only, existence"
+    " only: a forged run can only add an unfinished plan, which counts as a failure",
+    "routing.load_config: read_text": "routing.toml in the launcher's checkout; a handoff"
+    " can't change it (declared_protected) and proposals never write it",
+    "routing.record: sqlite3.connect": "writes the plan to the registry, refused inside a"
+    " work tree",
     "registry.Registry._connect: sqlite3.connect": "the registry, outside the project",
 }
 

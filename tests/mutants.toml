@@ -164,6 +164,124 @@ find = "    if not files:\n        raise VerifyError("
 replace = "    if not files:\n        return\n        raise VerifyError("
 test = "tests/kit/test_verify.py::test_the_order_check_refuses_an_empty_list"
 
+[[mutant]]
+name = "a run gets a second routing plan"
+file = "experiment_graph/routing.py"
+find = '        if db.execute("SELECT 1 FROM routing WHERE run_id = ?", (run_id,)).fetchone():'
+replace = "        if False:"
+test = "tests/graph/test_ablate.py::test_a_run_planned_twice_is_refused"
+
+[[mutant]]
+name = "vendor spelling makes a same-vendor verifier look independent"
+file = "experiment_graph/routing.py"
+find = "    return a.strip().casefold() == b.strip().casefold()"
+replace = "    return a == b"
+test = "tests/graph/test_routing.py::test_vendor_spelling_doesnt_make_a_verifier_independent"
+
+[[mutant]]
+name = "ablation runs earn the implementer a reward"
+file = "experiment_graph/routing.py"
+find = "        if plan is None or plan.get(\"arm\") or signed_arm(events) not in (None, \"\"):"
+replace = "        if plan is None:"
+test = "tests/graph/test_routing.py::test_ablation_runs_earn_no_reward"
+
+[[mutant]]
+name = "a run record's gate result supplies the routing reward"
+file = "experiment_graph/routing.py"
+find = "        result = outcome(events)\n"
+replace = "        result = outcome(events) or (\"pass\" if run.passed else \"fail\")\n"
+test = "tests/graph/test_routing.py::test_run_records_without_signed_rows_earn_nothing"
+
+[[mutant]]
+name = "routing reads a registry an implementer worktree can reach"
+file = "experiment_graph/registry.py"
+find = "        if (parent / \".git\").exists():\n            return parent\n"
+replace = "        if False:\n            return parent\n"
+test = "tests/graph/test_routing.py::test_a_registry_inside_a_git_work_tree_is_refused"
+
+[[mutant]]
+name = "a forged ledger row is read as signed"
+file = "experiment_graph/registry.py"
+find = "        if not hmac.compare_digest(want, str(mac)):"
+replace = "        if False:"
+test = "tests/graph/test_routing.py::test_a_forged_ledger_row_refuses_the_rewards"
+
+[[mutant]]
+name = "ledger rows are signed one by one, not as a chain"
+file = "experiment_graph/registry.py"
+find = "    msg = json.dumps([prev, run_id, event, detail, ts], separators=(\",\", \":\"))"
+replace = "    msg = json.dumps([\"\", run_id, event, detail, ts], separators=(\",\", \":\"))"
+test = "tests/graph/test_ledger.py::test_a_deleted_middle_row_fails_the_check"
+
+[[mutant]]
+name = "a run that stopped outside the implementer stage counts against it"
+file = "experiment_graph/routing.py"
+find = "    if approved and not handed:\n        return \"fail\"\n"
+replace = "    if not handed:\n        return \"fail\"\n"
+test = "tests/graph/test_routing.py::test_only_implementer_stage_failures_count"
+
+[[mutant]]
+name = "an inconclusive gate counts as a failure"
+file = "experiment_graph/routing.py"
+find = "            state = result if result in (\"pass\", \"fail\") else None"
+replace = "            state = \"pass\" if result == \"pass\" else \"fail\""
+test = "tests/graph/test_routing.py::test_only_implementer_stage_failures_count"
+
+[[mutant]]
+name = "a proposed shift goes below the exploration floor"
+file = "experiment_graph/routing.py"
+find = "    shift = min(config.bounds.max_shift, room)"
+replace = "    shift = config.bounds.max_shift"
+test = "tests/graph/test_routing.py::test_a_shift_stops_at_the_exploration_floor"
+
+[[mutant]]
+name = "a shift is proposed before every implementer has min_runs"
+file = "experiment_graph/routing.py"
+find = "        if p + f < config.bounds.min_runs"
+replace = "        if p + f < 0"
+test = "tests/graph/test_routing.py::test_too_few_runs_to_propose"
+
+[[mutant]]
+name = "a plan is recorded for a run the orchestrator never started"
+file = "experiment_graph/routing.py"
+find = "    if not _run_exists(mailbox, run_id):"
+replace = "    if False:"
+test = "tests/graph/test_routing.py::test_a_plan_for_a_run_that_doesnt_exist_is_refused"
+
+[[mutant]]
+name = "an ablation run is paired with another implementer's run"
+file = "experiment_graph/ablate.py"
+find = "        matches = normal.get((seeds[p.run_id], p.implementer), [])"
+replace = "        matches = next((v for k, v in normal.items() if k[0] == seeds[p.run_id] and v), [])"
+test = "tests/graph/test_ablate.py::test_pairs_share_a_seed_and_an_implementer"
+
+[[mutant]]
+name = "ablation's arm switch isn't checked"
+file = "experiment_graph/ablate.py"
+find = "            or (said is not None and said != p.arm)\n"
+replace = ""
+test = "tests/graph/test_ablate.py::test_a_run_whose_signed_arm_isnt_its_plan_is_left_out"
+
+[[mutant]]
+name = "ablation averages passing pairs only"
+file = "experiment_graph/ablate.py"
+find = "        diffs = [q.difference for q in group if q.difference is not None]"
+replace = "        diffs = [q.difference for q in group if q.difference is not None and q.arm_outcome == q.normal_outcome == \"pass\"]"
+test = "tests/graph/test_ablate.py::test_the_paired_difference_is_over_every_gated_pair"
+
+[[mutant]]
+name = "a refused handoff is signed as accepted"
+file = "experiment_graph/gates.py"
+find = "                self.sign(ctx, \"handoff\", result=\"refused\", reason=doc[\"refused\"])"
+replace = "                self.sign(ctx, \"handoff\", result=\"accepted\", sha=\"\")"
+test = "tests/graph/test_ledger.py::test_a_refused_handoff_is_signed"
+
+[[mutant]]
+name = "reflect passes over an inconclusive gate"
+file = "experiment_graph/reflect.py"
+find = "        if r[\"gate_result\"] not in (None, \"pass\") or r[\"verdict\"] == \"fail\":"
+replace = "        if r[\"gate_result\"] == \"fail\" or r[\"verdict\"] == \"fail\":"
+test = "tests/graph/test_reflect.py::test_an_inconclusive_gate_is_a_finding"
 
 [[mutant]]
 name = "a new directory beside a protected script is allowed"
@@ -276,6 +394,32 @@ file = "experiment_graph/gates.py"
 find = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))"
 replace = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))\n        (checkout / \"notes.txt\").read_bytes() if False else None"
 test = "tests/graph/test_gate_reads.py::test_every_read_site_says_where_its_input_comes_from"
+
+[[mutant]]
+name = "routing reads rewards from a registry inside a work tree (gate-trusts-agent, 4th)"
+file = "experiment_graph/routing.py"
+find = """
+    outside_work_trees(runs_db)
+    if not runs_db.exists():
+        return {}"""
+replace = """
+    if not runs_db.exists():
+        return {}"""
+test = "tests/graph/test_routing.py::test_a_registry_inside_a_git_work_tree_is_refused"
+
+[[mutant]]
+name = "ablation reads arms and seeds from a registry inside a work tree"
+file = "experiment_graph/ablate.py"
+find = "        outside_work_trees(runs_db)  # the routing table's arms and seeds aren't signed"
+replace = "        pass"
+test = "tests/graph/test_routing.py::test_a_registry_inside_a_git_work_tree_is_refused"
+
+[[mutant]]
+name = "a handoff can change the routing shares"
+file = "experiment_graph/gates.py"
+find = "        extra.append(ROUTING)  # who gets the next run: a handoff can't change it"
+replace = "        pass"
+test = "tests/graph/test_gate_inputs.py::test_the_routing_config_is_protected_where_it_exists"
 
 [[mutant]]
 name = "the approved [budget] is never applied (codex round 2)"
@@ -662,3 +806,24 @@ file = "experiment_graph/gates.py"
 find = '        replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]'
 replace = '        replies = [m["content"] for m in inp.inbox]'
 test = "tests/graph/test_bind.py::test_the_right_code_from_another_agent_approves_nothing"
+
+[[mutant]]
+name = "rewards iterate the unsigned routing table (codex PR 4 row 1)"
+file = "experiment_graph/routing.py"
+find = "    for events in signed.values():\n        plan = signed_plan(events)"
+replace = "    for events in [signed.get(p.run_id, []) for p in planned_runs(connect(runs_db, require_records=False)) or []]:\n        plan = signed_plan(events)"
+test = "tests/graph/test_reward_integrity.py::test_deleting_routing_rows_hides_no_signed_failure"
+
+[[mutant]]
+name = "ablation drops a signed run with no routing row (codex PR 4 row 1 sweep)"
+file = "experiment_graph/ablate.py"
+find = "        if run_id not in listed and signed_plan(events) is not None"
+replace = "        if False"
+test = "tests/graph/test_ablate.py::test_a_signed_run_missing_from_the_routing_table_is_reported"
+
+[[mutant]]
+name = "an end marker closes a run whose stage failed to sign (codex PR 4 row 3)"
+file = "experiment_graph/registry.py"
+find = "        if event == \"end\" and run_id in self._unsigned:"
+replace = "        if False:"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_keeps_an_old_pass_from_counting"

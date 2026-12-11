@@ -841,3 +841,64 @@ def test_the_change_folder_rule_catches_the_restacked_stray(tmp_path: Path) -> N
         "experiment-graph: no proposal.md",
         "experiment-graph: also archived",
     ]
+
+
+CONFLICT = __import__("re").compile(r"^(<{7}|>{7})( |$)", __import__("re").M)
+
+
+def conflict_markers(files: dict[str, str]) -> list[str]:
+    """`path:line` of each merge-conflict marker line in the given texts."""
+    return [
+        f"{path}:{text.count(chr(10), 0, m.start()) + 1}"
+        for path, text in files.items()
+        for m in CONFLICT.finditer(text)
+    ]
+
+
+def regular_tracked_files(root: Path) -> list[str]:
+    """Tracked paths whose index entry is a regular file (mode 100644 or 100755)."""
+    out = subprocess.run(
+        ["git", "ls-files", "-s", "-z"], cwd=root, capture_output=True, check=True
+    ).stdout
+    entries = (e.decode("utf-8").split("\t", 1) for e in out.split(b"\0") if e)
+    return [name for meta, name in entries if meta.split(" ", 1)[0] in ("100644", "100755")]
+
+
+def test_no_conflict_markers_are_committed() -> None:
+    """Class wrong-command: a commit made while a rebase was stopped on a conflict
+    carried the markers into tests/mutants.toml."""
+    files = {}
+    for name in regular_tracked_files(REPO_ROOT):
+        try:
+            files[name] = (REPO_ROOT / name).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue  # binary, or deleted in the working tree
+    found = conflict_markers(files)
+    assert not found, (
+        f"merge-conflict markers at {found}: finish the merge or rebase (git status says"
+        " which), resolve each file, and check it parses before committing"
+    )
+
+
+def test_the_conflict_lint_reads_only_regular_files(tmp_path: Path) -> None:
+    """Windows CI at `efe2e5a`: a tracked symlink to a directory is checked out as a
+    directory there, and opening it raised PermissionError. Symlinks aren't text to lint."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(tmp_path)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills" / "a.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "link").symlink_to("skills", target_is_directory=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    assert sorted(regular_tracked_files(tmp_path)) == ["skills/a.md"]
+
+
+def test_the_conflict_lint_catches_the_committed_mistake() -> None:
+    """The mutants.toml that was committed mid-rebase, cut down."""
+    past = (
+        'test = "a"\n\n<<<<<<< HEAD\n[[mutant]]\nname = "x"\n=======\n[[mutant]]\n'
+        'name = "y"\n>>>>>>> aab98ae (graph-self-tuning: review fixes)\n'
+    )
+    assert conflict_markers({"tests/mutants.toml": past}) == [
+        "tests/mutants.toml:3",
+        "tests/mutants.toml:9",
+    ]

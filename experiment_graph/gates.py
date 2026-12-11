@@ -82,6 +82,7 @@ PROTECTED = (
 # and adds it to PROTECTED. A missing or empty list is refused: without it nothing stops
 # an implementer from changing what its own score means.
 SETTINGS = "experiments/verify.toml"
+ROUTING = "experiments/routing.toml"  # the routing shares, protected where they exist
 # Files Python imports from a script's own directory before anything installed.
 # Files an implementer may add beside a protected script: data Python can't import.
 DATA_SUFFIXES = (
@@ -501,9 +502,10 @@ def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
     """What the project's experiments/verify.toml protects, as committed at the approved
     base (never the implementer's copy): its `protected` list, which must be non-empty,
-    plus every `preregistration` file. Each entry must exist at the base (a directory
-    written with a trailing slash), and a protected script may import only protected
-    local modules. Anything else is a ValueError naming the fix."""
+    plus every `preregistration` file and, where it exists, experiments/routing.toml.
+    Each entry must exist at the base (a directory written with a trailing slash), and a
+    protected script may import only protected local modules. Anything else is a
+    ValueError naming the fix."""
     try:
         text = _git(repo, "show", f"{base}:{SETTINGS}")
         table = tomllib.loads(text).get("verify", {})
@@ -524,6 +526,8 @@ def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
             " can refuse a handoff that changes them"
         )
     extra = [p for p in prereg if isinstance(p, str) and p.strip() and p not in paths]
+    if ROUTING not in paths and _exists(repo, base, ROUTING) == "blob":
+        extra.append(ROUTING)  # who gets the next run: a handoff can't change it
     out = (*paths, *extra)
     for entry in out:
         kind = _exists(repo, base, entry)
@@ -724,6 +728,7 @@ class Gate:
 
     keep: tuple[str, ...] = ()  # reserved keys the inner runner writes as code (e.g. handoff)
     needs: dict[str, list[str]] = {}  # noqa: RUF012 - artifacts (and fields) this node requires
+    ledger: Registry | None = None  # set by graph.build; signs stage outcomes (registry.py)
 
     def __init__(self, inner: Any, edges: list[str], *, can_finish: bool = False):
         self.inner = inner
@@ -790,6 +795,11 @@ class Gate:
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
         action, meta = self.after(inp, ctx, action, dict(res.meta or {}))
         return RunResult(action, meta)
+
+    def sign(self, ctx: RunContext, event: str, **detail: Any) -> None:
+        """Sign one stage outcome for routing and ablation; never raises into the run."""
+        if self.ledger is not None:
+            self.ledger.sign(ctx.run_id, event, **detail)
 
     def before(self, inp: AgentInput, ctx: RunContext) -> None:
         """Receiving-side backstop: raise InvalidAction to refuse without invoking the agent."""
@@ -858,9 +868,16 @@ class ProposerGate(Gate):
     ``max_calls``, the run's own call bound: a budget above it is refused before the human
     is asked (the first live run pre-registered 60 calls in a run bound to 12)."""
 
-    def __init__(self, inner: Any, edges: list[str], repo: Path, max_calls: int | None = None):
+    def __init__(
+        self,
+        inner: Any,
+        edges: list[str],
+        repo: Path,
+        arm: str = "",
+        max_calls: int | None = None,
+    ):
         super().__init__(inner, edges)
-        self.repo, self.max_calls = repo, max_calls
+        self.repo, self.arm, self.max_calls = repo, arm, max_calls
 
     def brief(self, inp: AgentInput) -> AgentInput:
         base = _git(self.repo, "rev-parse", "HEAD")
@@ -899,6 +916,8 @@ class ProposerGate(Gate):
             elif any(code.startswith(c) for c in codes):
                 approval = approval_record(current, ctx.run_id, base)
                 _set_artifact(action, APPROVAL, json.dumps(approval))
+                # The arm this graph was built with: ablation checks it matches the plan.
+                self.sign(ctx, "approved", arm=self.arm, digest=approval["digest"])
                 _add_send(
                     action,
                     "implementer",
@@ -1038,6 +1057,19 @@ class ImplementerGate(Gate):
         return self.refuse(_act(), "", "", why) if why else None
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
+        action, meta = self._handoff(inp, ctx, action, meta)
+        record = next((a["content"] for a in action["artifacts"] if a["key"] == HANDOFF), None)
+        if record is not None:
+            doc = json.loads(record)
+            if doc.get("refused"):
+                self.sign(ctx, "handoff", result="refused", reason=doc["refused"])
+            else:
+                self.sign(ctx, "handoff", result="accepted", sha=doc["sha"])
+        return action, meta
+
+    def _handoff(
+        self, inp: AgentInput, ctx: RunContext, action: dict[str, Any], meta: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         _drop_sends(action, "job", "only the gate starts the job")
         action["artifacts"] = [a for a in action["artifacts"] if a["key"] != HANDOFF]
         if ctx.cancelled():
@@ -1273,6 +1305,15 @@ class JobGate(Gate):
     keep = (EVIDENCE,)
     needs = {HANDOFF: ["branch", "sha"], APPROVAL: ["digest", "base", "run", "code", "by"]}  # noqa: RUF012
 
+    def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
+        """The job ran the implementer's code through verify, or it didn't: sign which."""
+        if any(a["key"] == EVIDENCE for a in action["artifacts"]):
+            self.sign(ctx, "job", result="pass")
+        else:
+            why = next((m["content"] for m in action["send"] if m["to"] == "finisher"), "")
+            self.sign(ctx, "job", result="fail", reason=str(why)[:500])
+        return action, meta
+
 
 DIFF_LIMIT = 200_000  # characters of patch the verifier is handed whole
 
@@ -1368,6 +1409,13 @@ class VerifierGate(Gate):
             ctx,
             str(approval["base"]),
         )
+        # Signed before the agent runs: the code-made result is the reward, whatever the
+        # agent then says or does.
+        mean = gate.get("mean_improvement")
+        self.sign(
+            ctx, "gate", result=gate["result"], code_sha=str(evidence["code_sha"]),
+            mean_improvement=float(mean) if isinstance(mean, (int, float)) else None,
+        )  # fmt: skip
         shown = dataclasses.replace(
             inp,
             artifacts={**inp.artifacts, GATE: json.dumps(gate)},
@@ -1502,7 +1550,8 @@ NOT_ISOLATED = "inconclusive (gate not isolated)"
 def isolation_problems(repo: Path) -> list[str]:
     """Why this gate can't be trusted to pass or fail (checklist item 34): empty only when
     a canary probe proves the candidate's code can't write the trusted tree, registry,
-    evidence or scoring code, has no user credentials and no network. That probe is
+    evidence or scoring code, can't read the ledger key, has no user credentials and no
+    network. That probe is
     agentgraph's work (the owner, 10 Dec); until it lands and is re-vendored here, there
     is always a reason. Tests stand in a probe (tests/graph/conftest.py); product code
     never replaces this function (`test_nothing_outside_the_tests_replaces_the_isolation_probe`)."""
@@ -1694,6 +1743,7 @@ class FinisherGate(Gate):
                 + f" | finisher said: {said}"
             )
             _set_artifact(action, OUTCOME, why)
+            self.sign(ctx, "end")  # the run's end marker: routing counts only ended runs
             return action, meta
         if unsure:
             # A plainly inconclusive gate (a check exited 2, e.g. a binding that compared
@@ -1709,6 +1759,7 @@ class FinisherGate(Gate):
                 f" The result is {label_note(gate)}. | finisher said: {said}"
             )
             _set_artifact(action, OUTCOME, why)
+            self.sign(ctx, "end")  # closed, earning nothing, like the NOT_ISOLATED path
             return action, meta
         if undecided:
             # Every check passed, but the gate can't prove it was isolated: no PASS and no
@@ -1722,6 +1773,7 @@ class FinisherGate(Gate):
             )
             action["final"] = why
             _set_artifact(action, OUTCOME, why)
+            self.sign(ctx, "end")  # closed, earning nothing: an inconclusive gate isn't decisive
             return action, meta
         self.registry.record(
             run_id=inp.run_id,
@@ -1739,6 +1791,7 @@ class FinisherGate(Gate):
             f" {str(gate['code_sha'])[:12]}; the result is {label_note(gate)} | {said}"
         )
         _set_artifact(action, OUTCOME, action["final"])
+        self.sign(ctx, "end")
         return action, meta
 
 

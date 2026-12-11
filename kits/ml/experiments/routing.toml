@@ -1,0 +1,40 @@
+# Who plays each role in the experiment graph (read by experiment_graph.routing, a library).
+#
+# Each run's implementer is drawn from the shares below with the run's seed; results
+# never change them. `python -m experiment_graph.routing --runs ... --key ...` proposes
+# a change of shares (an OpenSpec change for a human), from the gates' signed results
+# only, within the bounds under [routing]. It never edits this file.
+# The verifier is the first one below whose vendor differs from the implementer's.
+# `model = "default"` means the CLI's own default model.
+#
+# Don't run the graph with real agent CLIs until upstream's runner-containment fix
+# is vendored (see vendor/graph.json and AGENTS.md, "Orchestrated mode").
+
+[routing]
+allow_same_vendor = false  # true only for single-CLI testing; every run record says so
+exploration_floor = 0.1  # no implementer's share is proposed below this
+min_runs = 20  # counted runs every implementer needs before any shift is proposed
+max_shift = 0.1  # most share one proposal moves
+
+[[implementer]]
+vendor = "anthropic"
+model = "default"
+share = 0.5
+
+[[implementer]]
+vendor = "openai"
+model = "default"
+share = 0.5
+
+[[verifier]]
+vendor = "openai"
+model = "default"
+
+[[verifier]]
+vendor = "google"
+model = "default"
+
+[fixed]
+coordinator = { vendor = "anthropic", model = "default" }
+proposer = { vendor = "anthropic", model = "default" }
+finisher = { vendor = "google", model = "default" }

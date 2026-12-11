@@ -215,6 +215,7 @@ def test_with_graph_installs_the_graph(scratch_repo: Path) -> None:
     assert (scratch_repo / "graph" / "agentgraph" / "core").is_dir()
     assert (scratch_repo / "experiment_graph" / "gates.py").is_file()
     assert (scratch_repo / "vendor" / "graph.json").is_file()
+    assert (scratch_repo / "experiments" / "routing.toml").is_file()
     ignored = (scratch_repo / ".gitignore").read_text(encoding="utf-8").splitlines()
     for line in (".agentgraph-job.json", "data/agentgraph.db*", "data/runs.db*"):
         assert line in ignored, f"{line} missing from .gitignore"

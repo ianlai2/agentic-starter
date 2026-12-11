@@ -68,13 +68,14 @@ class Agent:
     name: str = "scripted"
     unprobed: bool = False  # a test stand-in: no CLI, no permission flags to probe
     runs_agent_code: bool = False
+    model: str = "scripted"
     calls: list[AgentInput] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def run(self, inp: AgentInput, ctx: RunContext) -> RunResult:
         with self.lock:
             self.calls.append(inp)
-        return RunResult(self.fn(inp, ctx), {"vendor": self.vendor, "model": "scripted"})
+        return RunResult(self.fn(inp, ctx), {"vendor": self.vendor, "model": self.model})
 
 
 def coordinator(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
@@ -265,9 +266,14 @@ def run_graph(
     timeout: float = 120,
     protected: tuple[str, ...] = gates.PROTECTED,
     max_calls: int | None = None,
+    scripted: dict[str, Agent] | None = None,
+    key_file: Path | None = None,
+    arm: str = "",
 ) -> Run:
-    scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
-    registry = Registry(tmp / "runs.db")
+    """Run the graph once; `scripted` gives the agents themselves (else one per fn)."""
+    if scripted is None:
+        scripted = {name: Agent(fn, vendor=f"v-{name}") for name, fn in agents.items()}
+    registry = Registry(tmp / "runs.db", key_file=key_file)
     nodes = build(
         lambda agent, permission: scripted[agent],
         repo=project.root,
@@ -276,6 +282,7 @@ def run_graph(
         python=sys.executable,
         protected=protected,
         offline_runners=(Agent,),
+        arm=arm,
         max_calls=max_calls,
     )
     # allow_full: the job node runs the implementer's commit, which agentgraph counts as full.
@@ -1587,3 +1594,27 @@ def test_the_verifier_is_told_to_judge_the_change_only() -> None:
     assert "Whether the gate is isolated is a fact the gate reports" in text, text
     assert "never a reason to fail the change" in text, text
     assert "inconclusive (gate not isolated)" in text and "human gate" in text, text
+
+
+def test_fixture_matches_a_real_graph_run(toy: Project, tmp_path: Path) -> None:
+    """tests/graph/runs_fixture.py writes the rows a real scripted run writes."""
+    from runs_fixture import FakeRun, write_runs
+
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    fields = ("agent", "outcome", "vendor", "model", "gate_result", "verdict")
+
+    def shape(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+        return [tuple(r[f] for f in fields) for r in rows]
+
+    fake_db = tmp_path / "fake.db"
+    # No gate is on agentgraph's isolated list (56005bb), so it records the verifier's
+    # "pass" as "inconclusive (gate not isolated)" and the run waits for the human.
+    real = FakeRun(implementer=("v-implementer", "scripted"), recorded_gate=gates.NOT_ISOLATED)
+    (run_id,) = write_runs(fake_db, [real])
+    with sqlite3.connect(fake_db) as db:
+        db.row_factory = sqlite3.Row
+        q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
+        fake = [dict(r) for r in db.execute(q, (run_id,))]
+    assert shape(fake) == shape(run.records())
+    assert len(Registry(fake_db).rows()) == len(run.registry.rows()) == 1
