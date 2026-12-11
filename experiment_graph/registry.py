@@ -1,7 +1,9 @@
 """The experiment registry, the budget spend and the signed ledger, all in ``runs.db``.
 
-``experiments`` has one row per run that finished with a passing gate; it lives beside
-agentgraph's ``run_records``, so ``reflect`` can join them.
+``experiments`` has one row per run that finished with a passing gate, with the result's
+``label`` (``exploratory`` or ``confirmatory``, steering's item 5a); a row written before
+the column existed reads as exploratory. It lives beside agentgraph's ``run_records``, so
+``reflect`` can join them.
 
 ``spend`` is what each run has spent of its approved budget (calls, gpu_hours). It is
 here, not in the gate's memory, so a restarted orchestrator still sees it.
@@ -56,13 +58,15 @@ from typing import Any
 
 KEY_BYTES = 32
 
+LABELS = ("exploratory", "confirmatory")  # a pass row's result, as the gate labels it
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS experiments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, change TEXT NOT NULL, ts REAL NOT NULL,
   code_sha TEXT NOT NULL, evidence_sha TEXT NOT NULL, evidence_path TEXT NOT NULL,
   metric TEXT NOT NULL, mean_improvement REAL NOT NULL, min_improvement REAL NOT NULL,
-  verdict TEXT NOT NULL);
+  verdict TEXT NOT NULL, label TEXT NOT NULL DEFAULT 'exploratory');
 CREATE TABLE IF NOT EXISTS spend(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, ts REAL NOT NULL);
@@ -198,6 +202,11 @@ class Registry:
         self._unsigned: set[str] = set()  # runs with a stage row that couldn't be signed
         with self._connect() as db:
             db.executescript(SCHEMA)
+            have = {r["name"] for r in db.execute("PRAGMA table_info(experiments)")}
+            if "label" not in have:  # a registry from before labels: its rows are exploratory
+                db.execute(
+                    "ALTER TABLE experiments ADD COLUMN label TEXT NOT NULL DEFAULT 'exploratory'"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -206,10 +215,12 @@ class Registry:
 
     def record(self, **row: Any) -> None:
         cols = ("run_id", "change", "code_sha", "evidence_sha", "evidence_path", "metric",
-                "mean_improvement", "min_improvement", "verdict")  # fmt: skip
+                "mean_improvement", "min_improvement", "verdict", "label")  # fmt: skip
         missing = [c for c in cols if row.get(c) in (None, "")]
         if missing:
             raise ValueError(f"registry row is missing {missing}")
+        if row["label"] not in LABELS:
+            raise ValueError(f"registry row label {row['label']!r} is not one of {LABELS}")
         with self._lock, self._connect() as db:
             marks = ", ".join("?" * len(cols))
             db.execute(

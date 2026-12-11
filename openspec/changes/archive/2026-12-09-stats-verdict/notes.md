@@ -72,6 +72,7 @@
 - Codex PR 5 row 6, the test against the text-only code (the old mistake put back by hand): `AssertionError: ... assert '95accfc3…' not in ('95accfc3…', '95accfc3…')`, the code equal to the text's digest.
 
 - An empty or wordless vendor line, before the fix: `test_a_yes_needs_a_reviewer_from_another_vendor[—]` and `[?]` failed (no problem named it), `test_the_check_fails_without_a_usable_different_vendor_verdict[reviewer_names_no_vendor-names no vendor]` failed, and both `governance.vendor_of` cases failed (`DID NOT RAISE`): `5 failed, 14 passed`.
+- Steering's item 5a, the label in the registry's pass row, before the column: `tests/graph/test_ledger.py::test_a_pass_row_from_before_labels_reads_as_exploratory` failed with `KeyError: 'label'` (the row had no label). Its first form read the label as `r["label"]`, so the mutant "a registry from before labels is opened without the column" failed it by `KeyError`, which the mutant harness rightly refused to count; the test now reads `r.get("label")` and fails by an assertion. The graph test's new assertion on the row's label is proven by the mutant "the registry's pass row calls every pass exploratory".
 
 ## Spec gaps not closed
 
@@ -97,6 +98,8 @@
 - 2026-12-11, finding (a) restacked here: the proposer gate compares `alpha` too, with an unstated alpha read as 0.05 on both sides, because `bind` on this branch compares it after the job; the published `experiment-graph` spec says so, and the refusal test has an `alpha = 0.1` case.
 - 2026-12-11, experiment-graph's proposer brief and joined refusal (task 10.11) restacked here: `alpha` joins both through `COMPARED`, so the proposer is handed the registered alpha (the default 0.05 when unstated) in the block it may copy, and an alpha that differs is one more fix in the one refusal; `test_code_hands_the_proposer_the_registered_terms` checks `alpha = 0.05` in the brief, and the published spec carries the requirement and its three scenarios with alpha.
 - 2026-12-11, experiment-graph's fence instruction, twelve-call rehearsal and test shards restacked here with no conflict: the published experiment-graph spec gets the sentence on publishing the brief's block without its fence and the scenario "A pre-registration published inside its fence", the sentence on spending all 12 calls and the scenario "The run's twelve calls can all be spent"; the Windows test leg was cancelled at 52 min in this branch's mutants (run 48767725175), and its tests now run in the five shards on each system, this branch's added test files in `rest`.
+
+- 2026-12-11, steering's item 5a: the registry's pass row carries the gate's label (`exploratory` or `confirmatory`) in a new `label` column. A registry written before the column gets it when it is opened, and its rows read as exploratory, as a gate artifact without a label does (the conservative reading: an old pass was never shown to be on fresh seeds). `Registry.record` refuses a row without a label or with any other word.
 
 ## Review risks left open (non-blocking, from the review at `8bf432e`)
 

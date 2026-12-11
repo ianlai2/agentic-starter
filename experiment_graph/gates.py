@@ -1979,6 +1979,7 @@ class FinisherGate(Gate):
             mean_improvement=float(gate["mean_improvement"]),
             min_improvement=float(gate["min_improvement"]),
             verdict="pass",
+            label=label_of(gate),  # steering's item 5a: the row says what the pass is
         )
         action["final"] = (
             f"PASS ({label_of(gate)}): {gate.get('judge_output')} at"

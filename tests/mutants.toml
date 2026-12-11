@@ -1142,3 +1142,17 @@ find = """    if not words:
 replace = """    if not words:
         return """""
 test = "tests/test_vendor_graph.py::test_the_check_fails_without_a_usable_different_vendor_verdict"
+
+[[mutant]]
+name = "the registry's pass row calls every pass exploratory (steering's item 5a)"
+file = "experiment_graph/gates.py"
+find = "            label=label_of(gate),  # steering's item 5a: the row says what the pass is"
+replace = "            label=\"exploratory\",  # steering's item 5a: the row says what the pass is"
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result"
+
+[[mutant]]
+name = "a registry from before labels is opened without the column (steering's item 5a)"
+file = "experiment_graph/registry.py"
+find = "            if \"label\" not in have:  # a registry from before labels: its rows are exploratory"
+replace = "            if False:  # a registry from before labels: its rows are exploratory"
+test = "tests/graph/test_ledger.py::test_a_pass_row_from_before_labels_reads_as_exploratory"

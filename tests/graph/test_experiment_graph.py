@@ -1541,6 +1541,9 @@ def test_the_gate_records_seed_freshness_and_labels_the_result(
     assert run.result.startswith(f"PASS ({label})"), run.result
     if label == "exploratory":
         assert "not a confirmed pass" in run.result, run.result
+    # Steering's item 5a: the registry's pass row carries the label too, so a reader of
+    # the registry alone never takes an exploratory pass for a confirmed one.
+    assert [r["label"] for r in run.registry.rows()] == [label], run.registry.rows()
 
 
 @pytest.mark.scenario("A rework round on the same seeds is exploratory")
