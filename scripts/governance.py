@@ -273,6 +273,10 @@ NOT_ISOLATED_LINE = "Ready to merge: no (test gate not isolated)"
 JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
 MATRIX_KEY = re.compile(r"^        ([A-Za-z_][\w-]*):\s*\[([^\]]*)\]\s*(?:#.*)?$")
 REVIEW_FIELDS = ("Implementing vendor", "Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
+# A verdict is one of these, compared whole after trimming spaces and emphasis; "none"
+# says no different-vendor verdict is at this head yet.
+VERDICTS = ("PASS", "FAIL", "none")
+TRIM = " \t*_`"
 # Names that mean one vendor, so "Claude" reviewing "Anthropic"'s work is the same vendor.
 VENDOR_NAMES = {
     "anthropic": "anthropic", "claude": "anthropic",
@@ -283,14 +287,23 @@ VENDOR_NAMES = {
 
 
 def vendor_of(text: str) -> str:
-    """The vendor a Review line names: the first known name in it, else its first word. A
-    line with no word ("", "—") names no vendor and is a ValueError: read as the empty
-    vendor, it was unequal to every implementer's, so it passed as another vendor."""
+    """The one vendor a Review line names, by the known names in VENDOR_NAMES. A line with
+    no word ("", "—") names no vendor; a line whose words name no known vendor ("Pending")
+    or more than one ("OpenAI, reviewing Claude's work") is refused too, each a ValueError:
+    read by its first word, "Pending" was a vendor of its own, unequal to every
+    implementer's, so it passed as another vendor (codex's second round on PR 5, row 5)."""
     words = re.findall(r"[a-z0-9]+", text.lower())
     if not words:
         raise ValueError(f"{text!r} names no vendor: write the vendor's name")
-    known = [VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES]
-    return known[0] if known else words[0]
+    known = sorted({VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES})
+    if not known:
+        raise ValueError(
+            f"{text!r} names no known vendor: write one of {', '.join(sorted(set(VENDOR_NAMES)))}"
+            " (or add the vendor's names to VENDOR_NAMES in scripts/governance.py)"
+        )
+    if len(known) > 1:
+        raise ValueError(f"{text!r} names more than one vendor ({', '.join(known)}): name one")
+    return known[0]
 
 
 def ci_jobs(root: Path) -> list[str]:
@@ -354,7 +367,7 @@ def check_ready_run(
     if not isinstance(run, dict) or not isinstance(jobs, dict):
         return [*problems, f"can't check the run {claim['run']}: fetch it and its jobs"]
     where = f"run {claim['run']}"
-    if not str(run.get("path", "")).endswith(".github/workflows/ci.yml"):
+    if run.get("path") != ".github/workflows/ci.yml":
         problems.append(f"{where} is not the CI workflow (.github/workflows/ci.yml)")
     if run.get("head_sha") != (head or claim["sha"]):
         problems.append(f"{where} ran at {str(run.get('head_sha'))[:12]}, not the head")
@@ -371,8 +384,7 @@ def check_ready_run(
     listed = [j for j in jobs.get("jobs") or [] if isinstance(j, dict)]
     for os_name in TEST_OSES:
         if not any(
-            str(j.get("name", "")).startswith("test")
-            and os_name in str(j.get("name"))
+            re.fullmatch(rf"test \({re.escape(os_name)}(, [\w-]+)?\)", str(j.get("name", "")))
             and j.get("conclusion") == "success"
             for j in listed
         ):
@@ -423,21 +435,33 @@ def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> l
         return ["the PR body needs a `## Review` section (vendor, verdict, head SHA)"]
     values = {name: _field(review, name) for name in REVIEW_FIELDS}
     problems = [f"`## Review` has no value for '{n}'" for n, v in values.items() if not v]
-    if claim is None or problems:
+    if problems:
         return problems
-    if not values["Verdict (PASS/FAIL)"].strip("*_ ").upper().startswith("PASS"):
+    verdict = values["Verdict (PASS/FAIL)"].strip(TRIM)
+    if verdict not in VERDICTS:
+        problems.append(
+            f"`## Review`: the verdict must be {', '.join(VERDICTS[:-1])} or {VERDICTS[-1]}"
+            f" (no verdict at this head yet), written alone, not {verdict!r}"
+        )
+    if claim is None:
+        return problems
+    if verdict != "PASS":
         problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
+    # AGENTS.md's wording for a review by the implementer's own vendor: refused as such,
+    # before its words are read as a vendor's name.
+    same = "same vendor" in values["Reviewing vendor"].lower()
     try:
-        implementer, reviewer = (vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
+        implementer = vendor_of(values[REVIEW_FIELDS[0]])
+        reviewer = implementer if same else vendor_of(values[REVIEW_FIELDS[1]])
     except ValueError as e:
         return [*problems, f"`## Review`: {e}"]
-    if "same vendor" in values["Reviewing vendor"].lower() or implementer == reviewer:
+    if same or implementer == reviewer:
         problems.append(
             "'Ready to merge: yes' needs a review by a different vendor (implementing:"
             f" {implementer or '?'}, reviewing: {reviewer or '?'})"
         )
     want = head or claim["sha"]
-    if not want or want not in values["Head SHA"]:
+    if not want or values["Head SHA"].strip(TRIM) != want:
         problems.append("'Ready to merge: yes' but the reviewed head is not the head")
     return problems
 
@@ -458,7 +482,8 @@ JUDGES_HEADING = "Changes to what judges this PR"
 
 
 def _judging_problems(body: str, changed: list[str]) -> list[str]:
-    named = _section(body, JUDGES_HEADING) or ""
+    # Named whole, in backticks: `ci.yml.old` doesn't name ci.yml.
+    named = set(re.findall(r"`([^`\n]+)`", _section(body, JUDGES_HEADING) or ""))
     return [
         f"the PR changes {path}, which judges this PR: name it under"
         f" `## {JUDGES_HEADING}`, saying what changed and why"
@@ -527,8 +552,7 @@ def check_pr_body(
                 f" is '{NOT_ISOLATED_LINE}', not 'Ready to merge: yes'"
             )
         elif not any(
-            m.group(1).lower() == "no"
-            and m.group(2).strip(" *_").lower().startswith("(test gate not isolated)")
+            m.group(1).lower() == "no" and m.group(2).strip(TRIM) == "(test gate not isolated)"
             for m in READY.finditer(body)
         ):
             problems.append(f"the PR body needs the status line '{NOT_ISOLATED_LINE}'")

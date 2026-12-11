@@ -1001,8 +1001,8 @@ test = "tests/graph/test_live_run.py::test_the_confirmatory_path_is_rehearsed_on
 [[mutant]]
 name = "a restarted registry forgets a stage that failed to sign (steering's remaining item 1)"
 file = "experiment_graph/registry.py"
-find = "            self._persist_unsigned(run_id, event)"
-replace = "            pass"
+find = "            if not self._persist_unsigned(run_id, event):\n"
+replace = "            if False:\n"
 test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart"
 
 [[mutant]]
@@ -1118,11 +1118,11 @@ replace = "        if False:"
 test = "tests/graph/test_gate_inputs.py::test_a_root_module_shadows_a_protected_package_run_with_dash_m"
 
 [[mutant]]
-name = "the filter lint reads only whole words, so -kgraph passes (codex, PR 3 row 4)"
+name = "the pytest-argument check is a deny-list again: only filters it knows are refused (codex second round, row 3)"
 file = "tests/test_tooling.py"
-find = '                if letter in "kmx":'
-replace = '                if letter in "kmx" and len(a) == 2:'
-test = "tests/test_tooling.py::test_every_spelling_of_a_filter_is_seen"
+find = '    return [a for a in args if not any(re.fullmatch(form, a) for form in PYTEST_ALLOWED)]'
+replace = '    return [a for a in args if a.startswith(("-k", "-m", "-x", "--lf", "--co", "--deselect"))]'
+test = "tests/test_tooling.py::test_a_pytest_step_passes_only_listed_arguments"
 
 [[mutant]]
 name = "two names of one vendor pass as different vendors (codex, PR 3 row 7)"
@@ -1236,4 +1236,109 @@ name = "a measured time is read from the wrong column of the log (steering, thre
 file = "tests/shards.py"
 find = "            out[m[\"test\"]] = max(out.get(m[\"test\"], 0.0), took[m[\"name\"]])\n"
 replace = "            out[m[\"test\"]] = min(out.get(m[\"test\"], 0.0), took[m[\"name\"]])\n"
+test = "tests/test_tooling.py::test_the_measured_times_come_from_a_runs_log"
+
+[[mutant]]
+name = "a verdict is read by its first letters (codex, PR 5 second round, row 5)"
+file = "scripts/governance.py"
+find = "    if verdict not in VERDICTS:\n"
+replace = "    if not any(verdict.upper().startswith(v.upper()) for v in VERDICTS):\n"
+test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+
+[[mutant]]
+name = "a vendor line with no known name reads as its first word (codex, PR 5 second round, row 5)"
+file = "scripts/governance.py"
+find = "    if not known:\n        raise ValueError(\n"
+replace = "    if not known:\n        return words[0]\n        raise ValueError(\n"
+test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+
+[[mutant]]
+name = "the reviewed head is found anywhere in its line (codex, PR 5 second round, row 5)"
+file = "scripts/governance.py"
+find = "    if not want or values[\"Head SHA\"].strip(TRIM) != want:\n"
+replace = "    if not want or want not in values[\"Head SHA\"]:\n"
+test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+
+[[mutant]]
+name = "the not-isolated status line is read by its start (codex, PR 5 second round, row 5)"
+file = "scripts/governance.py"
+find = 'm.group(1).lower() == "no" and m.group(2).strip(TRIM) == "(test gate not isolated)"'
+replace = 'm.group(1).lower() == "no" and m.group(2).strip(TRIM).startswith("(test gate not isolated)")'
+test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+
+[[mutant]]
+name = "a judging file counts as named inside a longer name (codex, PR 5 second round, row 5)"
+file = "scripts/governance.py"
+find = "    named = set(re.findall(r\"`([^`\\n]+)`\", _section(body, JUDGES_HEADING) or \"\"))\n"
+replace = "    named = _section(body, JUDGES_HEADING) or \"\"\n"
+test = "tests/test_governance.py::test_a_change_to_what_judges_the_pr_must_be_named"
+
+[[mutant]]
+name = "a test job counts by a name that only contains its system (codex, PR 5 second round, row 5)"
+file = "scripts/governance.py"
+find = 're.fullmatch(rf"test \({re.escape(os_name)}(, [\w-]+)?\)", str(j.get("name", "")))'
+replace = 'os_name in str(j.get("name", ""))'
+test = "tests/test_governance.py::test_a_run_and_its_test_jobs_count_only_by_their_exact_names"
+
+[[mutant]]
+name = "a failed sign nothing could record is kept in memory and the run carries on (codex, PR 5 second round, row 4)"
+file = "experiment_graph/registry.py"
+find = "            if not self._persist_unsigned(run_id, event):\n"
+replace = "            if not self._persist_unsigned(run_id, event) and False:\n"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_sign_that_cant_be_recorded_anywhere_fails_closed"
+
+[[mutant]]
+name = "a run whose failed sign went unrecorded is signed again (codex, PR 5 second round, row 4)"
+file = "experiment_graph/registry.py"
+find = "        if run_id in self._unrecorded:\n"
+replace = "        if run_id in self._unrecorded and False:\n"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_sign_that_cant_be_recorded_anywhere_fails_closed"
+
+[[mutant]]
+name = "a catch counts from a session that died before its end (codex, PR 5 second round, row 2)"
+file = "tests/test_mutants.py"
+find = "    if rows.problem:\n"
+replace = "    if False:\n"
+test = "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_for_nothing"
+
+[[mutant]]
+name = "an unchanged run counts from a session that died before its end (codex, PR 5 second round, row 2)"
+file = "tests/test_mutants.py"
+find = "    if getattr(baseline, \"problem\", \"\"):\n"
+replace = "    if False:\n"
+test = "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_for_nothing"
+
+[[mutant]]
+name = "the probe's record of the session's end is not compared with the exit code (codex, PR 5 second round, row 2)"
+file = "tests/test_mutants.py"
+find = "    elif ends != [done.returncode]:\n"
+replace = "    elif False:\n"
+test = "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_for_nothing"
+
+[[mutant]]
+name = "the vacuity rule passes having read no test files (codex, PR 5 second round, row 7)"
+file = "tests/test_tooling.py"
+find = "    if len(files) < VACUITY_FLOOR_FILES:\n"
+replace = "    if False:\n"
+test = "tests/test_tooling.py::test_the_vacuity_rule_fails_when_it_reads_too_few_tests"
+
+[[mutant]]
+name = "the vacuity rule passes having read too few test functions (codex, PR 5 second round, row 7)"
+file = "tests/test_tooling.py"
+find = "    if tests < VACUITY_FLOOR_TESTS:\n"
+replace = "    if False:\n"
+test = "tests/test_tooling.py::test_the_vacuity_rule_fails_when_it_reads_too_few_tests"
+
+[[mutant]]
+name = "the mutant times leave out a passed set-up and tear-down (codex, PR 5 second round, row 6)"
+file = "tests/conftest.py"
+find = 'r for group in terminalreporter.stats.values() for r in group if hasattr(r, "when")'
+replace = 'r for key in ("passed", "failed", "error") for r in terminalreporter.stats.get(key, [])'
+test = "tests/test_tooling.py::test_a_real_run_reports_each_mutants_set_up_call_and_tear_down"
+
+[[mutant]]
+name = "the dealing reads a mutant's whole time, the harness's set-up included (codex, PR 5 second round, row 6)"
+file = "tests/shards.py"
+find = "float(m.group(2) or m.group(1))"
+replace = "float(m.group(1))"
 test = "tests/test_tooling.py::test_the_measured_times_come_from_a_runs_log"

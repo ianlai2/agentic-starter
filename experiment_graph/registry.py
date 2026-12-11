@@ -87,6 +87,11 @@ class LedgerError(Exception):
     """The ledger or its key can't be trusted; the message names the fix."""
 
 
+class UnrecordedSign(RuntimeError):
+    """A sign failed and neither the registry nor the file beside it could record that:
+    the run can't be closed safely, so it is signed no further in this process."""
+
+
 @dataclass(frozen=True)
 class Signed:
     """One verified ledger row."""
@@ -200,6 +205,7 @@ class Registry:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._unsigned: set[str] = set()  # runs with a stage row that couldn't be signed
+        self._unrecorded: set[str] = set()  # ...and where not even that could be recorded
         with self._connect() as db:
             db.executescript(SCHEMA)
             have = {r["name"] for r in db.execute("PRAGMA table_info(experiments)")}
@@ -231,19 +237,34 @@ class Registry:
     def sign(self, run_id: str, event: str, **detail: Any) -> bool:
         """Append one signed ledger row; True once it is written.
 
-        Without a key it signs nothing. It never raises into a gate: a row that can't be
-        written is a stage with no signed outcome. Once one of a run's rows couldn't be
-        signed, its ``end`` marker is refused too, also by a restarted process (the failed
-        stage is persisted first), so the run never ends and counts neither way: an
-        earlier pass can't stand for a later stage that went unsigned.
+        Without a key it signs nothing. A row that can't be written is a stage with no
+        signed outcome, and returns False. Once one of a run's rows couldn't be signed, its
+        ``end`` marker is refused too, also by a restarted process (the failed stage is
+        persisted first), so the run never ends and counts neither way: an earlier pass
+        can't stand for a later stage that went unsigned. When neither the registry nor the
+        file beside it can record that failure, it raises ``UnrecordedSign`` into the gate,
+        and every later sign of that run in this process raises it too: a restarted process
+        could not know the run must stay open, so it is stopped here (codex's second round
+        on PR 5, row 4).
         """
         if self._key is None or not run_id:
             return False
+        if run_id in self._unrecorded:
+            raise UnrecordedSign(
+                f"run {run_id}: an earlier sign failed and couldn't be recorded, so nothing"
+                " more is signed for it in this process"
+            )
         if event == "end" and self._went_unsigned(run_id):
             return False
         if not self._write(run_id, event, detail):
             self._unsigned.add(run_id)
-            self._persist_unsigned(run_id, event)
+            if not self._persist_unsigned(run_id, event):
+                self._unrecorded.add(run_id)
+                raise UnrecordedSign(
+                    f"run {run_id}: the {event!r} row couldn't be signed, and neither the"
+                    f" registry nor {self._unsigned_file.name} could record that: free the"
+                    " registry (a lock, a full disk, permissions) and start the run again"
+                )
             return False
         return True
 
@@ -251,23 +272,25 @@ class Registry:
     def _unsigned_file(self) -> Path:
         return self.path.with_name(self.path.name + ".unsigned")
 
-    def _persist_unsigned(self, run_id: str, event: str) -> None:
+    def _persist_unsigned(self, run_id: str, event: str) -> bool:
         """Keep, past a restart, that a stage of `run_id` went unsigned: a row in the
-        registry, or, when the database refuses that too, a line in the file beside it."""
+        registry, or, when the database refuses that too, a line in the file beside it.
+        False when neither could be written."""
         try:
             with self._lock, self._connect() as db:
                 db.execute(
                     "INSERT INTO unsigned(run_id, event, ts) VALUES(?, ?, ?)",
                     (run_id, event, time.time()),
                 )
-            return
+            return True
         except sqlite3.Error:
             pass
         try:
             with self._unsigned_file.open("a", encoding="utf-8") as f:
                 f.write(json.dumps({"run_id": run_id, "event": event}) + "\n")
         except OSError:
-            pass  # only this process's memory keeps it (`self._unsigned`)
+            return False
+        return True
 
     def _went_unsigned(self, run_id: str) -> bool:
         """Whether a stage of `run_id` went unsigned, in this process or an earlier one;

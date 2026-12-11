@@ -156,48 +156,22 @@ def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path)
 # system the union must be the whole suite. TEST_SHARD is a shard name or exactly
 # `${{ matrix.shard }}`: any other form is refused, never evaluated.
 SHARD_FROM_MATRIX = "${{ matrix.shard }}"
-NARROWING = ("-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--sw", "-x")
-# Long names of the same filters, and options that run less than the suite (codex, PR 3
-# row 4). pytest refuses abbreviated long options, so these are compared whole.
-NARROWING_LONG = (
-    "--last-failed", "--stepwise", "--stepwise-skip", "--sw-skip", "--exitfirst",
-    "--maxfail", "--co", "--collect-only",
-)  # fmt: skip
-# pytest's short options that take a value: run together with others, the rest is it.
-SHORT_WITH_VALUE = "kmrpcoW"
+# The only arguments a CI pytest step may pass, each a whole-argument pattern with its value
+# form (codex's second round, row 3: an allow-list, not a list of what narrows). Anything
+# else is refused, a path, a filter, `-o`/`--override-ini`, `-p` or an unknown option alike;
+# a new argument needs a form here, with the reason it can't run less than the shard.
+PYTEST_ALLOWED = {
+    r"-r[fEsxXpPaAwN]+": "-r with report letters attached (-rs): what the summary shows",
+    r"--durations=[0-9]+": "--durations=N, value attached: prints the slowest N",
+    r"-q": "-q: quieter output",
+    r"-v": "-v: longer output",
+}
 
 
-def narrowing(args: list[str]) -> list[str]:
-    """The arguments in `args` (pytest's, after the program) that narrow the suite: a
-    path or node id, a long filter, or a short option group holding a filter letter
-    before any value-taking letter (`-kgraph`, `-qx`; `-rsx` is `-r sx`)."""
-    found, skip = [], False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        if not a.startswith("-"):
-            found.append(a)
-        elif a.startswith("--"):
-            name = a.split("=")[0]
-            if name in NARROWING or name in NARROWING_LONG:
-                found.append(a)
-            skip = "=" not in a and name in (
-                "--deselect",
-                "--ignore",
-                "--ignore-glob",
-                "--maxfail",
-                "--durations",
-            )
-        else:
-            for i, letter in enumerate(a[1:]):
-                if letter in "kmx":
-                    found.append(a)
-                    break
-                if letter in SHORT_WITH_VALUE:
-                    skip = i == len(a) - 2  # the value is the next argument
-                    break
-    return found
+def unlisted(args: list[str]) -> list[str]:
+    """The arguments in `args` (pytest's, after the program) that no PYTEST_ALLOWED form
+    matches whole."""
+    return [a for a in args if not any(re.fullmatch(form, a) for form in PYTEST_ALLOWED)]
 
 
 # Each job's limit must be at least MARGIN times its measured minutes (the highest seen per
@@ -290,11 +264,12 @@ def shard_gaps(
             if unknown or not shards:
                 gaps.append(f"job {name}: shards {unknown or shards} aren't in tests/shards.py")
                 continue
-            narrowed = narrowing(argv[1:])
-            if narrowed:
+            if extra := unlisted(argv[1:]):
                 gaps.append(
-                    f"job {name}: its pytest step narrows the suite ({' '.join(narrowed)}); a shard"
-                    " is chosen by TEST_SHARD alone"
+                    f"job {name}: its pytest step passes {' '.join(extra)}, which the allow-list"
+                    " doesn't name (PYTEST_ALLOWED in tests/test_tooling.py:"
+                    f" {'; '.join(PYTEST_ALLOWED.values())}); a shard is chosen by TEST_SHARD"
+                    " alone, so take it out or add its form there with why it runs the whole shard"
                 )
                 continue
             for system in oses if isinstance(oses, list) else []:
@@ -482,12 +457,32 @@ SHARDS_BROKEN = {
     "a-filter-beside-the-shard": (
         "        run: pytest -rs --durations=30  # ",
         "        run: pytest -rs --durations=30 -k graph  # ",
-        "job test: its pytest step narrows the suite (-k graph)",
+        "job test: its pytest step passes -k graph, which the allow-list doesn't name",
     ),
     "a-filter-attached-to-its-flag": (
         "        run: pytest -rs --durations=30  # ",
         "        run: pytest -rs --durations=30 -kgraph  # ",
-        "job test: its pytest step narrows the suite (-kgraph)",
+        "job test: its pytest step passes -kgraph, which the allow-list doesn't name",
+    ),
+    "an-ini-override-that-collects-only": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -o addopts=--collect-only  # ",
+        "job test: its pytest step passes -o addopts=--collect-only, which the allow-list",
+    ),
+    "an-ini-override-by-its-long-name": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 --override-ini=addopts=-x  # ",
+        "job test: its pytest step passes --override-ini=addopts=-x, which the allow-list",
+    ),
+    "an-unknown-long-option": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 --frobnicate  # ",
+        "job test: its pytest step passes --frobnicate, which the allow-list doesn't name",
+    ),
+    "a-plugin-loaded-by-p": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -p myplugin  # ",
+        "job test: its pytest step passes -p myplugin, which the allow-list doesn't name",
     ),
     "the-test-limit-under-twice-its-time": (
         "    timeout-minutes: 55\n",
@@ -502,23 +497,33 @@ SHARDS_BROKEN = {
 }
 
 
-@pytest.mark.scenario("A filter attached to its flag narrows the suite")
-def test_every_spelling_of_a_filter_is_seen() -> None:
-    """Codex, PR 3 row 4 (2026-12-11): the lint compared whole words with its list, so
-    `-kgraph`, pytest's attached form of `-k graph`, passed. Short options are read as
-    pytest reads them (letters run together, a value-taking letter takes the rest, so
-    `-rsx` is `-r sx`), and the long names of the same filters are listed too."""
+@pytest.mark.scenario("A pytest step passes only the arguments the allow-list names")
+def test_a_pytest_step_passes_only_listed_arguments() -> None:
+    """Codex, second round on 661709c..25c8b43, row 3 (the owner's decision, 2026-12-11):
+    the deny-list missed `-o addopts=--collect-only`, `--override-ini`, an unknown long
+    option and a `-p` plugin, any of which can run less than the shard. Every argument of a
+    pytest step must now be one `PYTEST_ALLOWED` names, in its allowed form; anything else
+    is refused, and the message names the forms."""
     for argv in (
-        ["-kgraph"], ["-k", "graph"], ["-mslow"], ["-qx"], ["-x"], ["--exitfirst"],
-        ["--last-failed"], ["--lf"], ["--stepwise"], ["--maxfail=1"], ["--deselect=t.py"],
-        ["--ignore", "t"], ["--co"], ["--collect-only"], ["tests/graph"], ["-q", "t.py::f"],
+        ["-o", "addopts=--collect-only"], ["-oaddopts=-x"], ["--override-ini=addopts=-x"],
+        ["--override-ini", "addopts=-x"], ["-kgraph"], ["-k", "graph"], ["-mslow"], ["-qx"],
+        ["-x"], ["--exitfirst"], ["--last-failed"], ["--lf"], ["--maxfail=1"],
+        ["--deselect=t.py"], ["--co"], ["--frobnicate"], ["--durations-min=1"],
+        ["-p", "myplugin"], ["-pmyplugin"], ["-p", "no:cacheprovider"], ["tests/graph"],
+        ["-q", "t.py::f"], ["--durations", "30"], ["--durations=x"], ["-r"], ["-rk"],
     ):  # fmt: skip
-        assert narrowing(argv), argv
-    for argv in (
-        ["-rs"], ["-rsx"], ["-q"], ["--durations=30"], ["-p", "no:cacheprovider"], ["-vv"],
-        ["-rs", "--durations=30"], ["-W", "error"], ["-Werror::x"],
-    ):  # fmt: skip
-        assert narrowing(argv) == [], argv
+        assert unlisted(argv), argv
+    for argv in (["-rs"], ["-rsx"], ["-rfE"], ["--durations=30"], ["-q"], ["-v"], []):
+        assert unlisted(argv) == [], argv
+    import yaml
+
+    from paths import REPO_ROOT
+
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    steps = [argv for job in jobs.values() for argv, _ in _pytest_steps(job)]
+    assert steps, "ci.yml has no pytest step: this test checks nothing"
+    for argv in steps:
+        assert unlisted(argv[1:]) == [], argv
 
 
 @pytest.mark.parametrize("case", list(SHARDS_BROKEN), ids=list(SHARDS_BROKEN))
@@ -601,8 +606,10 @@ def test_the_long_mutant_runs_come_first_in_their_shard() -> None:
 
 def test_the_measured_times_come_from_a_runs_log() -> None:
     """`python tests/shards.py LOG` reads the lines the mutant shards print (with the
-    runner's timestamps or without), each target's longest mutant; a mutant it doesn't
-    time is left out, and a line that isn't a time is skipped."""
+    runner's timestamps or without), each target's longest mutant call (a line with a call
+    column gives the call, not the whole, which for a shard's first mutant includes the
+    harness's set-up); a mutant it doesn't time is left out, and a line that isn't a time
+    is skipped."""
     from shards import seconds_from_log
 
     mutants = [
@@ -616,9 +623,10 @@ def test_the_measured_times_come_from_a_runs_log() -> None:
         "2026-12-11T22:49:33.9054557Z    9.5 s  b (x)\n"
         "   2.0 s  a\n"
         "  12.0 s  c\n"
+        "2026-12-12T01:00:00.0000000Z  700.0 s  call    4.0 s  d\n"
         "collected 3 items\n"
     )
-    assert seconds_from_log(log, mutants) == {"t::one": 9.5, "t::two": 12.0}
+    assert seconds_from_log(log, mutants) == {"t::one": 9.5, "t::two": 12.0, "t::three": 4.0}
 
 
 def test_an_unknown_shard_is_refused() -> None:
@@ -1111,19 +1119,57 @@ def vacuous_paths(source: str, path: str = "<test>") -> list[str]:
     return sorted(set(found))
 
 
+# What the vacuity rule must read to count as having checked the suite: the test files and
+# test functions under tests/ at the commit that set them (40 and 619), rounded down. Lower
+# them only when tests are removed on purpose.
+VACUITY_FLOOR_FILES = 40
+VACUITY_FLOOR_TESTS = 600
+
+
+def vacuity_problems(root: Path) -> list[str]:
+    """What `vacuous_paths` finds in every `test_*.py` under `root`/tests, and, when it read
+    fewer test files or test functions than the floors, that too (a rule that read nothing
+    checked nothing)."""
+    found: list[str] = []
+    files = sorted((root / "tests").rglob("test_*.py"))
+    tests = 0
+    for p in files:
+        rel = p.relative_to(root).as_posix()
+        source = p.read_text(encoding="utf-8")
+        found += vacuous_paths(source, rel)
+        tests += sum(
+            isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name.startswith("test_")
+            for f in ast.walk(ast.parse(source))
+        )
+    if len(files) < VACUITY_FLOOR_FILES:
+        found.append(f"read {len(files)} test files, fewer than {VACUITY_FLOOR_FILES}")
+    if tests < VACUITY_FLOOR_TESTS:
+        found.append(f"read {tests} test functions, fewer than {VACUITY_FLOOR_TESTS}")
+    return found
+
+
 def test_no_test_can_pass_by_checking_nothing() -> None:
     """Codex, PR 4 row 8 and PR 3 row 6 (2026-12-11): a wording test that searched the
     source, found nothing and passed; a symlink test that returned when it couldn't make
     the symlink. Every test under tests/ checks something on every path it can end by
     (`vacuous_paths` says what it can't see)."""
-    found: list[str] = []
-    for p in sorted((REPO_ROOT / "tests").rglob("test_*.py")):
-        rel = p.relative_to(REPO_ROOT).as_posix()
-        found += vacuous_paths(p.read_text(encoding="utf-8"), rel)
+    found = vacuity_problems(REPO_ROOT)
     assert not found, (
         "these tests can pass without checking anything; assert what they search is"
         " non-empty, or fail instead of returning:\n" + "\n".join(found)
     )
+
+
+def test_the_vacuity_rule_fails_when_it_reads_too_few_tests(tmp_path: Path) -> None:
+    """Codex's second round on PR 5, row 7: the rule passed when it scanned no files (a
+    moved `tests/`, a changed pattern), checking nothing itself. It names the files and
+    tests it read against floors, and an empty or thin tree is a problem, not a pass."""
+    (tmp_path / "tests").mkdir()
+    empty = vacuity_problems(tmp_path)
+    assert any("test files" in p and "fewer than" in p for p in empty), empty
+    (tmp_path / "tests" / "test_one.py").write_text("def test_a():\n    assert 1\n")
+    thin = vacuity_problems(tmp_path)
+    assert any("test functions" in p and "fewer than" in p for p in thin), thin
 
 
 VACUOUS_WORDING = """
@@ -1197,20 +1243,68 @@ def test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest() -> Non
     ]  # fmt: skip
     assert mutant_times(reports) == [
         "slowest mutant: b (12.2 s); 2 mutants, 15.8 s in all",
-        "  12.2 s  b",
-        "   3.5 s  a",
+        "  12.2 s  call   12.2 s  b",
+        "   3.5 s  call    2.0 s  a",
     ]
     assert mutant_times([other]) == []
-    # By path: `import conftest` names whichever conftest a run imported first (tests/kit's
-    # in a whole shard), so the hook is read from this folder's file.
-    tree = ast.parse((Path(__file__).parent / "conftest.py").read_text(encoding="utf-8"))
-    hooks = [
-        n for n in tree.body
-        if isinstance(n, ast.FunctionDef) and n.name == "pytest_terminal_summary"
-    ]  # fmt: skip
-    assert len(hooks) == 1, "tests/conftest.py defines no pytest_terminal_summary"
-    summary = ast.unparse(hooks[0])
-    assert "mutant_times(" in summary and "write_line" in summary, summary
+
+
+TIMED_RUN_CONFTEST = """
+import importlib.util
+import sys
+
+import pytest
+
+TESTS = {tests!r}
+sys.path.insert(0, TESTS)
+spec = importlib.util.spec_from_file_location("repo_conftest", TESTS + "/conftest.py")
+repo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repo)
+pytest_terminal_summary = repo.pytest_terminal_summary  # the hook CI runs, unchanged
+
+SECONDS = {{"a": {{"setup": 1.0, "call": 2.0, "teardown": 0.5}}, "b": {{"call": 12.0}}}}
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    rep.duration = SECONDS[item.callspec.params["mutant"]].get(rep.when, 0.0)
+"""
+TIMED_RUN_TESTS = """
+import pytest
+
+
+@pytest.fixture
+def prepared():
+    yield
+
+
+@pytest.mark.parametrize("mutant", ["a", "b"])
+def test_mutant_is_caught(prepared, mutant):
+    assert mutant
+"""
+
+
+def test_a_real_run_reports_each_mutants_set_up_call_and_tear_down(tmp_path: Path) -> None:
+    """Codex's second round on PR 5, row 6: the hook read pytest's "passed", "failed" and
+    "error" reports, and pytest files a passed set-up or tear-down under none of them, so a
+    mutant's time was its call alone (the harness's 650 s baseline, a set-up, never showed).
+    A real pytest run, through tests/conftest.py's own hook, with each phase's duration set
+    by a hook instead of a clock: mutant a's line is its three phases added up."""
+    (tmp_path / "tests").mkdir()
+    tests = str(Path(__file__).parent)
+    (tmp_path / "conftest.py").write_text(TIMED_RUN_CONFTEST.format(tests=tests))
+    (tmp_path / "tests" / "test_mutants.py").write_text(TIMED_RUN_TESTS)
+    env = {k: v for k, v in os.environ.items() if k not in ("TEST_SHARD", "PYTEST_ADDOPTS")}
+    res = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "tests/test_mutants.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    assert res.returncode == 0, res.stdout[-2000:]
+    lines = res.stdout.splitlines()
+    assert "slowest mutant: b (12.0 s); 2 mutants, 15.5 s in all" in lines, res.stdout[-1500:]
+    assert "   3.5 s  call    2.0 s  a" in lines, res.stdout[-1500:]
 
 
 CONFIRMED = "openspec/changes/archive/2026-12-09-graph-foundation/notes.md"

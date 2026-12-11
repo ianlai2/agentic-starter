@@ -13,8 +13,13 @@ A mutant counts as caught only when (codex, PRs 3 and 4, 2026-12-11):
   `expect` (only where the test's claim is that the exception never happens: its name says
   "never raises" or "without raising", and the type is neither broad nor a loading error),
   never by an import, name or syntax error raised in the test (`mutant_probe`).
+- and the pytest session ended normally (exit status 0 or 1, and the status the probe's
+  session-end hook recorded is the process's), so a crash or kill is no catch (codex,
+  second round, row 2).
 It can't see a mutant that removes a name another module imports, when only a child
-process imports it.
+process imports it. Stated limit (codex, second round, row 1, kept by the owner's decision):
+the probe sees how the parent test failed, not why a child process it started exited, so a
+target that asserts on a child's exit code counts the child's failure whatever its cause.
 """
 
 from __future__ import annotations
@@ -125,6 +130,11 @@ def broken(name: str, before: str, after: str) -> str:
 
 def caught(copy: Path, mutant: dict[str, Any], baseline: list[dict[str, Any]]) -> str:
     """'' when `mutant` counts as caught in `copy`; otherwise why not."""
+    if getattr(baseline, "problem", ""):
+        return (
+            f"the unchanged run didn't end normally ({baseline.problem}), so"  # type: ignore[attr-defined]
+            " nothing it reports counts: fix the copy or the test, not the mutant"
+        )
     unchanged = [r for r in baseline if _matches(r["nodeid"], mutant["test"])]
     bad = [r["nodeid"] for r in unchanged if r["outcome"] != "passed"]
     if not unchanged or bad:
@@ -148,10 +158,23 @@ def caught(copy: Path, mutant: dict[str, Any], baseline: list[dict[str, Any]]) -
         rows = _probe(copy, [mutant["test"]], copy.parent / "mutant.jsonl", timeout=600)
     finally:
         target.write_text(original, encoding="utf-8")
+    if rows.problem:
+        return f"the run with the mistake didn't end normally ({rows.problem}): a crash is no catch"
     return judge(rows, mutant["test"], mutant.get("expect", ()))
 
 
-def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> list[dict[str, Any]]:
+class Probe(list[dict[str, Any]]):
+    """The probe's rows from one pytest run; `problem` says why they can't count ('' when the
+    session ended normally: exit 0 or 1, and the probe's record of the session's end says
+    the same)."""
+
+    problem = ""
+
+
+NORMAL = (0, 1)  # all passed; some failed. Interrupted, internal error, usage: not normal.
+
+
+def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
     out.unlink(missing_ok=True)
     # No bytecode: a mutant of the same size written in the same second as the last run
     # would load the stale .pyc, the code without the mistake (seen in the harness test).
@@ -160,12 +183,22 @@ def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> list[dict[s
         p for p in (str(copy / "tests"), env.get("PYTHONPATH", "")) if p
     )
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "mutant_probe"]
-    subprocess.run(
+    done = subprocess.run(
         [*cmd, *tests], cwd=copy, env=env, capture_output=True, text=True, timeout=timeout
     )
-    if not out.exists():
-        return []
-    return [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines() if x]
+    lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+    found = [json.loads(x) for x in lines if x]
+    rows = Probe(r for r in found if "session" not in r)
+    ends = [r["session"] for r in found if "session" in r]
+    if done.returncode not in NORMAL:
+        rows.problem = f"pytest exited {done.returncode}"
+    elif ends != [done.returncode]:
+        rows.problem = (
+            f"pytest exited {done.returncode} without finishing its session"
+            if not ends
+            else f"pytest exited {done.returncode}, but its session ended {ends}"
+        )
+    return rows
 
 
 @pytest.fixture(scope="session")
@@ -381,6 +414,64 @@ FIXTURE_MUTANTS = {
     ),
     "its test fails by the code raising": ("return a + b", "return a + int('b')", "test_add"),
 }
+
+
+ENDS_EARLY = """
+import os
+
+import pytest
+
+import calc
+
+
+@pytest.fixture
+def ends_early():
+    yield
+    if calc.VALUE != 1:
+        os._exit(1)  # after the failure is reported: pytest never finishes its session
+
+
+def test_value(ends_early):
+    assert calc.VALUE == 1, "the value changed"
+
+
+def test_ok():
+    assert True
+
+
+def test_killed():
+    os._exit(0)
+"""
+
+
+@pytest.mark.scenario("A session that did not end normally counts for nothing")
+def test_a_session_that_did_not_end_normally_counts_for_nothing(tmp_path: Path) -> None:
+    """Codex's second round on PR 5, row 2: the harness read the probe's rows whatever
+    became of the pytest that wrote them, so an unchanged run or a catch could count from
+    a session that died before it finished. A report counts only from a session that
+    ended normally (exit 0 or 1, with the probe's record of its own end, at the same
+    status); otherwise the mutant is not caught, and the reason says so."""
+    (tmp_path / "tests").mkdir()
+    shutil.copy(ROOT / "tests" / "mutant_probe.py", tmp_path / "tests" / "mutant_probe.py")
+    (tmp_path / "calc.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_ends.py").write_text(ENDS_EARLY, encoding="utf-8")
+    t = "tests/test_ends.py::"
+    mutant = {"name": "m", "file": "calc.py", "find": "VALUE = 1", "replace": "VALUE = 2"}
+    # The catch: test_value fails by its assertion, then its fixture ends the process.
+    targets = [t + "test_value"]
+    baseline = _probe(tmp_path, targets, tmp_path / "baseline.jsonl", timeout=120)
+    assert [r["outcome"] for r in baseline] == ["passed"], baseline
+    (tmp_path / "calc.py").write_text("VALUE = 2\n", encoding="utf-8")
+    rows = _probe(tmp_path, targets, tmp_path / "m.jsonl", timeout=120)
+    (tmp_path / "calc.py").write_text("VALUE = 1\n", encoding="utf-8")
+    assert judge(rows, t + "test_value") == "", "the row alone looks like a catch"
+    why = caught(tmp_path, {**mutant, "test": t + "test_value"}, baseline)
+    assert "didn't end normally" in why, why
+    # The unchanged run: test_ok passes, then test_killed ends the process.
+    unchanged = _probe(tmp_path, [t + "test_ok", t + "test_killed"], tmp_path / "u.jsonl",
+                       timeout=120)  # fmt: skip
+    why = caught(tmp_path, {**mutant, "test": t + "test_ok"}, unchanged)
+    assert "didn't end normally" in why, why
 
 
 def test_the_harness_counts_only_real_catches(tmp_path: Path) -> None:

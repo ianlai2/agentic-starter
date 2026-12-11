@@ -42,3 +42,13 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[Any]) -> 
     if out and (rep.when == "call" or rep.failed or rep.skipped):
         with open(out, "a", encoding="utf-8") as f:
             f.write(json.dumps(_record(rep, call)) + "\n")
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """The session's own end, as its last line: the harness counts the rows above only when
+    this line is there and says what the process's exit code says (codex's second round on
+    PR 5, row 2: a run that died before its end was read as if it had finished)."""
+    out = os.environ.get("MUTANT_PROBE", "")
+    if out:
+        with open(out, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"session": int(exitstatus)}) + "\n")

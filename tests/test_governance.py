@@ -375,9 +375,7 @@ def test_a_job_is_green_only_when_every_step_ran_green(steps: object, expected: 
 
 
 def test_ready_to_merge_no_needs_no_run() -> None:
-    assert (
-        g.check_pr_body(_ready("Ready to merge: no (test gate not isolated); codex failed")) == []
-    )
+    assert g.check_pr_body(_ready("Ready to merge: no (test gate not isolated)")) == []
     assert g.ready_claim(_ready("Ready to merge: no")) is None
 
 
@@ -606,6 +604,56 @@ def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
     ]  # fmt: skip
 
 
+@pytest.mark.scenario("A verdict, vendor, head or status counts only when exact")
+@pytest.mark.parametrize(
+    ("review", "status", "expected"),
+    [
+        (PASSED.replace(": PASS", ": PASSING REVIEW, NOT APPROVED"), "yes", "verdict must be"),
+        (PASSED.replace(": PASS", ": pass?"), "yes", "verdict must be"),
+        (REVIEW.replace(": FAIL", ": PASSING REVIEW, NOT APPROVED"), "no", "verdict must be"),
+        (PASSED.replace("OpenAI (codex)", "Pending"), "yes", "names no known vendor"),
+        (PASSED.replace("OpenAI (codex)", "OpenAI (codex), reviewing Claude's work"), "yes",
+         "names more than one vendor"),
+        (PASSED.replace("`" + "c" * 40 + "`", "not `" + "c" * 40 + "`"), "yes",
+         "reviewed head is not the head"),
+        (REVIEW, "Ready to merge: no (test gate not isolated), but ready in spirit",
+         "needs the status line"),
+    ],
+    ids=["passing-review", "pass-question", "passing-not-ready", "unknown-vendor",
+         "two-vendors", "head-in-a-sentence", "status-with-more"],
+)  # fmt: skip
+def test_a_verdict_vendor_head_or_status_counts_only_when_exact(
+    review: str, status: str, expected: str
+) -> None:
+    """Codex's second round on PR 5, row 5: the verdict was read by its first letters, so
+    "PASSING REVIEW, NOT APPROVED" was a pass. A verdict is one of PASS, FAIL or none,
+    compared whole after trimming; a vendor line names exactly one known vendor; the head
+    is the head's full SHA alone; the status line is the not-isolated one, whole."""
+    if status == "yes":
+        body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+        problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
+    else:
+        line = NOT_READY if status == "no" else status
+        problems = g.check_pr_body(_ready(line, review))
+    assert any(expected in p for p in problems), problems
+    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(good, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+
+
+def test_a_run_and_its_test_jobs_count_only_by_their_exact_names() -> None:
+    """The same sweep: a run counts as CI's only at the workflow's own path, and a test
+    job only by its whole name, `test (<system>)` or `test (<system>, <shard>)`."""
+    claim = {"sha": HEAD, "run": 123}
+    path = g.check_ready_run(claim, HEAD, _run_json(path="x/.github/workflows/ci.yml"),
+                             _jobs(), required=[])  # fmt: skip
+    assert any("is not the CI workflow" in p for p in path), path
+    listed: list[dict[str, object]] = _jobs()["jobs"]  # type: ignore[assignment]
+    renamed = {"jobs": [{**j, "name": "a" + str(j["name"])} for j in listed]}
+    jobs = g.check_ready_run(claim, HEAD, _run_json(), renamed, required=[])
+    assert any("no green test job on windows-latest" in p for p in jobs), jobs
+    assert g.check_ready_run(claim, HEAD, _run_json(), _jobs(), required=[]) == []
+
+
 JUDGES = "## Changes to what judges this PR"
 
 
@@ -633,6 +681,10 @@ def test_a_change_to_what_judges_the_pr_must_be_named(path: str) -> None:
     elsewhere = body.replace("## Retro", f"## Retro\n\nWe touched `{path}`.", 1)
     assert [p for p in g.check_pr_body(elsewhere, changed=[path]) if path in p], (
         "a mention outside the heading doesn't count"
+    )
+    longer = body + f"\n{JUDGES}\n\n- `{path}.old`: a file whose name starts with it.\n"
+    assert [p for p in g.check_pr_body(longer, changed=[path]) if path in p], (
+        "a longer name that contains it doesn't count: the path is named whole, in backticks"
     )
 
 

@@ -91,13 +91,21 @@ def select(items: list[Any], shard: str) -> list[Any]:
     return [i for i in items if shard_of(i) == shard]
 
 
-TIME_LINE = re.compile(r"^(?:\S+Z )?\s*([0-9.]+) s  (.+)$")
+# A line of `mutant_times`: its whole time, its call's, its name. Lines from before the
+# call column (their time was the call's alone) are read the same way.
+TIME_LINE = re.compile(r"^(?:\S+Z )?\s*([0-9.]+) s  (?:call\s+([0-9.]+) s  )?(.+)$")
 
 
 def seconds_from_log(log: str, mutants: list[dict[str, Any]]) -> dict[str, float]:
-    """Each target test's longest mutant time in `log` (the lines `mutant_times` prints,
-    with or without the runner's timestamps); a mutant the log doesn't time is left out."""
-    took = {m.group(2): float(m.group(1)) for m in map(TIME_LINE.match, log.splitlines()) if m}
+    """Each target test's longest mutant call in `log` (the lines `mutant_times` prints,
+    with or without the runner's timestamps); a mutant the log doesn't time is left out.
+    The call, not the whole time: the shard's first mutant also carries the baseline's
+    set-up, one run of every target, which `deal` counts per group already."""
+    took = {
+        m.group(3): float(m.group(2) or m.group(1))
+        for m in map(TIME_LINE.match, log.splitlines())
+        if m
+    }
     out: dict[str, float] = {}
     for m in mutants:
         if m["name"] in took:
@@ -110,22 +118,27 @@ MUTANT_TEST = "tests/test_mutants.py::test_mutant_is_caught["
 
 def mutant_times(reports: list[Any]) -> list[str]:
     """Each mutant's time in a run, slowest first, from pytest's own reports (set-up, call
-    and tear-down added up), and a first line naming the slowest (steering's item 2c): the
-    mutant shards are the longest jobs, so their output says where the time goes. No mutant
-    ran: no lines."""
+    and tear-down added up, then the call's alone), and a first line naming the slowest
+    (steering's item 2c): the mutant shards are the longest jobs, so their output says where
+    the time goes. A shard's first mutant also carries the harness's set-up (its copy and
+    baseline). No mutant ran: no lines."""
     took: dict[str, float] = {}
+    calls: dict[str, float] = {}
     for r in reports:
         node = str(getattr(r, "nodeid", ""))
         if node.startswith(MUTANT_TEST) and node.endswith("]"):
             name = node[len(MUTANT_TEST) : -1]
-            took[name] = took.get(name, 0.0) + float(getattr(r, "duration", 0.0) or 0.0)
+            seconds = float(getattr(r, "duration", 0.0) or 0.0)
+            took[name] = took.get(name, 0.0) + seconds
+            if getattr(r, "when", "") == "call":
+                calls[name] = calls.get(name, 0.0) + seconds
     if not took:
         return []
     order = sorted(took.items(), key=lambda kv: -kv[1])
     name, most = order[0]
     total = sum(took.values())
     head = f"slowest mutant: {name} ({most:.1f} s); {len(took)} mutants, {total:.1f} s in all"
-    return [head, *(f"{s:6.1f} s  {n}" for n, s in order)]
+    return [head, *(f"{s:6.1f} s  call {calls.get(n, 0.0):6.1f} s  {n}" for n, s in order)]
 
 
 if __name__ == "__main__":  # python tests/shards.py LOG [LOG ...] (a run's mutant shard logs)

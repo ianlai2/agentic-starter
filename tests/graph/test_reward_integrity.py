@@ -213,6 +213,49 @@ def test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart(
     assert again.sign(other, "end") is True  # only the run with the unsigned stage
 
 
+@pytest.mark.scenario("A failed sign that can't be recorded anywhere fails closed")
+def test_a_failed_sign_that_cant_be_recorded_anywhere_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex's second round on PR 5, row 4: when neither the database nor the file beside
+    it could record a failed sign, the failure was kept in this process's memory only and
+    the run carried on. Now the error surfaces (`UnrecordedSign`, naming the run), and
+    nothing more is signed for that run in this process, its end marker included; other
+    runs sign as before. A restarted process can't know of it: the spec says so."""
+    from experiment_graph.registry import Registry, UnrecordedSign
+
+    db = tmp_path / "runs.db"
+    run_id, other = write_planned(
+        db, [FakeRun(implementer=("A", "a1"), gate="pass", ended=False)] * 2
+    )
+    reg = Registry(db, key_file=key_file(tmp_path))
+    (tmp_path / "runs.db.unsigned").mkdir()  # the file beside it can't be written either
+    real = sqlite3.connect
+
+    def locked(*args: object, **kwargs: object) -> sqlite3.Connection:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sqlite3, "connect", locked)
+    with pytest.raises(UnrecordedSign, match=run_id):
+        reg.sign(run_id, "job", result="fail", reason="rework broke it")
+    monkeypatch.setattr(sqlite3, "connect", real)
+    (tmp_path / "runs.db.unsigned").rmdir()  # both are writable again; the run stays stopped
+
+    def rows(run: str) -> int:
+        with real(db) as con:
+            return int(
+                con.execute("SELECT COUNT(*) FROM ledger WHERE run_id = ?", (run,)).fetchone()[0]
+            )
+
+    before = rows(run_id)
+    for event, detail in (("job", {"result": "pass"}), ("end", {})):
+        with pytest.raises(UnrecordedSign, match=run_id):
+            reg.sign(run_id, event, **detail)
+    assert rows(run_id) == before, "a run whose failure went unrecorded was signed again"
+    assert routing.rewards(db, key_file(tmp_path)) == {}  # it never ends, so counts neither way
+    assert reg.sign(other, "end") is True  # only that run
+
+
 def test_a_run_without_a_signed_plan_earns_nothing(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass")])

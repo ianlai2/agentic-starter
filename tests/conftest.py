@@ -48,9 +48,9 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
     """Each mutant's time and the slowest, in the output CI keeps (steering's item 2c)."""
     from shards import mutant_times
 
-    reports = [
-        r for key in ("passed", "failed", "error") for r in terminalreporter.stats.get(key, [])
-    ]
+    # Every group pytest keeps: a passed set-up or tear-down is filed under "", none of
+    # "passed", "failed" or "error" (codex's second round on PR 5, row 6).
+    reports = [r for group in terminalreporter.stats.values() for r in group if hasattr(r, "when")]
     lines = mutant_times(reports)
     if lines:
         terminalreporter.write_sep("-", "mutant times")
