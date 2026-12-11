@@ -475,6 +475,8 @@ def test_the_right_code_from_another_agent_approves_nothing(tmp_path: Path) -> N
     said = [f"approve {found.group(1)}"]
     assert gates.APPROVAL not in _proposer_step(gate, "run-a", board, said, sender="coordinator")
     assert gates.APPROVAL in _proposer_step(gate, "run-a", board, said)
+
+
 def test_the_committed_alpha_must_agree_with_the_approved_one(tmp_path: Path) -> None:
     """Alpha is pre-registered like the bar: the gate and the project's judge must test at
     the same level. A file that states none means the default, 0.05."""
