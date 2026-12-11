@@ -158,17 +158,17 @@ NARROWING = ("-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--s
 # Each job's limit must be at least MARGIN times its measured minutes (the highest seen per
 # system), so growth shows as this rule failing, not as a cancelled run. Runs 48762984735
 # (PR 3 at 51e6481), 48767720915 and 48767725175 (PRs 4 and 5): changes 0.0, openspec 0.2,
-# lint 0.7, graph 10.5. The test job's shards are estimated from run 48767725175's Windows
-# log per file (the slowest shard, `graph`: test_experiment_graph.py, 14.5 min) plus 1.5 min
-# of setup, and Linux at 0.6 of Windows (29.6 against 50.4 min for the whole suite); the first
-# sharded run's times replace them.
+# lint 0.7, graph 10.5. The test job's shards, from the first sharded runs 48781300640,
+# 48783284709 and 48785210651 (PRs 3, 4 and 5 at d77382e, dad79a2 and e81f303): the slowest
+# shard on Linux took 9.2 min (graph, PR 3), on Windows 16.5 (graph, PR 5). Update a value
+# when a run takes longer.
 MARGIN = 2
 MEASURED: dict[str, float | dict[str, float]] = {
     "changes": 0.1,
     "openspec": 0.2,
     "lint": 0.7,
     "graph": 10.5,
-    "test": {"ubuntu-latest": 10.0, "windows-latest": 16.0},
+    "test": {"ubuntu-latest": 9.2, "windows-latest": 16.5},
 }
 
 
@@ -442,8 +442,8 @@ SHARDS_BROKEN = {
     ),
     "the-test-limit-under-twice-its-time": (
         "    timeout-minutes: 35\n",
-        "    timeout-minutes: 20\n",
-        "job test on windows-latest: timeout 20 min is under 2x its measured 16.0 min",
+        "    timeout-minutes: 32\n",
+        "job test on windows-latest: timeout 32 min is under 2x its measured 16.5 min",
     ),
     "the-graph-limit-under-twice-its-time": (
         "    timeout-minutes: 22\n",

@@ -145,9 +145,10 @@ jobs:
         shard: [graph, live, rest, mutants-1, mutants-2]
     runs-on: ${{ matrix.os }}
     # Run whole, windows-latest took 50 min 43 s of 52 (run 48762984735), then ran into the 52 on
-    # PRs 4 and 5 (runs 48767720915, 48767725175). Each shard is estimated at 16 min at most
-    # on Windows (tests/test_tooling.py's MEASURED); the limit is twice that, and the rule
-    # there fails when a limit is under twice the measured time.
+    # PRs 4 and 5 (runs 48767720915, 48767725175). In shards, the slowest took 16.5 min on
+    # Windows and 9.2 on Linux (runs 48781300640, 48783284709, 48785210651); the limit is
+    # twice the slowest, rounded up, and tests/test_tooling.py fails when a limit is under
+    # twice the measured time (MEASURED).
     timeout-minutes: 35
     defaults:
       run:
