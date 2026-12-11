@@ -1301,6 +1301,7 @@ class VerifierGate(Gate):
         gate["bound_to_base"] = state(r.returncode, r.timed_out)  # bind exits 2: inconclusive
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         gate.update(judge(checkout, evidence, prereg))
+        gate.update(seed_label(self.repo, base, prereg))
         parts = ("checkout", "check_evidence", "bound_to_base", "judge")
         gate["result"] = overall([gate[k] for k in parts])
         gate["isolation"] = isolation_problems(self.repo)
@@ -1405,6 +1406,58 @@ def judge(checkout: Path, record: dict[str, Any], prereg: Preregistration) -> di
     }
 
 
+LABELS = ("exploratory", "confirmatory")
+
+
+def seed_label(repo: Path, base: str, prereg: Preregistration) -> dict[str, Any]:
+    """The seeds the project marks as used at the approved base (`used_seeds`, read like
+    the threshold, with `git show`), which of the run's seeds are fresh, and the result's
+    label: confirmatory only for a `confirmatory = true` pre-registration whose every seed
+    is fresh, exploratory otherwise. With no `used_seeds` list every seed counts as used;
+    a list the gate can't read makes the result exploratory, never confirmatory."""
+    try:
+        reg = registered_terms(repo, base)
+    except ValueError as e:
+        return {
+            "label": "exploratory",
+            "used_seeds": None,
+            "fresh_seeds": [],
+            "label_why": f"{SETTINGS} at the base can't be read: {e}",
+        }
+    used = None if reg.used_seeds is None else list(reg.used_seeds)
+    marked = set(prereg.seeds) if used is None else set(used)
+    fresh = sorted(s for s in set(prereg.seeds) if s not in marked)
+    confirmed = prereg.confirmatory and len(fresh) == len(set(prereg.seeds))
+    why = (
+        "a confirmatory pre-registration whose every seed is fresh"
+        if confirmed
+        else "not pre-registered as confirmatory"
+        if not prereg.confirmatory
+        else f"seeds {sorted(set(prereg.seeds) - set(fresh))} were run before"
+    )
+    return {
+        "label": "confirmatory" if confirmed else "exploratory",
+        "used_seeds": used,
+        "fresh_seeds": fresh,
+        "label_why": why,
+    }
+
+
+def label_of(gate: dict[str, Any]) -> str:
+    """The gate's label; one it doesn't carry, or can't be read, is exploratory."""
+    label = gate.get("label")
+    return label if label in LABELS else "exploratory"
+
+
+def label_note(gate: dict[str, Any]) -> str:
+    """The label as the finisher's outcome states it: an exploratory result is never a
+    confirmed pass."""
+    if label_of(gate) == "confirmatory":
+        return f"confirmatory ({gate.get('label_why')})"
+    why = gate.get("label_why") or "no label recorded"
+    return f"exploratory, so not a confirmed pass ({why})"
+
+
 class FinisherGate(Gate):
     """Finishes every run; PASS only with a passing gate for the handed-off code (G5)."""
 
@@ -1435,7 +1488,12 @@ class FinisherGate(Gate):
             # Upstream accepts `final` only after a passing verdict: a failed run ends
             # without one, stalled for a human, with the finisher's FAIL as `outcome`.
             action["final"] = ""
-            why = "FAIL: " + "; ".join(problems + reasons) + f" | finisher said: {said}"
+            why = (
+                "FAIL: "
+                + "; ".join(problems + reasons)
+                + (f"; the result is {label_note(gate)}" if gate else "")
+                + f" | finisher said: {said}"
+            )
             _set_artifact(action, OUTCOME, why)
             return action, meta
         if unsure:
@@ -1449,7 +1507,7 @@ class FinisherGate(Gate):
                 f"INCONCLUSIVE: the gate's checks were inconclusive at"
                 f" {str(gate.get('code_sha'))[:12]} ({', '.join(checks) or 'no check named'});"
                 f" the run ends {end_state('inconclusive', None)}, for a human to decide."
-                f" | finisher said: {said}"
+                f" The result is {label_note(gate)}. | finisher said: {said}"
             )
             _set_artifact(action, OUTCOME, why)
             return action, meta
@@ -1461,7 +1519,7 @@ class FinisherGate(Gate):
                 f"INCONCLUSIVE (gate not isolated): every check passed at"
                 f" {str(gate.get('code_sha'))[:12]}, but {'; '.join(gate.get('isolation') or [])};"
                 f" {end_state(NOT_ISOLATED, None)}, which alone can accept it."
-                f" | finisher said: {said}"
+                f" The result is {label_note(gate)}. | finisher said: {said}"
             )
             action["final"] = why
             _set_artifact(action, OUTCOME, why)
@@ -1478,7 +1536,8 @@ class FinisherGate(Gate):
             verdict="pass",
         )
         action["final"] = (
-            f"PASS: {gate.get('judge_output')} at {str(gate['code_sha'])[:12]} | {said}"
+            f"PASS ({label_of(gate)}): {gate.get('judge_output')} at"
+            f" {str(gate['code_sha'])[:12]}; the result is {label_note(gate)} | {said}"
         )
         _set_artifact(action, OUTCOME, action["final"])
         return action, meta

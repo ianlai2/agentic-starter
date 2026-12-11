@@ -237,24 +237,37 @@ THIRD_ATTEMPT_JUDGE = (
 
 @pytest.mark.scenario("The below-threshold case ends at the judge's threshold comparison")
 @pytest.mark.parametrize(
-    ("output", "expected"),
+    ("output", "label", "expected"),
     [
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", True),
-        ("mean paired improvement -0.0030 vs min_improvement 0.15", True),
-        (THIRD_ATTEMPT_JUDGE, False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.05", False),
+        ("mean paired improvement +0.0120 vs min_improvement 0.15", "exploratory", True),
+        ("mean paired improvement -0.0030 vs min_improvement 0.15", "exploratory", True),
+        ("mean paired improvement +0.0120 vs min_improvement 0.15", None, True),
+        (THIRD_ATTEMPT_JUDGE, "exploratory", False),
+        ("mean paired improvement +0.0120 vs min_improvement 0.05", "exploratory", False),
+        ("mean paired improvement +0.0120 vs min_improvement 0.15", "confirmatory", False),
     ],
-    ids=["below the bar", "a loss", "third attempt: seeds", "a lowered bar"],
+    ids=[
+        "below the bar",
+        "a loss",
+        "no label: exploratory",
+        "third attempt: seeds",
+        "a lowered bar",
+        "confirmatory",
+    ],
 )
 def test_the_below_threshold_case_ends_at_the_threshold_comparison(
-    output: str, expected: bool
+    output: str, label: str | None, expected: bool
 ) -> None:
     """The third live attempt's below-threshold case was stopped by the judge on seeds the
     job didn't run, never comparing the threshold, and the driver called it "as
     expected": the case's end said only "checks failed: judge". The judge's own line is in
     the end now, and the case is as expected only when that line compares the measured
-    difference with the registered bar (0.15)."""
-    gate = json.dumps({**PASSING, "judge": "fail", "judge_output": output, "code_sha": "c"})
+    difference with the registered bar (0.15). The end carries the gate's label (left out:
+    exploratory), and the case expects an exploratory result: the toy has no fresh seeds."""
+    labelled = {} if label is None else {"label": label}
+    gate = json.dumps(
+        {**PASSING, "judge": "fail", "judge_output": output, "code_sha": "c", **labelled}
+    )
     outcome = "FAIL: no passing gate (gate fail) | finisher said: x"
     end = live_run.classify(
         _snap({**APPROVED, "gate": gate, "outcome": outcome}),
@@ -264,6 +277,7 @@ def test_the_below_threshold_case_ends_at_the_threshold_comparison(
     )
     assert end.kind == "BLOCKED", end
     assert output in end.detail, end
+    assert end.detail.endswith(f"; {label or 'exploratory'}"), end
     assert live_run.matches("below-threshold", end) is expected, end
 
 

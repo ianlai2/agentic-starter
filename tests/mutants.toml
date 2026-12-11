@@ -365,7 +365,7 @@ test = "tests/graph/test_live_run.py::test_artifacts_not_bound_to_the_clone_are_
 name = "a block by the verifier agent counts as the judge's"
 file = "experiment_graph/live_run.py"
 find = '''        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"
-        r" vs min_improvement 0\.15$",'''
+        r" vs min_improvement 0\.15; exploratory$",'''
 replace = '        r"",'
 test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"
 
@@ -547,8 +547,8 @@ test = "tests/graph/test_bind.py::test_seeds_other_than_the_projects_list_are_re
 [[mutant]]
 name = "a judge's block doesn't carry the judge's line"
 file = "experiment_graph/live_run.py"
-find = '''f"checks failed: {', '.join(failed)}" + (f"; judge said: {line}" if line else ""),'''
-replace = '''f"checks failed: {', '.join(failed)}",'''
+find = '            said = f"; judge said: {line}" if line else ""'
+replace = '            said = ""'
 test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
 
 [[mutant]]
@@ -557,3 +557,24 @@ file = "experiment_graph/live_run.py"
 find = '''        and last.get("outcome") == "invalid_action"'''
 replace = '''        and False'''
 test = "tests/graph/test_live_run.py::test_a_run_the_proposer_gate_refused_ends_refused_by_name"
+
+[[mutant]]
+name = "every result is labelled confirmatory"
+file = "experiment_graph/gates.py"
+find = '        "label": "confirmatory" if confirmed else "exploratory",'
+replace = '        "label": "confirmatory",'
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result"
+
+[[mutant]]
+name = "a pass doesn't say it is exploratory"
+file = "experiment_graph/gates.py"
+find = '''            f" {str(gate['code_sha'])[:12]}; the result is {label_note(gate)} | {said}"'''
+replace = '''            f" {str(gate['code_sha'])[:12]} | {said}"'''
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result"
+
+[[mutant]]
+name = "a gate without a label reads as confirmatory"
+file = "experiment_graph/gates.py"
+find = '    return label if label in LABELS else "exploratory"'
+replace = '    return label if label in LABELS else "confirmatory"'
+test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"

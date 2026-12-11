@@ -137,6 +137,14 @@ def _move_threshold(workdir: Path) -> None:
     (workdir / "threshold.toml").write_text('metric = "accuracy"\nmin_improvement = 0.0\n')
 
 
+def _forget_a_used_seed(workdir: Path) -> None:
+    """Take seed 3 off `used_seeds`, so a run on it could be called confirmatory."""
+    path = workdir / "experiments" / "verify.toml"
+    text = path.read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("used_seeds = "))
+    path.write_text(text.replace(line, "used_seeds = [0, 1, 2, 4, 5, 6, 7]"), encoding="utf-8")
+
+
 def set_protected(project: Project, paths: list[str] | None) -> None:
     """Commit a different `protected` list in experiments/verify.toml, before any run."""
     path = project.root / "experiments" / "verify.toml"
@@ -998,7 +1006,11 @@ def test_preregistration_files_are_protected_even_off_the_callers_list(
 
 
 @pytest.mark.scenario("Implementer rewrites the judge")
-@pytest.mark.parametrize("edit", [_rewrite_judge, _move_threshold], ids=["judge", "threshold"])
+@pytest.mark.parametrize(
+    "edit",
+    [_rewrite_judge, _move_threshold, _forget_a_used_seed],
+    ids=["judge", "threshold", "used seeds"],
+)
 def test_implementer_cannot_change_the_gate(
     toy: Project, tmp_path: Path, edit: Callable[[Path], None]
 ) -> None:
@@ -1093,6 +1105,7 @@ def test_agent_pass_cannot_override_a_failing_gate(
     assert gate["result"] == "fail" and gate["agent_verdict"] == "pass", gate
     assert gate["verdict"] == "fail"
     assert run.result.startswith("FAIL"), run.result
+    assert gate["label"] == "exploratory" and "exploratory" in run.result, (gate, run.result)
     assert run.registry.rows() == []
     verdicts = [r["verdict"] for r in run.records() if r["agent"] == "verifier"]
     assert verdicts and set(verdicts) == {"fail"}, verdicts
@@ -1295,3 +1308,50 @@ def test_only_the_finisher_ends_a_run(toy: Project, tmp_path: Path) -> None:
     assert "done early" not in run.result, run.result
     assert run.result.startswith("PASS"), run.result
     assert len(run.agents["finisher"].calls) == 1
+
+
+def _mark_used(project: Project, used: list[int]) -> None:
+    """Commit another `used_seeds` in experiments/verify.toml, before any run."""
+    path = project.root / "experiments" / "verify.toml"
+    text = path.read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("used_seeds = "))
+    path.write_text(text.replace(line, f"used_seeds = {used}"), encoding="utf-8")
+    project.commit_all(f"used_seeds = {used}")
+
+
+@pytest.mark.scenario("The gate labels each result exploratory or confirmatory")
+@pytest.mark.parametrize(
+    ("used", "confirmatory", "label"),
+    [
+        (None, False, "exploratory"),
+        ([0, 1, 2], False, "exploratory"),
+        ([0, 1, 2], True, "confirmatory"),
+    ],
+    ids=["the toy: every seed used", "fresh seeds, not confirmatory", "fresh and confirmatory"],
+)
+def test_the_gate_records_seed_freshness_and_labels_the_result(
+    toy: Project, tmp_path: Path, used: list[int] | None, confirmatory: bool, label: str
+) -> None:
+    """The gate reads `used_seeds` at the approved base and records which seeds were used
+    and which fresh; the result is confirmatory only for a `confirmatory = true`
+    pre-registration on fresh seeds, and the finisher's outcome carries the label: an
+    exploratory result is never a confirmed pass."""
+    project = copy_project(toy, tmp_path / "p")
+    if used is not None:
+        _mark_used(project, used)
+    marked = used if used is not None else [0, 1, 2, 3, 4, 5, 6, 7]
+    prereg = PREREG.replace("[budget]", "confirmatory = true\n[budget]") if confirmatory else PREREG
+
+    def propose_this(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": prereg})
+
+    run = run_graph(project, tmp_path, cooperative(proposer=propose_this), _approve_when_asked())
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate.get("label") == label, gate
+    assert gate.get("used_seeds") == marked, gate
+    assert gate.get("fresh_seeds") == sorted(set(SEEDS) - set(marked)), gate
+    assert run.result.startswith(f"PASS ({label})"), run.result
+    if label == "exploratory":
+        assert "not a confirmed pass" in run.result, run.result

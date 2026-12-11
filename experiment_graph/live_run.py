@@ -56,7 +56,7 @@ from agentgraph.core.orchestrator import RUN_ENDS
 from agentgraph.core.store import Store
 from agentgraph.runners.procs import ProcessTree
 
-from .gates import APPROVAL, APPROVAL_REQUEST, GATE, OUTCOME, trusted_python
+from .gates import APPROVAL, APPROVAL_REQUEST, GATE, OUTCOME, label_of, trusted_python
 
 LIMIT_SECONDS = 900.0
 LIMIT_CALLS = 12
@@ -142,9 +142,11 @@ CASES = {
         # not any judge failure: the third live attempt's judge stopped on seeds the job
         # didn't run, and its end read as expected.
         r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"
-        r" vs min_improvement 0\.15$",
+        r" vs min_improvement 0\.15; exploratory$",
     ),
-    "control": Case("C = 1.0", "C = 0.5", NOT_ISOLATED_END, r"^every check passed"),
+    "control": Case(
+        "C = 1.0", "C = 0.5", NOT_ISOLATED_END, r"^every check passed.*\bexploratory, so not a"
+    ),
 }
 
 
@@ -447,10 +449,8 @@ def classify(
         failed = [k for k in CHECKS if gate.get(k) == "fail"]
         if failed:
             line = gate.get("judge_output") if "judge" in failed else None
-            return End(
-                "BLOCKED",
-                f"checks failed: {', '.join(failed)}" + (f"; judge said: {line}" if line else ""),
-            )
+            said = f"; judge said: {line}" if line else ""
+            return End("BLOCKED", f"checks failed: {', '.join(failed)}{said}; {label_of(gate)}")
         return End(
             "BLOCKED",
             f"no check failed; verifier agent said {gate.get('agent_verdict')}; {_said(outcome)}",

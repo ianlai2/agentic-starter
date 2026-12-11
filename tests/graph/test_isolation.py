@@ -77,6 +77,7 @@ def test_a_run_whose_checks_pass_ends_inconclusive_when_the_gate_is_not_isolated
     )
     assert run.result.startswith("INCONCLUSIVE (gate not isolated)"), run.result
     assert "human gate" in run.result
+    assert "exploratory" in run.result and "not a confirmed pass" in run.result, run.result
     gate = run.artifact("gate") or ""
     assert NOT_ISOLATED in gate, gate
     assert all(r.get("verdict") != "pass" for r in run.registry.rows()), "recorded a pass"
