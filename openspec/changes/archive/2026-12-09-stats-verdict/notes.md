@@ -56,6 +56,7 @@
 - Batch 5, item 5: `ml_checks.stats` is imported inside `gates.judge`, so importing the gates needs no numpy; an import or settings error fails the judge, and only a verdict can say inconclusive.
 - The seed amendment met this change's "too few seeds is inconclusive" rule while restacking: fewer than 5 distinct seeds is now refused by every parser (verify, toy judge, gate), so inconclusive remains only for seeds that can't reach alpha at judge time (zero differences) or a pre-registered alpha below what 5 seeds reach in the toy judge. The toy judge's test of that path uses 5 seeds and `alpha = 0.01`. `ml_checks.stats.verdict` keeps its own behaviour on whatever differences it is given; the floor is the parsers' job.
 - 2026-12-11, finding (a) restacked here: the proposer gate compares `alpha` too, with an unstated alpha read as 0.05 on both sides, because `bind` on this branch compares it after the job; the published `experiment-graph` spec says so, and the refusal test has an `alpha = 0.1` case.
+- 2026-12-11, experiment-graph's proposer brief and joined refusal (task 10.11) restacked here: `alpha` joins both through `COMPARED`, so the proposer is handed the registered alpha (the default 0.05 when unstated) in the block it may copy, and an alpha that differs is one more fix in the one refusal; `test_code_hands_the_proposer_the_registered_terms` checks `alpha = 0.05` in the brief, and the published spec carries the requirement and its three scenarios with alpha.
 
 ## Review risks left open (non-blocking, from the review at `8bf432e`)
 
