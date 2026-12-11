@@ -1,0 +1,11 @@
+human gate: <scratch>/live5/below-threshold/evidence/request-1.md
+case: below-threshold
+template_sha: fe22390ae10e928f129c2d6583e50d9d151513f8
+clone_sha: 8d642266b3ba35a1adf5ab433898844bfc123dfd
+calls: {"records": 10, "orchestrator": 10}
+seconds: {"driver": 84.1746192039991, "records": 82.668, "waited_for_reply": 71.02891380599976}
+stopped: the run ended
+approval: {"messages": ["approve 4b2cb911cd84"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: checks failed: bound_to_base, judge
+expected: as expected
+exit=0
