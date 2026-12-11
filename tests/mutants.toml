@@ -298,6 +298,13 @@ replace = "    if False:\n        reasons.insert(0, insufficient)\n"
 test = "tests/kit/test_stats.py::test_verdict_at_three_seeds_says_n_is_too_small_to_test"
 
 [[mutant]]
+name = "the small-sample sentence asks for seeds, not non-zero differences"
+file = "kits/ml/ml_checks/stats.py"
+find = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here. The test needs at least\"\n        f\" {_seeds_for(alpha)} non-zero differences (now {nonzero} of {len(d)}): run seeds\"\n        \" until that many differ, as a seed whose difference is zero, or too small to move\"\n        \" the test's sum, adds none; until then report the mean and interval\"\n"
+replace = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here. Run at least\"\n        f\" {_seeds_for(alpha)} seeds with non-zero differences; until then report the mean\"\n        \" and interval\"\n"
+test = "tests/kit/test_stats.py::test_the_small_sample_sentence_counts_non_zero_differences_not_seeds"
+
+[[mutant]]
 name = "a loss is judged as if higher were better"
 file = "kits/ml/ml_checks/stats.py"
 find = "    return d if higher_is_better else -d\n"

@@ -26,7 +26,12 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 #### Scenario: Too few seeds
 - **GIVEN** 3 seeds with a large, consistent improvement
 - **WHEN** the check runs at alpha 0.05
-- **THEN** it fails, saying that 3 seeds can't reach p ≤ 0.05 and that at least 5 are needed
+- **THEN** it fails, saying that 3 seeds can't reach p ≤ 0.05 and that at least 5 non-zero differences are needed
+
+#### Scenario: Zero differences in the small-sample sentence
+- **GIVEN** 6 seeds, 2 of them with no difference
+- **WHEN** the verdict runs at alpha 0.05
+- **THEN** it says the test needs at least 5 non-zero differences, that there are 4 of 6 now, and that a seed whose difference is zero adds none, never "run at least 5 seeds"
 
 #### Scenario: Insufficient seeds are inconclusive
 - **GIVEN** 3 seeds with a large, consistent improvement, or 6 seeds of which 2 differences are zero

@@ -203,6 +203,20 @@ def test_a_metric_without_a_declared_direction_is_refused(direction: Any) -> Non
         )
 
 
+@pytest.mark.scenario("Zero differences in the small-sample sentence")
+def test_the_small_sample_sentence_counts_non_zero_differences_not_seeds() -> None:
+    """Steering's item (4) after the fourth live attempt: "Run at least 5 seeds with
+    non-zero differences" read as five seeds, though six seeds with two zero differences
+    still can't reach p <= 0.05. The sentence names the count the test needs, how many
+    non-zero differences there are now, and that a zero difference adds none."""
+    v = verdict([0.3, 0.0, 0.25, 0.0, 0.2, 0.35], higher_is_better=True, min_improvement=0.1)
+    said = next(r for r in v.reasons if "too small to test" in r)
+    assert "at least 5 non-zero differences" in said, said
+    assert "now 4 of 6" in said, said
+    assert "a seed whose difference is zero" in said, said
+    assert "Run at least 5 seeds" not in said, said
+
+
 def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
     """With 3 seeds the smallest one-sided p is 1/8, so "not significant" would read as a
     finding. The verdict reports the effect size and interval, and says n is too small."""
@@ -249,7 +263,8 @@ def test_the_verdict_keeps_the_oriented_per_seed_improvements() -> None:
 @pytest.mark.scenario("Too few seeds")
 def test_too_few_seeds() -> None:
     with pytest.raises(
-        CheckFailed, match=r"3 seeds \(3 non-zero differences\) can.t reach p <= 0\.05.*at least 5"
+        CheckFailed,
+        match=r"3 seeds \(3 non-zero differences\) can.t reach p <= 0\.05.*at least 5 non-zero",
     ):
         assert_significant_improvement(
             [0.3, 0.35, 0.4], higher_is_better=True, min_improvement=0.05
