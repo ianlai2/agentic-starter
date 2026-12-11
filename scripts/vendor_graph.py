@@ -92,8 +92,14 @@ def record_problems(record: object) -> list[str]:
     reviewer, implementer = review.get("reviewer_vendor"), review.get("implementer_vendor")
     if not reviewer or not implementer or not isinstance(reviewer, str):
         problems.append("name the reviewer's vendor and the implementer's vendor")
-    elif vendor_of(reviewer) == vendor_of(str(implementer)):  # "Claude" is anthropic
-        problems.append("the reviewer's vendor must differ from the implementer's")
+    else:
+        try:
+            same = vendor_of(reviewer) == vendor_of(str(implementer))  # "Claude" is anthropic
+        except ValueError as e:
+            problems.append(f"review: {e}")
+        else:
+            if same:
+                problems.append("the reviewer's vendor must differ from the implementer's")
     posted = review.get("posted")
     if not isinstance(posted, str) or not posted.startswith("https://"):
         problems.append("name where the verdict is posted (an https link) in review.posted")

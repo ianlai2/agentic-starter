@@ -464,6 +464,10 @@ CASES: dict[str, dict[str, Case]] = {
         "empty": reports(lambda t: governance.check_review("", None, None)),
         "unparseable": reports(lambda t: governance.check_review("## Review\n\x00 |", None, None)),
     },
+    "governance.vendor_of": {
+        "empty": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("")),
+        "unparseable": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("—")),
+    },
     "governance.ci_jobs": {
         "empty": raises(ValueError, "no jobs", lambda t: _ci(t, "")),
         "unparseable": raises(ValueError, "no jobs", lambda t: _ci(t, "jobs: [\x00 not yaml\n")),

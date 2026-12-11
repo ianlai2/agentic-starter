@@ -283,10 +283,14 @@ VENDOR_NAMES = {
 
 
 def vendor_of(text: str) -> str:
-    """The vendor a Review line names: the first known name in it, else its first word."""
+    """The vendor a Review line names: the first known name in it, else its first word. A
+    line with no word ("", "—") names no vendor and is a ValueError: read as the empty
+    vendor, it was unequal to every implementer's, so it passed as another vendor."""
     words = re.findall(r"[a-z0-9]+", text.lower())
+    if not words:
+        raise ValueError(f"{text!r} names no vendor: write the vendor's name")
     known = [VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES]
-    return known[0] if known else (words[0] if words else "")
+    return known[0] if known else words[0]
 
 
 def ci_jobs(root: Path) -> list[str]:
@@ -423,7 +427,10 @@ def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> l
         return problems
     if not values["Verdict (PASS/FAIL)"].strip("*_ ").upper().startswith("PASS"):
         problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
-    implementer, reviewer = (vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
+    try:
+        implementer, reviewer = (vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
+    except ValueError as e:
+        return [*problems, f"`## Review`: {e}"]
     if "same vendor" in values["Reviewing vendor"].lower() or implementer == reviewer:
         problems.append(
             "'Ready to merge: yes' needs a review by a different vendor (implementing:"

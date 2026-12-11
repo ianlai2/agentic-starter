@@ -583,14 +583,18 @@ def test_ci_checks_the_pr_body_on_every_edit() -> None:
 
 
 @pytest.mark.scenario("A review by the implementer's own vendor is not cross-vendor")
-@pytest.mark.parametrize("reviewer", ["Anthropic", "anthropic (another session)", "Claude"])
+@pytest.mark.parametrize(
+    "reviewer", ["Anthropic", "anthropic (another session)", "Claude", "—", "?"]
+)
 def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
     """Codex round 3, row 6 on PR 1: no implementing vendor was compared, so a reviewer of
-    the same vendor passed unless its line said "same vendor"."""
+    the same vendor passed unless its line said "same vendor". A line that names no vendor
+    at all ("—") is no reviewer from another vendor either: it read as a vendor of its own,
+    the empty one, unequal to the implementer's."""
     review = PASSED.replace("OpenAI (codex)", reviewer)
     body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
     problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
-    assert any("different vendor" in p for p in problems), problems
+    assert any("different vendor" in p or "names no vendor" in p for p in problems), problems
     assert not [
         p
         for p in g.check_pr_body(

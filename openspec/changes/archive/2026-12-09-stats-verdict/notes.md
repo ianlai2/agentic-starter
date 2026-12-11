@@ -37,6 +37,7 @@
 
 - [masked-failure] The group C and D commits were made after running only the tests near each change; the whole rest shard at the group C commit then failed `test_every_read_site_says_where_its_input_comes_from`: moving the ledger read into `registry._read_signed` (for the signed seeds) left a read site with no entry in the audit's `SOURCES`, and group D's `gates.command_import_folders` was a new one → both entries are in `SOURCES`, each saying where its input comes from. Nothing was pushed: the run of every shard before a push, which the AGENTS rows already require, caught it.
 - [masked-failure] The same partial runs hid a second failure, found by the whole graph shard at the group D commit: `test_gate_kit_ignores_modules_planted_in_the_checkout` plants a root `json.py` to check the gate's own `-P` layer, and group D's shadow rule now watches the root, from which the toy's verify commands run `train.py`, so the handoff refused the module before the gate saw it (`AssertionError: {}`, no gate artifact) → the test switches off `gates.command_import_folders` as it already switched off the protection rule, saying why, and checks the layer behind it as before. Nothing was pushed.
+- [masked-failure] The same partial runs hid a third failure, found by the whole rest shard at the 5c commit: group D made governance's `_vendor_of` public as `vendor_of`, so `test_every_check_and_parser_has_both_cases` asked for its empty and unparseable cases, and writing them showed a hole: a line with no word ("", "—", "?") gave the empty vendor, which differs from every implementer's, so a Review line of "—" passed as a reviewer from another vendor, in the PR body check and in `vendor_graph.py` → `vendor_of` raises ValueError naming the fix, and both callers report it; tests in `test_empty_and_unparseable.py`, `test_governance.py` and `test_vendor_graph.py`, one mutant. Sweep: `vendor_of` has those two callers only. Nothing was pushed.
 
 ## Proofs that checks fail
 
@@ -69,6 +70,8 @@
 
 - Codex PR 5 row 3, before the fix: `test_discovery_finds_a_module_in_a_namespace_package` failed with `AssertionError: assert ['pkg.top'] == ['pkg.extra', ...]`.
 - Codex PR 5 row 6, the test against the text-only code (the old mistake put back by hand): `AssertionError: ... assert '95accfc3…' not in ('95accfc3…', '95accfc3…')`, the code equal to the text's digest.
+
+- An empty or wordless vendor line, before the fix: `test_a_yes_needs_a_reviewer_from_another_vendor[—]` and `[?]` failed (no problem named it), `test_the_check_fails_without_a_usable_different_vendor_verdict[reviewer_names_no_vendor-names no vendor]` failed, and both `governance.vendor_of` cases failed (`DID NOT RAISE`): `5 failed, 14 passed`.
 
 ## Spec gaps not closed
 

@@ -1123,8 +1123,8 @@ test = "tests/test_tooling.py::test_every_spelling_of_a_filter_is_seen"
 [[mutant]]
 name = "two names of one vendor pass as different vendors (codex, PR 3 row 7)"
 file = "scripts/vendor_graph.py"
-find = '    elif vendor_of(reviewer) == vendor_of(str(implementer)):  # "Claude" is anthropic'
-replace = '    elif str(reviewer) == str(implementer):  # "Claude" is anthropic'
+find = '            same = vendor_of(reviewer) == vendor_of(str(implementer))  # "Claude" is anthropic'
+replace = '            same = str(reviewer) == str(implementer)  # "Claude" is anthropic'
 test = "tests/test_vendor_graph.py::test_the_check_fails_without_a_usable_different_vendor_verdict"
 
 [[mutant]]
@@ -1133,3 +1133,12 @@ file = "tests/kit/test_every_check_is_proven.py"
 find = '            if entry.is_dir() and entry.name.isidentifier() and entry.name != "__pycache__":'
 replace = '            if entry.is_dir() and entry.name.isidentifier() and (entry / "__init__.py").exists():'
 test = "tests/kit/test_every_check_is_proven.py::test_discovery_finds_a_module_in_a_namespace_package"
+
+[[mutant]]
+name = "a review line that names no vendor reads as a vendor of its own"
+file = "scripts/governance.py"
+find = """    if not words:
+        raise ValueError(f"{text!r} names no vendor: write the vendor's name")"""
+replace = """    if not words:
+        return """""
+test = "tests/test_vendor_graph.py::test_the_check_fails_without_a_usable_different_vendor_verdict"

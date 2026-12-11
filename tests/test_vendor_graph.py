@@ -179,6 +179,7 @@ def test_the_check_fails_when_the_recorded_tree_is_not_upstreams(
         ("same_vendor", "the reviewer's vendor must differ from the implementer's"),
         ("same_vendor_by_another_name", "the reviewer's vendor must differ from the implementer's"),
         ("same_vendor_spaced", "the reviewer's vendor must differ from the implementer's"),
+        ("reviewer_names_no_vendor", "names no vendor"),
         ("other_commit", "the verdict is at"),
         ("fail_without_owner", "a FAIL verdict needs the owner's decision"),
         ("named_fail_without_owner", "a FAIL verdict needs the owner's decision"),
@@ -203,6 +204,8 @@ def test_the_check_fails_without_a_usable_different_vendor_verdict(
             r["reviewer_vendor"] = "Claude"
         elif change == "same_vendor_spaced":
             r["reviewer_vendor"] = " Anthropic "
+        elif change == "reviewer_names_no_vendor":  # read as the empty vendor, unequal to any
+            r["reviewer_vendor"] = "—"
         elif change == "other_commit":
             r["commit"] = "1" * 40
         elif change == "fail_without_owner":
