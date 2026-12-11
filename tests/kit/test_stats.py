@@ -219,12 +219,11 @@ def test_the_small_sample_sentence_counts_non_zero_differences_not_seeds() -> No
 
 @pytest.mark.scenario("The small-sample remedy is a new pre-registration")
 def test_the_small_sample_remedy_is_a_new_preregistration_never_added_seeds() -> None:
-    """Steering, on the item (4) wording: "run seeds until that many differ" describes
-    optional stopping, adding seeds after seeing the differences, which is what
-    pre-registration exists to prevent. The sentence says the pre-registered seed list
-    was too small, that the remedy is a new pre-registration with a longer seed list
-    fixed before any run, and that seeds are never added to a run once its differences
-    are seen."""
+    """Asking for seeds until enough differences are non-zero is optional stopping: seeds
+    added once the differences are known, which a pre-registration is there to rule out.
+    The sentence names the pre-registered seed list as too small, gives a new
+    pre-registration with a longer seed list, fixed before any run, as the remedy, and
+    says a run never takes seeds added after its differences are known."""
     v = verdict([0.3, 0.0, 0.25, 0.0, 0.2, 0.35], higher_is_better=True, min_improvement=0.1)
     said = next(r for r in v.reasons if "too small to test" in r)
     assert "the pre-registered seed list was too small for the test" in said, said
