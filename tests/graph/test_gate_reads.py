@@ -68,6 +68,8 @@ SOURCES = {
     "live_run._git: process": "git itself on the repo or the driver's clone, fixed arguments",
     "live_run._ro: sqlite3.connect": "the run's databases, read-only, outside the clone",
     "live_run.prepare: process": "git clone of the commit the caller named",
+    "live_run._must: process": "git and the template's adopt.sh at the named commit, pre-run",
+    "live_child.dry_job: process": "the kit via trusted_python on the clone, pre-run; only refuses",
     "live_run.read_reply: read_text": "steering's reply file, outside the clone; entered as is",
     "live_run.supervise: open": "the child's log, written, never read",
     "reflect._connect: sqlite3.connect": "the registry, read-only; reflect only proposes",
