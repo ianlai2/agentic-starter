@@ -460,8 +460,8 @@ WINDOWS_DROPPED = {
 
 SHARDS_BROKEN = {
     "a-shard-dropped": (
+        "        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3]\n",
         "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
-        "        shard: [graph, live, rest, mutants-1]\n",
         "on windows-latest no job runs",
     ),
     "a-shard-written-inline": (
@@ -475,8 +475,8 @@ SHARDS_BROKEN = {
         "job test: a TEST_SHARD this check cannot read",
     ),
     "an-unknown-shard": (
-        "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
-        "        shard: [graph, live, rest, mutants-1, mutants-2, extra]\n",
+        "        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3]\n",
+        "        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3, extra]\n",
         "job test: shards ['extra'] aren't in tests/shards.py",
     ),
     "a-filter-beside-the-shard": (
@@ -556,29 +556,69 @@ def test_the_shards_split_the_suite_and_a_missing_test_is_seen() -> None:
 
 
 def test_the_long_mutant_runs_come_first_in_their_shard() -> None:
-    """In each mutants shard the mutants run in the order of their test file's measured
-    Windows minutes, the longest first."""
+    """The mutants are dealt by measured time (steering, 2026-12-11): every mutant of one
+    target test is in one shard, whose baseline runs that test once; each shard runs its
+    groups longest first; and no shard's load is ahead of another's by more than one group,
+    at the Windows seconds `tests/mutant_seconds.json` measured."""
+    import statistics
     import tomllib
 
-    from shards import FILE_MINUTES
+    from shards import MUTANT_SHARDS, measured
 
     from paths import REPO_ROOT
 
     mutants = tomllib.loads((REPO_ROOT / "tests" / "mutants.toml").read_text(encoding="utf-8"))
-    target = {m["name"]: m["test"].split("::")[0] for m in mutants["mutant"]}
-    for shard in ("mutants-1", "mutants-2"):
+    target = {m["name"]: m["test"] for m in mutants["mutant"]}
+    seconds = measured()
+    fallback = statistics.median(seconds.values())
+    where: dict[str, str] = {}
+    load = dict.fromkeys(MUTANT_SHARDS, 0.0)
+    biggest = 0.0
+    for shard in MUTANT_SHARDS:
         res = subprocess.run(
             [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
             cwd=REPO_ROOT, env={**os.environ, "TEST_SHARD": shard}, capture_output=True,
-            text=True, encoding="utf-8", check=True,
+            text=True, encoding="utf-8", check=False,
         )  # fmt: skip
+        assert res.returncode == 0, (shard, "collects nothing or fails", res.stdout[-500:])
         order = [
             line.split("[", 1)[1][:-1]
             for line in res.stdout.splitlines()
             if line.startswith("tests/test_mutants.py::test_mutant_is_caught[")
         ]
-        minutes = [FILE_MINUTES.get(target[n], 0.0) for n in order]
-        assert order and minutes == sorted(minutes, reverse=True), (shard, minutes)
+        tests = [target[n] for n in order]
+        groups = list(dict.fromkeys(tests))
+        assert order and tests == sorted(tests, key=groups.index), (shard, "a group split")
+        cost = [(tests.count(t) + 1) * seconds.get(t, fallback) for t in groups]
+        assert cost == sorted(cost, reverse=True), (shard, cost)
+        for t in groups:
+            assert where.setdefault(t, shard) == shard, (t, "in two shards")
+        load[shard] = sum(cost)
+        biggest = max(biggest, *cost)
+    assert len(where) == len(set(target.values()))
+    assert max(load.values()) - min(load.values()) <= biggest, load
+
+
+def test_the_measured_times_come_from_a_runs_log() -> None:
+    """`python tests/shards.py LOG` reads the lines the mutant shards print (with the
+    runner's timestamps or without), each target's longest mutant; a mutant it doesn't
+    time is left out, and a line that isn't a time is skipped."""
+    from shards import seconds_from_log
+
+    mutants = [
+        {"name": "a", "test": "t::one"},
+        {"name": "b (x)", "test": "t::one"},
+        {"name": "c", "test": "t::two"},
+        {"name": "d", "test": "t::three"},
+    ]
+    log = (
+        "2026-12-11T22:49:33.9054557Z slowest mutant: b (x) (9.5 s); 3 mutants\n"
+        "2026-12-11T22:49:33.9054557Z    9.5 s  b (x)\n"
+        "   2.0 s  a\n"
+        "  12.0 s  c\n"
+        "collected 3 items\n"
+    )
+    assert seconds_from_log(log, mutants) == {"t::one": 9.5, "t::two": 12.0}
 
 
 def test_an_unknown_shard_is_refused() -> None:

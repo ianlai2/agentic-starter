@@ -1216,3 +1216,24 @@ file = "tests/test_mutants.py"
 find = "    if not unchanged or bad:\n"
 replace = "    if not unchanged:\n"
 test = "tests/test_mutants.py::test_the_harness_counts_only_real_catches"
+
+[[mutant]]
+name = "every mutant group goes to the first shard (steering, three shards, 2026-12-11)"
+file = "tests/shards.py"
+find = "        load[where[t]] += cost[t]\n"
+replace = "        load[where[t]] += 0.0\n"
+test = "tests/test_tooling.py::test_the_long_mutant_runs_come_first_in_their_shard"
+
+[[mutant]]
+name = "the shortest mutant group is dealt first (steering, three shards, 2026-12-11)"
+file = "tests/shards.py"
+find = "    order = sorted(cost, key=lambda t: (-cost[t], t))\n"
+replace = "    order = sorted(cost, key=lambda t: (cost[t], t))\n"
+test = "tests/test_tooling.py::test_the_long_mutant_runs_come_first_in_their_shard"
+
+[[mutant]]
+name = "a measured time is read from the wrong column of the log (steering, three shards, 2026-12-11)"
+file = "tests/shards.py"
+find = "            out[m[\"test\"]] = max(out.get(m[\"test\"], 0.0), took[m[\"name\"]])\n"
+replace = "            out[m[\"test\"]] = min(out.get(m[\"test\"], 0.0), took[m[\"name\"]])\n"
+test = "tests/test_tooling.py::test_the_measured_times_come_from_a_runs_log"

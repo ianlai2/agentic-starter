@@ -1,11 +1,11 @@
 """The run before a push, and the pre-push hook that asks for it.
 
-    python scripts/prepush.py run [REV]   # the five shards from a depth-1 clone of REV
+    python scripts/prepush.py run [REV]   # every shard from a depth-1 clone of REV
     python scripts/prepush.py install     # opt-in: the pre-push hook below, in this clone
     python scripts/prepush.py check       # the hook itself: git passes the pushed refs
 
-`run` clones the commit to be pushed at depth 1 (as CI's checkout is), runs the suite's
-five shards in it (`TEST_SHARD`, three at a time, as `tests/shards.py` splits them), and
+`run` clones the commit to be pushed at depth 1 (as CI's checkout is), runs every
+shard in it (`TEST_SHARD`, three groups at a time, as `tests/shards.py` splits them), and
 records the result against that commit id in the repository's git folder
 (`prepush/<sha>.json`). It is green only when every shard exits 0 and their passed counts
 add up to the whole suite collected in the same clone. A test that passes alone and fails
@@ -34,7 +34,11 @@ from pathlib import Path
 from typing import Any
 
 # Run in parallel as CI runs them, one group per worker, the shards of a group in turn.
-GROUPS: tuple[tuple[str, ...], ...] = (("graph",), ("live", "rest"), ("mutants-1", "mutants-2"))
+GROUPS: tuple[tuple[str, ...], ...] = (
+    ("graph", "mutants-3"),
+    ("live", "rest", "mutants-2"),
+    ("mutants-1",),
+)
 ZERO = "0" * 40
 HOOK = (
     "#!/bin/sh\n# installed by scripts/prepush.py install\n"

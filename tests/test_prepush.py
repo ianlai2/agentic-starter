@@ -169,3 +169,13 @@ def test_each_shard_runs_with_what_ci_sets_and_nothing_more(
     added = {k for k in seen["env"] if k not in os.environ or k == "TEST_SHARD"}
     assert added == set(step["env"]) and seen["env"]["TEST_SHARD"] == "graph"
     assert "PYTHONPATH" not in seen["env"]
+
+
+def test_the_run_covers_every_shard_once() -> None:
+    """Each shard is in exactly one of the run's groups, so a shard added to
+    tests/shards.py is run before a push too (the run is not green without it anyway:
+    the passed counts would not add up to the suite)."""
+    from shards import SHARDS
+
+    flat = [s for group in prepush.GROUPS for s in group]
+    assert sorted(flat) == sorted(SHARDS) and len(flat) == len(set(flat))

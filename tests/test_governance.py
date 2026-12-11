@@ -477,7 +477,7 @@ def test_the_required_jobs_are_the_ci_workflow_s_jobs() -> None:
         combos = itertools.product(*matrix.values()) if matrix else [()]
         expected |= {f"{key} ({', '.join(c)})" if c else key for c in combos}
     assert set(g.ci_jobs(REPO_ROOT)) == expected
-    assert "test (windows-latest, mutants-2)" in expected  # the shards, on both systems
+    assert "test (windows-latest, mutants-3)" in expected  # the shards, on both systems
 
 
 @pytest.mark.parametrize(

@@ -142,7 +142,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # tests/shards.py says which shard runs each test; on each system the shards together
         # are the whole suite (tests/test_tooling.py lists them and checks it)
-        shard: [graph, live, rest, mutants-1, mutants-2]
+        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3]
     runs-on: ${{ matrix.os }}
     # Run whole, windows-latest took 50 min 43 s of 52 (run 48762984735), then ran into the 52 on
     # PRs 4 and 5 (runs 48767720915, 48767725175). In shards, the slowest took 16.5 min on
