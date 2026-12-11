@@ -1141,12 +1141,9 @@ def test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest() -> Non
     mutant's time (set-up, call and tear-down, as pytest measured them) and names the
     slowest first, in the output CI keeps. Other tests are left out; a run with no mutant
     reports nothing. It reads pytest's own durations, never a clock."""
-    import inspect
     from types import SimpleNamespace
 
     from shards import mutant_times
-
-    import conftest
 
     def rep(name: str, when: str, seconds: float) -> SimpleNamespace:
         node = f"tests/test_mutants.py::test_mutant_is_caught[{name}]"
@@ -1163,5 +1160,13 @@ def test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest() -> Non
         "   3.5 s  a",
     ]
     assert mutant_times([other]) == []
-    summary = inspect.getsource(conftest.pytest_terminal_summary)
+    # By path: `import conftest` names whichever conftest a run imported first (tests/kit's
+    # in a whole shard), so the hook is read from this folder's file.
+    tree = ast.parse((Path(__file__).parent / "conftest.py").read_text(encoding="utf-8"))
+    hooks = [
+        n for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "pytest_terminal_summary"
+    ]  # fmt: skip
+    assert len(hooks) == 1, "tests/conftest.py defines no pytest_terminal_summary"
+    summary = ast.unparse(hooks[0])
     assert "mutant_times(" in summary and "write_line" in summary, summary
