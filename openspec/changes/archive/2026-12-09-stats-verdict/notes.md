@@ -47,11 +47,11 @@
 
 - Steering on item (4)'s wording, before the change: `test_the_small_sample_sentence_counts_non_zero_differences_not_seeds` and `test_the_small_sample_remedy_is_a_new_preregistration_never_added_seeds` failed (`2 failed, 1 passed`), the second with `AssertionError: insufficient seeds: 6 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. The test needs at least 5 non-zero differences (now 4 of 6): run seeds until that many differ, as a seed whose difference is zero, or too small to move the test's sum, adds none; until then report the mean and interval`.
 - The extra-seeds test passed on the code as it was (the gate already refused); with the mutant "the judge takes evidence with seeds beyond the approved ones" (the approved seeds only a subset of the evidence's) it failed: `assert 'inconclusive' == 'fail'`, the judge reading seeds 3 to 7 and ignoring 8 and 9 (`1 failed`).
+- The fresh-seed gap (recorded at 2a5f0f9, closed on steering's word): before the change, `test_the_small_sample_remedy_says_only_fresh_seeds_can_confirm` failed, the sentence ending "...seeds are never added to a run after its differences are seen. Until then report the mean and interval" (`1 failed`). The sentence now says a confirmatory result needs fresh seeds (not in `used_seeds`) and that reused seeds give an exploratory one; no new mechanism, the gate's label already carries it. Mutant: "the small-sample remedy leaves out that only fresh seeds can confirm".
 
 ## Spec gaps not closed
 
 - Codex's comment on PR 5, row 4: `skills/verify-experiment/SKILL.md` calls the test exact without the 16-seed cutoff and says three seeds are allowed, against the five-seed rule. Not fixed in this PR: an edited skill needs the latest weekly eval of the skills it touches and the ablation result (checklist item 13, which stays "not met" until a weekly eval has run), so the wording is fixed with the next edit of that skill. The code refuses what the text allows: fewer seeds than the alpha needs are "insufficient seeds", never a pass.
-- The small-sample remedy asks for a new pre-registration with a longer seed list, fixed before any run, but doesn't say its seeds must be fresh: one that reuses the seeds already seen is labelled exploratory through `used_seeds`, never confirmed, and nothing else stops it.
 
 ## Decisions made while user away
 

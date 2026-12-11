@@ -251,8 +251,9 @@ def _insufficient(d: np.ndarray, alpha: float, seed: int = 0) -> str | None:
         f" needed and {nonzero} were seen in {len(d)} seeds (a seed whose difference is zero,"
         " or too small to move the test's sum, adds none). The remedy is a new"
         " pre-registration with a longer seed list, fixed before any run; seeds are never"
-        " added to a run after its differences are seen. Until then report the mean and"
-        " interval"
+        " added to a run after its differences are seen. To report a confirmatory result, its"
+        " seeds must be fresh (not in `used_seeds`): a result on reused seeds is exploratory."
+        " Until then report the mean and interval"
     )
 
 

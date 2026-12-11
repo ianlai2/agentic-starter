@@ -232,6 +232,18 @@ def test_the_small_sample_remedy_is_a_new_preregistration_never_added_seeds() ->
     assert "run seeds until" not in said.lower(), said
 
 
+@pytest.mark.scenario("The small-sample remedy says which seeds can confirm")
+def test_the_small_sample_remedy_says_only_fresh_seeds_can_confirm() -> None:
+    """A longer seed list that reuses seeds already run can only give an exploratory
+    result: the gate's label is confirmatory only when every seed is fresh (not in
+    `used_seeds`). The sentence says so, so the new pre-registration isn't written on
+    the same seeds in the hope of a confirmed pass."""
+    v = verdict([0.3, 0.0, 0.25, 0.0, 0.2, 0.35], higher_is_better=True, min_improvement=0.1)
+    said = next(r for r in v.reasons if "too small to test" in r)
+    assert "To report a confirmatory result, its seeds must be fresh (not in `used_seeds`)" in said
+    assert "a result on reused seeds is exploratory" in said, said
+
+
 def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
     """With 3 seeds the smallest one-sided p is 1/8, so "not significant" would read as a
     finding. The verdict reports the effect size and interval, and says n is too small."""
