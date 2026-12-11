@@ -316,7 +316,16 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **THEN** it writes `openspec/changes/reflect-<date>/proposal.md` naming both, `openspec validate --all` passes, and no other file changes
 
 ### Requirement: A gate not proven isolated never passes
-Until a canary probe proves the gate isolated (agentgraph's work, re-vendored here), `gates.isolation_problems` SHALL always give a reason, and a run whose checks all pass SHALL end "inconclusive (gate not isolated)": no PASS, no pass record, stalled for the human gate. A failing check SHALL still fail, and too few seeds SHALL stay plain inconclusive. The run's end state SHALL be "passed" only for an isolated pass; a NOT_ISOLATED run SHALL end "waiting for", "accepted by" or "rejected by the human gate (test gate inconclusive)". Only tests SHALL stand in a probe.
+Until a canary probe proves the gate isolated (agentgraph's work, re-vendored here), `gates.isolation_problems` SHALL always give a reason, and a run whose checks all pass SHALL end "inconclusive (gate not isolated)": no PASS, no pass record, stalled for the human gate. A failing check SHALL still fail, and too few seeds SHALL stay plain inconclusive. The run's end state SHALL be "passed" only for an isolated pass; a NOT_ISOLATED run SHALL end "waiting for", "accepted by" or "rejected by the human gate (test gate inconclusive)". Only tests SHALL stand in a probe. The verifier agent SHALL be told to judge the change only: whether the gate is isolated is a fact the gate reports, never a reason to fail the change (the owner decided on 2026-12-11 that a run whose every check passes on a gate not isolated ends "inconclusive (gate not isolated)" and goes to the human gate). Code SHALL NOT parse the agent's reasons: its fail stands (it can only make a result stricter), the gate artifact SHALL keep its words (`agent_said`), and the driver's end SHALL name its fail with those words, so the human sees that no check failed and why.
+
+#### Scenario: The verifier judges the change only
+- **GIVEN** the verifier's instructions
+- **THEN** they say to judge the change only, that whether the gate is isolated is a fact the gate reports and never a reason to fail the change, and that such a run ends "inconclusive (gate not isolated)" at the human gate
+
+#### Scenario: A verifier that fails a change only for the gate's isolation
+- **GIVEN** the control on the driver's real path and a stand-in verifier that says "fail: the gate is not isolated"
+- **WHEN** the run ends
+- **THEN** it is BLOCKED, not a pass and not the control's end, and the end reads "no check failed; verifier agent said fail (fail: the gate is not isolated)"
 
 #### Scenario: A gate not proven isolated never passes
 - **GIVEN** a cooperative run whose checks all pass, with the real `isolation_problems`

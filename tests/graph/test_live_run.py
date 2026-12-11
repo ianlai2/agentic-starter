@@ -216,7 +216,10 @@ def test_artifacts_not_bound_to_the_clone_are_unverified() -> None:
 
 @pytest.mark.scenario("The live-run driver reads each end from the outcome and the gate")
 def test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check() -> None:
-    gate = json.dumps({**PASSING, "agent_verdict": "fail", "verdict": "fail", "code_sha": "c"})
+    said = "fail: the gate is not isolated"
+    gate = json.dumps(
+        {**PASSING, "agent_verdict": "fail", "agent_said": said, "verdict": "fail", "code_sha": "c"}
+    )
     outcome = "FAIL: no passing gate (gate pass, verdict fail) | finisher said: x"
     end = live_run.classify(
         _snap({**APPROVED, "gate": gate, "outcome": outcome}),
@@ -226,6 +229,7 @@ def test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check() -> N
     )
     assert end.kind == "BLOCKED", end
     assert "no check failed" in end.detail and "verifier agent said fail" in end.detail, end
+    assert said in end.detail, end  # the agent's own reason, for the human to weigh
     assert not live_run.matches("below-threshold", end)  # a block, but not by the judge
     assert not live_run.matches("control", end)
 
@@ -568,6 +572,7 @@ def fake_cli(
     case: live_run.Case,
     version: str = "2.1.340",
     prereg: str = REHEARSAL_PREREG,
+    verdict: str = "pass: scripted",
 ) -> None:
     """A `claude` on PATH that is `fake_claude.py`: the model's replies, nothing else."""
     bin_dir.mkdir()
@@ -577,6 +582,7 @@ def fake_cli(
         "preregistration": prereg,
         **{"file": case.file, "old": case.old, "new": case.new},
         "version": f"{version} (Claude Code)",
+        "verdict": verdict,
     }
     script.with_suffix(".json").write_text(json.dumps(plan), encoding="utf-8")
     if sys.platform == "win32":
@@ -593,24 +599,13 @@ def template_head() -> str:
     return live_run.head(REPO_ROOT)
 
 
-@pytest.mark.scenario("The driver's real path is rehearsed with only the model stood in")
-@pytest.mark.parametrize("case", ["control", "leaky", "below-threshold"])
-def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    case: str,
-) -> None:
-    """`live_run.main` as a person runs it, for every case: the project built from the
-    template commit by the driver's own builder (the step the live run uses, so the two
-    can't differ), a clone at its commit, the child process in the trusted environment,
-    agentgraph's CLI check and runner, real git and `Worktrees`, the job and the gates.
-    The one stand-in is the model (`fake_claude.py` as `claude` on PATH), and the test
-    answers the human gate as steering does, from the request file. Each case must reach
-    its expected end: the control the not-isolated end, the leaky split and the
-    below-threshold change their blocks. It failed on the two defects of the first live
-    run (the child could not import agentgraph; the clone's branch was the change's name),
-    and on the second run's: a project built by hand, without adoption, has no kit."""
-    fake_cli(tmp_path / "bin", live_run.CASES[case])
+def rehearse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, **plan: str
+) -> tuple[int, dict[str, Any], str]:
+    """`live_run.main` with only the model stood in (`plan` goes to `fake_cli`), the human
+    gate answered as steering does, from the request file: the exit code, the report and
+    the child's log."""
+    fake_cli(tmp_path / "bin", live_run.CASES[case], **plan)
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
     evidence = tmp_path / "work" / "evidence"
     request = evidence / "request-1.md"
@@ -630,6 +625,28 @@ def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
     )  # fmt: skip
     report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
     log = (evidence / "child.log").read_text(encoding="utf-8", errors="replace")
+    return code, report, log
+
+
+@pytest.mark.scenario("The driver's real path is rehearsed with only the model stood in")
+@pytest.mark.parametrize("case", ["control", "leaky", "below-threshold"])
+def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """`live_run.main` as a person runs it, for every case: the project built from the
+    template commit by the driver's own builder (the step the live run uses, so the two
+    can't differ), a clone at its commit, the child process in the trusted environment,
+    agentgraph's CLI check and runner, real git and `Worktrees`, the job and the gates.
+    The one stand-in is the model (`fake_claude.py` as `claude` on PATH), and the test
+    answers the human gate as steering does, from the request file. Each case must reach
+    its expected end: the control the not-isolated end, the leaky split and the
+    below-threshold change their blocks. It failed on the two defects of the first live
+    run (the child could not import agentgraph; the clone's branch was the change's name),
+    and on the second run's: a project built by hand, without adoption, has no kit."""
+    code, report, log = rehearse(tmp_path, monkeypatch, case)
+    evidence = tmp_path / "work" / "evidence"
     assert report["expected"] == "as expected", (report, log[-2000:])
     assert code == 0
     assert report["template_sha"] == template_head(), report
@@ -827,3 +844,21 @@ def test_a_run_the_proposer_gate_refused_ends_refused_by_name(killed: str | None
         clone_sha=SHA, killed=killed, descends=lambda c: True,
     )  # fmt: skip
     assert other.kind in ("DEAD", "NOT APPROVED"), other  # no refusal, no REFUSED
+
+
+@pytest.mark.scenario("A verifier that fails a change only for the gate's isolation")
+def test_a_rehearsed_verifier_that_fails_only_for_isolation_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control on the driver's real path, with a stand-in verifier that breaks the
+    verifier rule: it says fail with only "the gate is not isolated" as its reason. Code
+    lets the agent only make a result stricter, so the run is BLOCKED, never a pass and not
+    the control's end; the end names the agent's fail and its reason, so the human sees
+    that no check failed and why the agent said fail."""
+    said = "fail: the gate is not isolated"
+    code, report, log = rehearse(tmp_path, monkeypatch, "control", verdict=said)
+    end = report["end"]
+    assert end.startswith("BLOCKED: no check failed; verifier agent said fail"), (end, log[-2000:])
+    assert said in end, end
+    assert report["expected"].startswith("UNEXPECTED"), report
+    assert code == 1

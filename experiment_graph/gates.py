@@ -1214,6 +1214,7 @@ class VerifierGate(Gate):
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
         said = next((a["content"] for a in action["artifacts"] if a["key"] == VERDICT), "")
         gate["agent_verdict"] = agent_word(said)
+        gate["agent_said"] = said.strip()[:500]  # its reasons, for the human; never parsed
         # The agent can only lower the gate's result: a pass, NOT_ISOLATED or plain
         # inconclusive result stands when the agent agrees, and anything else fails.
         gate["verdict"] = (

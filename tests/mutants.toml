@@ -578,3 +578,17 @@ file = "experiment_graph/gates.py"
 find = '    return label if label in LABELS else "exploratory"'
 replace = '    return label if label in LABELS else "confirmatory"'
 test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
+
+[[mutant]]
+name = "the verifier isn't told to judge the change only"
+file = "experiment_graph/graph.py"
+find = "against the approved threshold. Read the diff and the gate. Judge the change only: whether"
+replace = "against the approved threshold. Read the diff and the gate. Judge the run: whether"
+test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_told_to_judge_the_change_only"
+
+[[mutant]]
+name = "the driver's end drops the verifier agent's words"
+file = "experiment_graph/live_run.py"
+find = '''            + (f" ({gate['agent_said']})" if gate.get("agent_said") else "")'''
+replace = '''            + ""'''
+test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"

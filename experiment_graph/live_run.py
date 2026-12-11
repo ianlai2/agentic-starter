@@ -453,7 +453,9 @@ def classify(
             return End("BLOCKED", f"checks failed: {', '.join(failed)}{said}; {label_of(gate)}")
         return End(
             "BLOCKED",
-            f"no check failed; verifier agent said {gate.get('agent_verdict')}; {_said(outcome)}",
+            f"no check failed; verifier agent said {gate.get('agent_verdict')}"
+            + (f" ({gate['agent_said']})" if gate.get("agent_said") else "")
+            + f"; {_said(outcome)}",
         )
     for kind in (NOT_ISOLATED_END, "INCONCLUSIVE", "PASS"):
         if outcome.startswith(kind):

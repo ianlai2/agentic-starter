@@ -1355,3 +1355,16 @@ def test_the_gate_records_seed_freshness_and_labels_the_result(
     assert run.result.startswith(f"PASS ({label})"), run.result
     if label == "exploratory":
         assert "not a confirmed pass" in run.result, run.result
+
+
+@pytest.mark.scenario("The verifier judges the change only")
+def test_the_verifier_is_told_to_judge_the_change_only() -> None:
+    """The owner's verifier rule, in the verifier's instructions: it judges the change,
+    and whether the gate is isolated is a fact the gate reports, never a reason to fail."""
+    from experiment_graph import graph
+
+    text = " ".join(graph.VERIFIER.split())
+    assert "Judge the change only" in text, text
+    assert "Whether the gate is isolated is a fact the gate reports" in text, text
+    assert "never a reason to fail the change" in text, text
+    assert "inconclusive (gate not isolated)" in text and "human gate" in text, text

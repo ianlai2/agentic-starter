@@ -51,7 +51,8 @@ def reply(prompt: str, plan: dict[str, Any]) -> dict[str, Any]:
         path.write_text(text.replace(plan["old"], plan["new"]), encoding="utf-8")
         return act(send=[("job", "implemented; please run the experiment")])
     if name == "verifier":
-        return act(send=[("finisher", "pass")], artifacts={"verdict": "pass: scripted"})
+        said = str(plan.get("verdict", "pass: scripted"))
+        return act(send=[("finisher", said.split(":")[0])], artifacts={"verdict": said})
     if name == "finisher":
         return act(final="experiment finished")
     raise SystemExit(f"no scripted reply for agent {name!r}")
