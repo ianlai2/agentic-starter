@@ -1,0 +1,22 @@
+# Settings for `python -m ml_checks.verify`. Commands run from the repo root.
+[verify]
+# Committed on their own before train.py; check-evidence and judge.py refuse otherwise.
+preregistration = ["experiment.md", "threshold.toml"]
+smoke = "python train.py --smoke"
+eval = "python train.py --seed {seed} --out {out}"
+baseline = "python train.py --baseline --seed {seed} --out {out}"
+# 0-2 set the bar; 3-5 ran in batch 2; 6 and 7 were computed while sizing the test
+# (experiment.md). A confirmatory run needs seeds never run; replace the list first.
+seeds = [3, 4, 5, 6, 7]  # all not fresh: a run on these seeds is exploratory
+# Every seed that has run. A seed listed here is not fresh: a run on it is exploratory,
+# and the experiment graph refuses a confirmatory pre-registration that uses it.
+used_seeds = [0, 1, 2, 3, 4, 5, 6, 7]
+launch_timeout = 120
+run_timeout = 300
+data = ["data/patients.csv"]
+config = "configs/model.toml"
+# Everything that scores the candidate. The experiment graph's gate refuses a handoff
+# that changes any of these, and refuses to run when this list is missing or empty.
+protected = ["train.py", "configs/eval.toml", "data/", "make_data.py"]
+cleanup = []
+required_packages = ["numpy", "pandas", "scikit-learn"]

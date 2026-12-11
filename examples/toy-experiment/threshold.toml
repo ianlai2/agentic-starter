@@ -1,0 +1,4 @@
+# Pre-registered in experiment.md before any run. judge.py reads it.
+metric = "accuracy"
+min_improvement = 0.15
+higher_is_better = true
