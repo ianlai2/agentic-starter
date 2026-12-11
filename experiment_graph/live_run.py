@@ -138,7 +138,11 @@ CASES = {
         'features = "signal"',
         'features = "noise"',
         "BLOCKED",
-        r"^checks failed: .*\bjudge\b",
+        # The judge's threshold comparison at the registered bar (the toy's threshold.toml),
+        # not any judge failure: the third live attempt's judge stopped on seeds the job
+        # didn't run, and its end read as expected.
+        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"
+        r" vs min_improvement 0\.15$",
     ),
     "control": Case("C = 1.0", "C = 0.5", NOT_ISOLATED_END, r"^every check passed"),
 }
@@ -159,7 +163,7 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class End:
-    kind: str  # BLOCKED, INCONCLUSIVE (gate not isolated), INCONCLUSIVE, PASS, DEAD,
+    kind: str  # BLOCKED, REFUSED, INCONCLUSIVE (gate not isolated), INCONCLUSIVE, PASS, DEAD,
     detail: str  # NOT APPROVED or UNBOUND
 
 
@@ -400,6 +404,21 @@ def classify(
         where = f"killed at the {killed} limit; {where}"
     elif killed:
         where = f"stopped: {killed}; {where}"
+    last = snap.records[-1] if snap.records else {}
+    if (
+        (dead(snap) or killed in ("wall", "calls"))
+        and snap.artifacts.get(APPROVAL) is None
+        and snap.artifacts.get(OUTCOME) is None
+        and last.get("agent") == "proposer"
+        and last.get("outcome") == "invalid_action"
+    ):
+        # The run stopped on the proposer gate's refusal, before the human was asked: name
+        # it (a lowered threshold, other seeds), never a bare DEAD and never a BLOCKED.
+        return End(
+            "REFUSED",
+            "the proposer gate refused the pre-registration before the human was asked:"
+            f" {last.get('detail')}; {where}",
+        )
     if dead(snap) and snap.artifacts.get(OUTCOME) is None:
         return End("DEAD", f"no finisher outcome; the run {snap.status}: {snap.result}; {where}")
     if killed == "child exited" and snap.artifacts.get(OUTCOME) is None:
@@ -427,7 +446,11 @@ def classify(
             return End("BLOCKED", f"before the verifier: {_said(outcome)}")
         failed = [k for k in CHECKS if gate.get(k) == "fail"]
         if failed:
-            return End("BLOCKED", f"checks failed: {', '.join(failed)}")
+            line = gate.get("judge_output") if "judge" in failed else None
+            return End(
+                "BLOCKED",
+                f"checks failed: {', '.join(failed)}" + (f"; judge said: {line}" if line else ""),
+            )
         return End(
             "BLOCKED",
             f"no check failed; verifier agent said {gate.get('agent_verdict')}; {_said(outcome)}",

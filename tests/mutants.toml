@@ -364,7 +364,8 @@ test = "tests/graph/test_live_run.py::test_artifacts_not_bound_to_the_clone_are_
 [[mutant]]
 name = "a block by the verifier agent counts as the judge's"
 file = "experiment_graph/live_run.py"
-find = '        r"^checks failed: .*\bjudge\b",'
+find = '''        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"
+        r" vs min_improvement 0\.15$",'''
 replace = '        r"",'
 test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"
 
@@ -542,3 +543,17 @@ file = "experiment_graph/gates.py"
 find = "        if sorted(prereg.seeds) != sorted(reg.seeds):"
 replace = "        if False:"
 test = "tests/graph/test_bind.py::test_seeds_other_than_the_projects_list_are_refused"
+
+[[mutant]]
+name = "a judge's block doesn't carry the judge's line"
+file = "experiment_graph/live_run.py"
+find = '''f"checks failed: {', '.join(failed)}" + (f"; judge said: {line}" if line else ""),'''
+replace = '''f"checks failed: {', '.join(failed)}",'''
+test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
+
+[[mutant]]
+name = "a run the proposer gate refused reads as a bare DEAD"
+file = "experiment_graph/live_run.py"
+find = '''        and last.get("outcome") == "invalid_action"'''
+replace = '''        and False'''
+test = "tests/graph/test_live_run.py::test_a_run_the_proposer_gate_refused_ends_refused_by_name"

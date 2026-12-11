@@ -230,6 +230,43 @@ def test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check() -> N
     assert not live_run.matches("control", end)
 
 
+THIRD_ATTEMPT_JUDGE = (
+    "ValueError: evidence seeds [3, 4, 5, 6, 7] aren't the pre-registered [1, 2, 3, 4, 5, 6, 7, 8]"
+)
+
+
+@pytest.mark.scenario("The below-threshold case ends at the judge's threshold comparison")
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("mean paired improvement +0.0120 vs min_improvement 0.15", True),
+        ("mean paired improvement -0.0030 vs min_improvement 0.15", True),
+        (THIRD_ATTEMPT_JUDGE, False),
+        ("mean paired improvement +0.0120 vs min_improvement 0.05", False),
+    ],
+    ids=["below the bar", "a loss", "third attempt: seeds", "a lowered bar"],
+)
+def test_the_below_threshold_case_ends_at_the_threshold_comparison(
+    output: str, expected: bool
+) -> None:
+    """The third live attempt's below-threshold case was stopped by the judge on seeds the
+    job didn't run, never comparing the threshold, and the driver called it "as
+    expected": the case's end said only "checks failed: judge". The judge's own line is in
+    the end now, and the case is as expected only when that line compares the measured
+    difference with the registered bar (0.15)."""
+    gate = json.dumps({**PASSING, "judge": "fail", "judge_output": output, "code_sha": "c"})
+    outcome = "FAIL: no passing gate (gate fail) | finisher said: x"
+    end = live_run.classify(
+        _snap({**APPROVED, "gate": gate, "outcome": outcome}),
+        clone_sha=SHA,
+        killed=None,
+        descends=lambda c: True,
+    )
+    assert end.kind == "BLOCKED", end
+    assert output in end.detail, end
+    assert live_run.matches("below-threshold", end) is expected, end
+
+
 # --- the limits are the driver's own ------------------------------------------------------
 
 CHILD = """
@@ -512,13 +549,18 @@ REHEARSAL_PREREG = (
 )
 
 
-def fake_cli(bin_dir: Path, case: live_run.Case, version: str = "2.1.340") -> None:
+def fake_cli(
+    bin_dir: Path,
+    case: live_run.Case,
+    version: str = "2.1.340",
+    prereg: str = REHEARSAL_PREREG,
+) -> None:
     """A `claude` on PATH that is `fake_claude.py`: the model's replies, nothing else."""
     bin_dir.mkdir()
     script = bin_dir / "fake_claude.py"
     shutil.copy(Path(__file__).with_name("fake_claude.py"), script)
     plan = {
-        "preregistration": REHEARSAL_PREREG,
+        "preregistration": prereg,
         **{"file": case.file, "old": case.old, "new": case.new},
         "version": f"{version} (Claude Code)",
     }
@@ -704,3 +746,70 @@ def test_the_preflight_refuses_to_start_with_the_reason(
         not (work / "state" / "runs.db").exists() and not (work / "state" / "mailbox.db").exists()
     )
     assert not (work / "evidence" / "report.json").exists()
+
+
+@pytest.mark.scenario("A rehearsed proposer that lowers the threshold is refused by name")
+def test_the_rehearsal_refuses_a_proposer_that_lowers_the_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The driver's real path, the below-threshold case, with a stand-in proposer that
+    pre-registers a lower bar (0.05) than the project registers (0.15): the run must end
+    at the proposer gate's refusal, named, before the human is asked."""
+    lowered = REHEARSAL_PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05")
+    assert lowered != REHEARSAL_PREREG
+    fake_cli(tmp_path / "bin", live_run.CASES["below-threshold"], prereg=lowered)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    evidence = tmp_path / "work" / "evidence"
+    code = live_run.main(
+        ["--case", "below-threshold", "--template-sha", template_head(),
+         "--agents", "claude-cli:sonnet", "--work", str(tmp_path / "work"),
+         "--template", str(REPO_ROOT), "--seconds", "300", "--calls", "12",
+         "--reply-minutes", "5", "--allow-same-vendor"]
+    )  # fmt: skip
+    report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
+    log = (evidence / "child.log").read_text(encoding="utf-8", errors="replace")
+    assert not (evidence / "request-1.md").exists(), report
+    assert report["approval"]["requests"] == [], report
+    end = report["end"]
+    assert end.startswith("REFUSED: the proposer gate refused the pre-registration"), (
+        end,
+        log[-2000:],
+    )
+    assert "[pre-registration] experiment.md at the base registers min_improvement 0.15" in end
+    assert "the proposal 0.05" in end, end
+    assert code == 1  # not the case's own end: the case never reached the judge
+
+
+@pytest.mark.scenario("A rehearsed proposer that lowers the threshold is refused by name")
+@pytest.mark.parametrize("killed", [None, "calls"])
+def test_a_run_the_proposer_gate_refused_ends_refused_by_name(killed: str | None) -> None:
+    refusal = (
+        "InvalidAction: [pre-registration] threshold.toml at the base registers"
+        " min_improvement 0.15, the proposal 0.05: write min_improvement = 0.15"
+    )
+    snap = live_run.Snapshot(
+        run_id="r1",
+        status="stalled",
+        calls=4,
+        artifacts={},
+        records=[
+            {"agent": "coordinator", "wall_seconds": 1.0, "outcome": "ok", "detail": ""},
+            {
+                "agent": "proposer",
+                "wall_seconds": 1.0,
+                "outcome": "invalid_action",
+                "detail": refusal,
+            },
+        ],
+        approvals=[],
+        result="no pending messages and no final answer (1 dead-lettered)",
+    )
+    end = live_run.classify(snap, clone_sha=SHA, killed=killed, descends=lambda c: True)
+    assert end.kind == "REFUSED" and refusal in end.detail, end
+    assert not any(live_run.matches(c, end) for c in live_run.CASES)
+    ok = {**snap.records[1], "outcome": "ok", "detail": ""}
+    other = live_run.classify(
+        live_run.Snapshot(**{**snap.__dict__, "records": [snap.records[0], ok]}),
+        clone_sha=SHA, killed=killed, descends=lambda c: True,
+    )  # fmt: skip
+    assert other.kind in ("DEAD", "NOT APPROVED"), other  # no refusal, no REFUSED
