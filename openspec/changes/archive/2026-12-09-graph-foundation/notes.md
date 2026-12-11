@@ -5,6 +5,7 @@
 - 2026-12-09: the user typed "go" in this session (agentic-starter cloud session) and attached `ianlai2/agentgraph` read-only.
 - 2026-12-09: steering relays the user's words "Batch everything to maximize each 5hr session window; i approve everything until then" (said to steering, not in this session): proposals on the backlog are pre-approved until 13:00 UTC; merge, deploy, paid services and handoff stay excluded.
 - 2026-12-09: steering review APPROVED at `38a35b6`, with 3 required changes and 6 suggestions (comment on PR #1). Steering says the user made it project manager while they're away (about 8 hours). **The user's own approval of PR #1 is still outstanding; the user decides the merge.**
+- 2026-12-11: the owner decided that checklist item 30 counts a CI run for readiness only when it is green on attempt 1 at the head: a red that turned green on a re-run is a flake, recorded under the failure protocol with its fix pushed, and the new head must be green on attempt 1. `PR_CHECKLIST` item 30, the PR template and the AGENTS.md row carry it, and the readiness check refuses a linked run whose `run_attempt` isn't 1 (`tests/test_governance.py::test_a_green_that_needed_a_re_run_never_counts`, its re-run, unknown-attempt and non-number cases, test-first; spec scenario "A green that needed a re-run never supports Ready to merge").
 
 ## Corrections
 
@@ -172,6 +173,7 @@ The rules changed (every PR push runs both OSes again), and the guard now parses
 - Codex row 6 on PR 1 (10 Dec), before the fix: `test_a_yes_needs_a_reviewer_from_another_vendor[Anthropic]` and `[anthropic (another session)]` failed (no vendor problem named), and `[no-implementer]` failed (the field wasn't read).
 - Codex row 2 on PR 1 (10 Dec), the test before the fix: drive exited 0, "runs recorded in experiments/runs/<sha>/drive.json", with the run folder a link to a folder outside the repository (`assert 0 == 1`).
 - F53 interim check: written first, `test_a_change_to_what_judges_the_pr_must_be_named` failed with `TypeError: check_pr_body() got an unexpected keyword argument 'changed'` (5 cases) and `test_ci_passes_the_prs_changed_files_to_the_body_check` with `AssertionError` on the workflow lacking `git diff --name-only "$BASE...$HEAD"`.
+- The readiness check before it read the run's attempt, on a run green on attempt 2: `AssertionError: ['run 123: job openspec did not run (every CI job must run green)', 'run 123: job lint did not run (every CI job must run green)']`, no problem naming the attempt; the same for a run with no `run_attempt`.
 
 ## Spec gaps not closed
 

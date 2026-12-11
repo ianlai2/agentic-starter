@@ -272,7 +272,7 @@ ITEMS_31_TO_34 = (
 
 def test_the_checklist_has_the_34_items_word_for_word() -> None:
     """The owner's list as approved on 2026-12-10 (items 31 to 34 and the sentences added to
-    items 16 and 19); both repos pin this text."""
+    items 16 and 19), and item 30 as decided on 2026-12-11; both repos pin this text."""
     assert len(g.PR_CHECKLIST) == 34
     assert len(set(g.PR_CHECKLIST)) == 34
     assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
@@ -282,9 +282,11 @@ def test_the_checklist_has_the_34_items_word_for_word() -> None:
         "Results state where they were verified (CI run, local, which OS). A red check with"
         ' zero steps is "not run", not a failure.'
     )
-    assert g.PR_CHECKLIST[29] == (
-        "A PR is called ready only when a full CI run, Windows job included, is green at its"
-        " head SHA and is linked in the PR body."
+    assert g.PR_CHECKLIST[29] == (  # item 30 as the owner decided it on 2026-12-11
+        "A PR is called ready only when a full CI run, Windows job included, is green on"
+        " attempt 1 at its head SHA and is linked in the PR body; a green that needed a re-run"
+        " never counts: a red that turned green on a re-run is a flake, recorded under the"
+        " failure protocol with its fix pushed, and the new head must be green on attempt 1."
     )
     assert g.PR_CHECKLIST[30:] == ITEMS_31_TO_34
 
@@ -332,7 +334,7 @@ def _all_jobs(**conclusions: str) -> dict[str, object]:
 
 def _run_json(**over: object) -> dict[str, object]:
     run = {"id": 123, "path": ".github/workflows/ci.yml", "head_sha": HEAD,
-           "status": "completed", "conclusion": "success"}  # fmt: skip
+           "status": "completed", "conclusion": "success", "run_attempt": 1}  # fmt: skip
     return {**run, **over}
 
 
@@ -513,6 +515,26 @@ def test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head(
     assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
     problems = g.check_pr_body(body, head=HEAD, run=run, jobs=jobs, isolated=True)
     assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.scenario("A green that needed a re-run never supports Ready to merge")
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        (_run_json(run_attempt=2), "attempt 2, not attempt 1"),
+        ({k: v for k, v in _run_json().items() if k != "run_attempt"},
+         "attempt None, not attempt 1"),
+        (_run_json(run_attempt=True), "attempt True, not attempt 1"),
+    ],
+    ids=["green-on-a-re-run", "attempt-unknown", "attempt-not-a-number"],
+)  # fmt: skip
+def test_a_green_that_needed_a_re_run_never_counts(run: dict[str, object], expected: str) -> None:
+    """Item 30 as decided on 2026-12-11: a red that turned green on a re-run is a flake.
+    The run cited for "yes" must be green on attempt 1 at the head."""
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+    problems = g.check_pr_body(body, head=HEAD, run=run, jobs=_all_jobs(), isolated=True)
+    assert any(expected in p and "flake" in p for p in problems), problems
 
 
 def test_the_pr_body_workflow_fetches_the_linked_run() -> None:

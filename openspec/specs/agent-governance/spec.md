@@ -51,7 +51,7 @@ AGENTS.md SHALL require that the final review of a change is done by a model fro
 - **THEN** the PR template contains a field for the reviewing vendor, the PASS/FAIL verdict and the head SHA
 
 ### Requirement: The PR body check holds the merge line
-The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head in which every job ran and succeeded; a skipped job SHALL count as not run. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
+The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
 
 #### Scenario: Ready to merge while the test gate is not isolated
 - **GIVEN** a body saying "Ready to merge: yes" beside a green run and a PASS, or "Ready to merge: no" without the reason, or no status line
@@ -67,6 +67,11 @@ The PR-body workflow SHALL fail a body whose `## Review` section lacks the revie
 - **GIVEN** a "yes" whose linked run skipped `lint`, or lacks the `openspec` job
 - **WHEN** the PR-body check runs with the test gate isolated
 - **THEN** it fails, saying the job was not run
+
+#### Scenario: A green that needed a re-run never supports Ready to merge
+- **GIVEN** a "yes" whose linked run at the head is green on attempt 2, or whose attempt is unknown
+- **WHEN** the PR-body check runs with the test gate isolated
+- **THEN** it fails, saying the run is not attempt 1 and that a red turned green on a re-run is a flake to record and fix
 
 #### Scenario: Public text with a local path, an email or a whose-machine phrase
 - **GIVEN** added lines or a body with a user's home directory (under home, Users or root's home), an email address, or a phrase saying whose machine something ran on
