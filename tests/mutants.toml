@@ -592,8 +592,9 @@ test = "tests/graph/test_live_run.py::test_artifacts_not_bound_to_the_clone_are_
 [[mutant]]
 name = "a block by the verifier agent counts as the judge's"
 file = "experiment_graph/live_run.py"
-find = '''        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"
-        r" vs min_improvement 0\.15; exploratory$",'''
+find = '''        r"^checks failed: judge; judge said: fail: mean paired improvement [-+]\d+\.\d+ over .*"
+        r"; mean improvement [-+]\d+\.\d+ is below the pre-registered min_improvement 0\.15"
+        r"(; .*)?; exploratory$",'''
 replace = '        r"",'
 test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"
 
@@ -852,8 +853,8 @@ test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_no
 [[mutant]]
 name = "the below-threshold case takes a judge that failed beside another check"
 file = "experiment_graph/live_run.py"
-find = '''        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"'''
-replace = '''        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"'''
+find = '''        r"^checks failed: judge; judge said: fail: mean paired improvement [-+]\d+\.\d+ over .*"'''
+replace = '''        r"^checks failed: (.+, )?judge; judge said: fail: mean paired improvement [-+]\d+\.\d+ over .*"'''
 test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
 
 [[mutant]]

@@ -141,9 +141,11 @@ CASES = {
         # The judge's threshold comparison at the registered bar (the toy's threshold.toml),
         # not any judge failure: the third live attempt's judge stopped on seeds the job
         # didn't run (the binding failed too), and its end read as expected. The judge alone:
-        # the binding never compares the mean with the bar.
-        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"
-        r" vs min_improvement 0\.15; exploratory$",
+        # the binding never compares the mean with the bar. On this branch the judge is the
+        # paired test (`ml_checks.stats.verdict`), whose reason names the bar it compared.
+        r"^checks failed: judge; judge said: fail: mean paired improvement [-+]\d+\.\d+ over .*"
+        r"; mean improvement [-+]\d+\.\d+ is below the pre-registered min_improvement 0\.15"
+        r"(; .*)?; exploratory$",
     ),
     "control": Case(
         "C = 1.0", "C = 0.5", NOT_ISOLATED_END, r"^every check passed.*\bexploratory, so not a"

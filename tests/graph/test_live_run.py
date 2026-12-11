@@ -237,19 +237,38 @@ def test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check() -> N
 THIRD_ATTEMPT_JUDGE = (
     "ValueError: evidence seeds [3, 4, 5, 6, 7] aren't the pre-registered [1, 2, 3, 4, 5, 6, 7, 8]"
 )
+# The judge's lines on this branch, as `gates.judge` writes them from
+# `ml_checks.stats.verdict` (the paired test, its interval and its p value).
+GAIN_BELOW_BAR = (
+    "fail: mean paired improvement +0.0120 over 5 seeds, 95% interval [+0.0080, +0.0160],"
+    " one-sided p = 0.0312; min_improvement 0.15;"
+    " mean improvement +0.0120 is below the pre-registered min_improvement 0.15"
+)
+LOSS_BELOW_BAR = (
+    "fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0335, +0.0150],"
+    " one-sided p = 0.7188; min_improvement 0.15;"
+    " mean improvement -0.0075 is below the pre-registered min_improvement 0.15;"
+    " the 95% interval [-0.0335, +0.0150] includes 0;"
+    " not significant: one-sided p = 0.7188 > alpha 0.05"
+)
+GAIN_BELOW_LOWERED_BAR = (
+    "fail: mean paired improvement +0.0120 over 5 seeds, 95% interval [+0.0080, +0.0160],"
+    " one-sided p = 0.0312; min_improvement 0.05;"
+    " mean improvement +0.0120 is below the pre-registered min_improvement 0.05"
+)
 
 
 @pytest.mark.scenario("The below-threshold case ends at the judge's threshold comparison")
 @pytest.mark.parametrize(
     ("output", "label", "expected"),
     [
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", "exploratory", True),
-        ("mean paired improvement -0.0030 vs min_improvement 0.15", "exploratory", True),
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", None, True),
+        (GAIN_BELOW_BAR, "exploratory", True),
+        (LOSS_BELOW_BAR, "exploratory", True),
+        (GAIN_BELOW_BAR, None, True),
         (THIRD_ATTEMPT_JUDGE, "exploratory", False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.05", "exploratory", False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", "confirmatory", False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", "binding failed too", False),
+        (GAIN_BELOW_LOWERED_BAR, "exploratory", False),
+        (GAIN_BELOW_BAR, "confirmatory", False),
+        (GAIN_BELOW_BAR, "binding failed too", False),
     ],
     ids=[
         "below the bar",
