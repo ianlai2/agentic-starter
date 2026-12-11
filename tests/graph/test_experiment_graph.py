@@ -937,19 +937,28 @@ def test_a_settings_edit_that_would_move_the_baseline_is_refused(
 @pytest.mark.scenario("Approved text disagrees with the committed threshold")
 def test_approved_text_must_match_the_committed_threshold(toy: Project, tmp_path: Path) -> None:
     """The project raises its registered bar after the human was shown it and before the
-    reply, so the approval records a base whose threshold.toml the approved text no longer
-    matches. The proposer gate compared the terms when it asked; the gate's own judge would
-    pass; the base binding refuses the disagreement (the layer behind the proposer gate)."""
+    reply. The code the human was shown was made at the old base, so it approves nothing
+    (steering's item (1)). The base binding is the layer behind that: handed a code made at
+    the new base, as if the gate had missed the move, the run reaches the verifier's gate,
+    whose own judge would pass, and the base binding refuses the disagreement."""
     project = copy_project(toy, tmp_path / "p")
     threshold = project.root / "threshold.toml"
 
     async def raises_the_bar_then_approves(orc: Orchestrator, run_id: str) -> None:
         await until("the gate asked the human to approve", lambda: bool(_human_asks(orc, run_id)))
+        shown = re.search(r"approve ([0-9a-f]{12})", _human_asks(orc, run_id)[-1])
+        assert shown
         text = threshold.read_text(encoding="utf-8")
         assert "min_improvement = 0.15" in text
         threshold.write_text(text.replace("min_improvement = 0.15", "min_improvement = 0.2"))
         project.commit_all("raise the registered bar")
-        await _approve_when_asked()(orc, run_id)
+        orc.ping(run_id, "proposer", f"approve {shown.group(1)}", sender=HUMAN)
+        await until("the stale code was read", lambda: _quiet(orc, run_id))
+        q = "SELECT content FROM artifacts WHERE run_id=? AND key=?"
+        assert orc.store.db.execute(q, (run_id, gates.APPROVAL)).fetchone() is None
+        prereg = orc.store.db.execute(q, (run_id, gates.PREREG)).fetchone()["content"]
+        moved = gates.approval_code(prereg, run_id, project.git("rev-parse", "HEAD").strip())
+        orc.ping(run_id, "proposer", f"approve {moved[:12]}", sender=HUMAN)
 
     run = run_graph(project, tmp_path, cooperative(), raises_the_bar_then_approves)
     gate = json.loads(run.artifact("gate") or "{}")
