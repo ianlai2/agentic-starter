@@ -113,6 +113,7 @@ This run's evidence was not committed, so the output above is a record of what w
 - The judge prints ASCII `PASS:`/`FAIL:`, so it can't hit the cp1252 problem `verify` had on Windows.
 - **The toy runs 5 seeds (3–7), not 3** (batch 5). `ml_checks.stats` (#5) can't reach p ≤ 0.05 with fewer than 5 seeds. I computed the paired differences for seeds 3–12 before choosing (default config: all positive; `C = 0.5`: all positive; noise features: mostly negative), so seeds 6 and 7 are not fresh, and `experiment.md` says so. The confirmatory run above is the 3-seed one; the 5-seed run is the lifecycle test's. **Needs the user's call:** whether to redo a confirmatory run on new fresh seeds.
 - **`configs/run.toml` split into `model.toml` and `eval.toml`** (batch 5): the candidate tunes the model, the gate protects the evaluation.
+- 2026-12-11, steering's freshness conditions: `experiments/verify.toml` marks every seed that has run in `used_seeds` (0 to 7). The toy has no fresh seeds, so every toy run is exploratory until it gets some: a project lists new seeds in `seeds` (and moves them to `used_seeds` once run). The experiment graph reads the list; the kit ignores it, so the committed evidence and its checks are unchanged.
 
 ## Handoffs
 

@@ -82,6 +82,11 @@ Every run section of the change's `notes.md` SHALL name its committed evidence, 
 - **WHEN** the config's comment on its seed list is read
 - **THEN** it calls no seed fresh that `experiment.md` says is not, and says a run on those seeds is exploratory
 
+#### Scenario: The project marks every seed it has run as used
+- **GIVEN** `experiments/verify.toml` and the seeds `experiment.md` says have run (0 to 7)
+- **WHEN** its `used_seeds` list is read
+- **THEN** it lists every one of them and every seed in `seeds`, so the toy has no fresh seed and every toy run is exploratory until the project lists new seeds
+
 #### Scenario: Notes that claim more seeds than the evidence
 - **GIVEN** the repo's notes and their committed evidence
 - **WHEN** `scripts/notes_evidence.py` compares them

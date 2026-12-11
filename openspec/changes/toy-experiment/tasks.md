@@ -22,6 +22,7 @@
 - [x] 3.4 Threshold test compares floats (item 12): `test_threshold_is_preregistered_in_experiment_md`.
 - [x] 3.5 Steering's brief, item 2 (codex round 2, PR 2): the judge refuses a boolean metric, a metric block that isn't an object and a seed list that isn't integers; the judge's header and `experiment.md` state the 5-seed rule. Tests: `test_judge_fails_closed[boolean-metric]` and the five cases after it, `test_the_judge_and_the_preregistration_state_its_seed_rule`.
 - [x] 3.6 Notes match the evidence (the owner's request of 10 Dec): `scripts/notes_evidence.py`, and the batch-2 result labelled exploratory. Tests: `tests/test_notes_evidence.py`, `test_the_committed_three_seed_result_is_not_a_pass`.
+- [x] 3.7 The seeds that have run are marked (`used_seeds` in `experiments/verify.toml`, steering's condition for freshness, 11 Dec): 0 to 7, so the toy has no fresh seed and every toy run is exploratory until it gets some. Test: `test_the_project_marks_every_seed_it_has_run_as_used`.
 
 ## 4. Verification
 

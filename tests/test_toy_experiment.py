@@ -421,6 +421,19 @@ def test_the_config_makes_no_seed_claim_the_preregistration_contradicts() -> Non
     assert "exploratory" in comment, seeds_line
 
 
+@pytest.mark.scenario("The project marks every seed it has run as used")
+def test_the_project_marks_every_seed_it_has_run_as_used() -> None:
+    """The experiment graph's gate reads `used_seeds` to label a run exploratory or
+    confirmatory (an unmarked seed would count as fresh). Every seed experiment.md says
+    has run (0 to 7) is marked, so the toy has no fresh seed: every toy run is
+    exploratory until the project lists new seeds and runs them."""
+    config = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))
+    used = config["verify"]["used_seeds"]
+    assert isinstance(used, list) and all(type(s) is int for s in used), used
+    assert set(range(8)) <= set(used), used
+    assert set(config["verify"]["seeds"]) <= set(used), "a toy seed is unmarked, so it reads fresh"
+
+
 def _stated_seed_floors(text: str) -> list[int]:
     import re
 
