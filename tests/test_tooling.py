@@ -1171,3 +1171,78 @@ def test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest() -> Non
     assert len(hooks) == 1, "tests/conftest.py defines no pytest_terminal_summary"
     summary = ast.unparse(hooks[0])
     assert "mutant_times(" in summary and "write_line" in summary, summary
+
+
+CONFIRMED = "openspec/changes/archive/2026-12-09-graph-foundation/notes.md"
+
+
+def confirmation_problems(text: str, root: Path) -> list[str]:
+    """What's wrong with a notes file's `## Confirmations by test id` table: a correction
+    (a `- [class]` line under `## Corrections`) with no row, a row for a line that is no
+    correction, a row that names no test and doesn't say "none", or a test that doesn't
+    exist (no `def <name>(` in its file). It can't see whether a named test holds the fix:
+    that was read, and the row says so."""
+    lines = text.split("\n")
+    if "## Corrections" not in lines:
+        return ["the notes have no `## Corrections`"]
+    wanted: set[int] = set()
+    for n, x in enumerate(lines, 1):
+        if n > lines.index("## Corrections") + 1 and x.startswith("## "):
+            break
+        if n > lines.index("## Corrections") + 1 and x.startswith("- ["):
+            wanted.add(n)
+    table = text.partition("## Confirmations by test id\n")[2].partition("\n## ")[0]
+    rows = [x for x in table.splitlines() if re.match(r"\| \d+ \|", x)]
+    if not rows:
+        return ["the notes have no `## Confirmations by test id` rows"]
+    problems: list[str] = []
+    seen = set()
+    for row in rows:
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        line = int(cells[0])
+        seen.add(line)
+        if line not in wanted:
+            problems.append(f"line {line} is no correction under `## Corrections`")
+        ids = re.findall(r"`(tests/[^`:]+)::(\w+)`", cells[2])
+        if not ids and cells[2] != "none":
+            problems.append(f"line {line}: names no test and doesn't say none")
+        for file, name in ids:
+            path = root / file
+            found = path.is_file() and re.search(
+                rf"^\s*(?:async\s+)?def {re.escape(name)}\(",
+                path.read_text(encoding="utf-8"),
+                re.MULTILINE,
+            )
+            if not found:
+                problems.append(f"line {line}: {file}::{name} doesn't exist")
+    problems += [f"line {n}: a correction with no row" for n in sorted(wanted - seen)]
+    return problems
+
+
+def test_every_correction_is_confirmed_by_a_test_that_exists() -> None:
+    """Steering's item 5h: each correction in the graph-foundation notes has a row naming the
+    tests that fail if its fix is undone (or saying none does), and each test named exists."""
+    root = Path(__file__).resolve().parent.parent
+    text = (root / CONFIRMED).read_text(encoding="utf-8")
+    assert confirmation_problems(text, root) == []
+
+
+def test_the_confirmation_check_catches_a_gone_test_and_a_missing_row(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_here():\n    pass\n", "utf-8")
+    head = "# Notes\n\n## Corrections\n\n- [platform] one\n- [config] two\n- [config] three\n"
+    table = (
+        "\n## Confirmations by test id\n\n| Line | Class | Tests | Held |\n|---|---|---|---|\n"
+        "| 5 | platform | `tests/test_a.py::test_here` | whole |\n"
+        "| 6 | config | `tests/test_a.py::test_gone` | whole |\n"
+        "| 9 | config | none | prose |\n"
+        "\n## Proofs that checks fail\n"
+    )
+    assert confirmation_problems(head + table, tmp_path) == [
+        "line 6: tests/test_a.py::test_gone doesn't exist",
+        "line 9 is no correction under `## Corrections`",
+        "line 7: a correction with no row",
+    ]
+    assert confirmation_problems(head, tmp_path) == [
+        "the notes have no `## Confirmations by test id` rows"
+    ]

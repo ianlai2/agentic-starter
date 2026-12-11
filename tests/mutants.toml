@@ -1202,3 +1202,10 @@ file = "tests/test_mutants.py"
 find = '            " nothing: the copy or the test must be fixed, not the mutant" + "".join(own)'
 replace = '            " nothing: the copy or the test must be fixed, not the mutant"'
 test = "tests/test_mutants.py::test_a_target_that_fails_unchanged_is_shown_with_its_own_failure"
+
+[[mutant]]
+name = "a confirmation that names a test that is gone passes (steering's item 5h)"
+file = "tests/test_tooling.py"
+find = "                problems.append(f\"line {line}: {file}::{name} doesn't exist\")"
+replace = "                pass  # a gone test passes"
+test = "tests/test_tooling.py::test_the_confirmation_check_catches_a_gone_test_and_a_missing_row"
