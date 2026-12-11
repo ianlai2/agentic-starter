@@ -1024,11 +1024,14 @@ sys.modules[__name__] = _real
 def test_gate_kit_ignores_modules_planted_in_the_checkout(
     toy: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A root-level json.py in the implementer's commit (no protected script lives at the
-    root here, so the handoff's shadow rule lets it through) can't replace the standard
-    library inside the gate: the gate's check-evidence runs the real json."""
+    """A root-level json.py in the implementer's commit can't replace the standard library
+    inside the gate: the gate's check-evidence runs the real json. The handoff's shadow
+    rule would refuse it first, since the toy's verify commands run `train.py` from the
+    root (`gates.command_import_folders`, codex PR 3 row 2); this test checks the layer
+    behind that rule, so it switches the rule's folders off, and nothing else."""
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project, monkeypatch)  # no protected script at the root: json.py reaches the gate
+    open_scoring(project, monkeypatch)  # no protected script at the root
+    monkeypatch.setattr(gates, "command_import_folders", lambda *_: set())  # json.py gets through
 
     def plants_json(workdir: Path) -> None:
         _tune(workdir)
