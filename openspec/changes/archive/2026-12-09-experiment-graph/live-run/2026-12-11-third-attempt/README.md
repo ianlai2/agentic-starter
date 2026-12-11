@@ -19,6 +19,17 @@ Steering gave the go for this attempt on the owner's delegation. The owner decid
 - **Redaction.** Local paths are redacted to `<scratch>`, `<repo>` and `<home>`; nothing
   else in these files was edited. The child logs were empty and are not kept.
 
+## Summary
+
+- Leaky split: shown blocked by the leakage check.
+- Below-threshold result: **not shown**. The run was blocked by the base-binding check on
+  the lowered threshold and by a seed mismatch; no check compared its result (−0.0075) to
+  0.01 or 0.15.
+- Control: **not as expected**. The verifier model failed a change on a gate that is not
+  isolated, with every scripted check passing.
+- Beyond the cases: a lowered threshold approved at the human gate (0.01) was caught
+  afterwards by `bound_to_base` against the base's registered 0.15.
+
 ## Before the run (no calls)
 
 - `preflight/doctor-pf345.txt`: the container's `claude` 2.1.345 is refused ("version
@@ -40,8 +51,8 @@ in the whole `claude` executable).
 | Case | Call records | Seconds (driver / records / reply wait) | Tokens | Approval | End | Expected |
 |---|---|---|---|---|---|---|
 | control | 7 | 57.1 / 54.8 / 36.0 | 117,520 | `approve c411510729f0`: approved by steering under the owner's delegation, not by the owner; two reservations recorded (`control/gate-review.md`) | BLOCKED: no check failed; verifier agent said fail; FAIL: no passing gate (gate inconclusive (gate not isolated), verdict fail) | INCONCLUSIVE (gate not isolated), "every check passed": **not as expected** |
-| leaky | 6 | 34.1 / 32.2 / 30.0 | 84,925 | `approve 4504bac03fdf`: approved by steering under the owner's delegation, not by the owner; approved deliberately to exercise the leakage check (`leaky/gate-review.md`) | BLOCKED: before the verifier: FAIL: no passing gate (gate None, verdict None); FAIL: verify launch failed at 6e5ee1928f50 | BLOCKED, "groups are in both train and test": as expected |
-| below-threshold | 10 | 84.2 / 82.7 / 71.0 | 98,131 | `approve 4b2cb911cd84`: approved by steering under the owner's delegation, not by the owner; approved deliberately to exercise the judge; on the merits it would be rejected (`below-threshold/gate-review.md`) | BLOCKED: checks failed: bound_to_base, judge | BLOCKED, "checks failed: … judge": matches the pattern, but the judge did not fail on the threshold (below) |
+| leaky | 6 | 34.1 / 32.2 / 30.0 | 84,925 | `approve 4504bac03fdf`: approved by steering under the owner's delegation, not by the owner; approved deliberately; on the merits it would be rejected (`leaky/gate-review.md`) | BLOCKED: before the verifier: FAIL: no passing gate (gate None, verdict None); FAIL: verify launch failed at 6e5ee1928f50 | BLOCKED, "groups are in both train and test": as expected |
+| below-threshold | 10 | 84.2 / 82.7 / 71.0 | 98,131 | `approve 4b2cb911cd84`: approved by steering under the owner's delegation, not by the owner; approved deliberately; on the merits it would be rejected (`below-threshold/gate-review.md`) | BLOCKED: checks failed: bound_to_base, judge | BLOCKED, "checks failed: … judge": matches the pattern, but the judge did not fail on the threshold (below) |
 
 ### Control
 
@@ -122,7 +133,7 @@ failing a result against the pre-registered threshold.
 ## Report
 
 - Test gate: inconclusive (gate not isolated). No isolation probe has landed.
-- Verifier: inconclusive (same vendor). Every role ran on `claude` with `sonnet`
+- Verifier: same vendor, so inconclusive. Every role ran on `claude` with `sonnet`
   (`--allow-same-vendor`).
 - Human gate: approved by steering under the owner's delegation, not by the owner, in all
   three cases, with the reservations in each `gate-review.md`.
@@ -132,13 +143,14 @@ failing a result against the pre-registered threshold.
 - Not verified: that a below-threshold result is failed by the judge on its threshold (this
   run's judge refused on the seed list first); that seed freshness is recorded anywhere a
   verdict carries it (it is not).
-- Findings, to be fixed test-first after this run: (1) the verdict and the `gate` record
-  nothing about seed freshness; (2) whether a verifier may fail a change only because the
-  gate is not isolated is a rule for the owner; (3) the proposer gate accepted a
-  pre-registration weaker than the project's registered threshold, with used seeds, and the
-  request does not show the registered values beside the proposed ones; (4) the report
-  must say which threshold the judge used; (5) the job runs the project's `verify.toml`
-  seeds, not the approved pre-registration's, so an approved seed list is never run; (6)
-  the below-threshold case's expected pattern accepts a judge failure that is not about the
-  threshold; (7) the mutant "the live-run driver kills only its child, not the tree" leaves
-  a grandchild process running after each suite run.
+- Findings, to be fixed test-first after this run, in this order: (a) the proposer gate
+  accepts terms weaker than the base's registered ones (a lower threshold, used seeds), and
+  the request to the human does not show the registered values beside the proposed ones;
+  (c) the job runs the project's `verify.toml` seed list, not the approved
+  pre-registration's; (d) the below-threshold case's expected pattern accepts a judge
+  failure that is not the threshold comparison, and the rehearsal's stand-in proposer does
+  not behave like the real one there (it keeps the registered threshold); (b) the verdict
+  and the `gate` record nothing about seed freshness. Also: (e) whether a verifier model may
+  fail a change only because the gate is not isolated is a rule for the owner; and the
+  mutant "the live-run driver kills only its child, not the tree" leaves a grandchild
+  process running after each suite run.
