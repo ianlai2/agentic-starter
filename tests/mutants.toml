@@ -937,7 +937,7 @@ test = "tests/graph/test_ablate.py::test_a_signed_run_missing_from_the_routing_t
 [[mutant]]
 name = "an end marker closes a run whose stage failed to sign (codex PR 4 row 3)"
 file = "experiment_graph/registry.py"
-find = "        if event == \"end\" and run_id in self._unsigned:"
+find = "        if event == \"end\" and self._went_unsigned(run_id):"
 replace = "        if False:"
 test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_keeps_an_old_pass_from_counting"
 
@@ -989,3 +989,24 @@ file = "experiment_graph/gates.py"
 find = "    if label_of(gate) == \"confirmatory\":\n        return f\"confirmatory ({gate.get('label_why')})\"\n"
 replace = "    if False:\n        return f\"confirmatory ({gate.get('label_why')})\"\n"
 test = "tests/graph/test_live_run.py::test_the_confirmatory_path_is_rehearsed_on_fresh_seeds"
+
+[[mutant]]
+name = "a restarted registry forgets a stage that failed to sign (steering's remaining item 1)"
+file = "experiment_graph/registry.py"
+find = "            self._persist_unsigned(run_id, event)"
+replace = "            pass"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart"
+
+[[mutant]]
+name = "the end marker reads only this process's memory of unsigned stages"
+file = "experiment_graph/registry.py"
+find = "        if run_id in self._unsigned:\n            return True"
+replace = "        return run_id in self._unsigned"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart"
+
+[[mutant]]
+name = "a locked registry loses the unsigned stage (no file beside it)"
+file = "experiment_graph/registry.py"
+find = "                f.write(json.dumps({\"run_id\": run_id, \"event\": event}) + \"\\n\")"
+replace = "                pass"
+test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart[database locked]"

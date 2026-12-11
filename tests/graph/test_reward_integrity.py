@@ -131,6 +131,38 @@ def test_a_failed_stage_sign_keeps_an_old_pass_from_counting(
     assert routing.rewards(db, key_file(tmp_path)) == {}  # counts neither way
 
 
+@pytest.mark.scenario("A stage that failed to sign keeps the run from ending after a restart")
+@pytest.mark.parametrize("failure", ["unsignable detail", "database locked"])
+def test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Steering's item 1 of the remaining list: the refusal of the end marker lived only in
+    the registry's memory, so a restarted orchestrator (a new Registry on the same file)
+    could close the run on its old pass. The failed stage is persisted before the failed
+    sign returns: in the registry when it can be written, else in a file beside it (a
+    locked database refuses that row too), and the end marker reads both."""
+    db = tmp_path / "runs.db"
+    (run_id,) = write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass", ended=False)])
+    reg = Registry(db, key_file=key_file(tmp_path))
+    if failure == "unsignable detail":
+        assert reg.sign(run_id, "job", result="fail", hours=float("nan")) is False
+    else:
+        real = sqlite3.connect
+
+        def locked(*args: object, **kwargs: object) -> sqlite3.Connection:
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(sqlite3, "connect", locked)
+        assert reg.sign(run_id, "job", result="fail", reason="rework broke it") is False
+        monkeypatch.setattr(sqlite3, "connect", real)
+    del reg  # the orchestrator restarts: nothing of the old registry's memory is left
+    again = Registry(db, key_file=key_file(tmp_path))
+    assert again.sign(run_id, "end") is False, "a restart forgot the unsigned stage"
+    assert routing.rewards(db, key_file(tmp_path)) == {}  # counts neither way
+    other = write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass", ended=False)])[0]
+    assert again.sign(other, "end") is True  # only the run with the unsigned stage
+
+
 def test_a_run_without_a_signed_plan_earns_nothing(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     write_planned(db, [FakeRun(implementer=("A", "a1"), gate="pass")])

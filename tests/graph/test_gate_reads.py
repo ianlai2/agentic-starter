@@ -90,6 +90,10 @@ SOURCES = {
     "routing.record: sqlite3.connect": "writes the plan to the registry, refused inside a"
     " work tree",
     "registry.Registry._connect: sqlite3.connect": "the registry, outside the project",
+    "registry.Registry._persist_unsigned: open": "appends to the file beside the registry,"
+    " outside the project (refused inside a work tree)",
+    "registry.Registry._went_unsigned: read_text": "the file beside the registry, outside"
+    " the project; a line it can't read refuses the end marker",
 }
 
 GIT_READS = ("show", "cat-file", "ls-tree", "diff")

@@ -11,6 +11,11 @@ gates count them as used, besides the project's ``used_seeds``, so a later run o
 in this registry is exploratory. Unsigned, like ``spend``: the registry is kept outside
 every git work tree, where no implementer writes.
 
+``unsigned`` names each run with a stage row that couldn't be signed, written before
+``sign`` returns, so a restarted orchestrator still refuses that run's end marker; when
+the database can't take that row either (locked), the run id goes to ``<runs.db>.unsigned``
+beside it, which ``sign`` reads too. Unsigned, like ``spend``.
+
 ``ledger`` is what routing and ablation learn from, and nothing else: the gates sign
 each stage outcome of a run (``approved``, ``handoff``, ``job``, ``gate``) with an
 HMAC-SHA256 key read from a file outside every git work tree, and each row's MAC covers
@@ -53,6 +58,8 @@ CREATE TABLE IF NOT EXISTS spend(
 CREATE INDEX IF NOT EXISTS spend_run ON spend(run_id, kind);
 CREATE TABLE IF NOT EXISTS seeds(
   run_id TEXT NOT NULL, seed INTEGER NOT NULL, ts REAL NOT NULL, PRIMARY KEY(run_id, seed));
+CREATE TABLE IF NOT EXISTS unsigned(
+  run_id TEXT NOT NULL, event TEXT NOT NULL, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, ts REAL NOT NULL,
@@ -190,17 +197,67 @@ class Registry:
 
         Without a key it signs nothing. It never raises into a gate: a row that can't be
         written is a stage with no signed outcome. Once one of a run's rows couldn't be
-        signed, its ``end`` marker is refused too, so the run never ends and counts
-        neither way: an earlier pass can't stand for a later stage that went unsigned.
+        signed, its ``end`` marker is refused too, also by a restarted process (the failed
+        stage is persisted first), so the run never ends and counts neither way: an
+        earlier pass can't stand for a later stage that went unsigned.
         """
         if self._key is None or not run_id:
             return False
-        if event == "end" and run_id in self._unsigned:
+        if event == "end" and self._went_unsigned(run_id):
             return False
         if not self._write(run_id, event, detail):
             self._unsigned.add(run_id)
+            self._persist_unsigned(run_id, event)
             return False
         return True
+
+    @property
+    def _unsigned_file(self) -> Path:
+        return self.path.with_name(self.path.name + ".unsigned")
+
+    def _persist_unsigned(self, run_id: str, event: str) -> None:
+        """Keep, past a restart, that a stage of `run_id` went unsigned: a row in the
+        registry, or, when the database refuses that too, a line in the file beside it."""
+        try:
+            with self._lock, self._connect() as db:
+                db.execute(
+                    "INSERT INTO unsigned(run_id, event, ts) VALUES(?, ?, ?)",
+                    (run_id, event, time.time()),
+                )
+            return
+        except sqlite3.Error:
+            pass
+        try:
+            with self._unsigned_file.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"run_id": run_id, "event": event}) + "\n")
+        except OSError:
+            pass  # only this process's memory keeps it (`self._unsigned`)
+
+    def _went_unsigned(self, run_id: str) -> bool:
+        """Whether a stage of `run_id` went unsigned, in this process or an earlier one;
+        True when that can't be read, so an end marker is never written on a guess."""
+        if run_id in self._unsigned:
+            return True
+        try:
+            with self._connect() as db:
+                q = "SELECT 1 FROM unsigned WHERE run_id = ? LIMIT 1"
+                if db.execute(q, (run_id,)).fetchone() is not None:
+                    return True
+        except sqlite3.Error:
+            return True
+        try:
+            lines = self._unsigned_file.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return False
+        except (OSError, UnicodeDecodeError):
+            return True
+        for line in lines:
+            try:
+                if json.loads(line).get("run_id") == run_id:
+                    return True
+            except (ValueError, AttributeError):
+                return True  # a line that can't be read could name this run
+        return False
 
     def _write(self, run_id: str, event: str, detail: dict[str, Any]) -> bool:
         assert self._key is not None

@@ -53,7 +53,7 @@ Routing and ablation SHALL read results only from ledger rows the gates signed w
 - **THEN** it refuses, naming the work tree, so no implementer worktree can reach the file its reward comes from
 
 ### Requirement: Rewards read only signed, ordered, ended runs
-Routing rewards and ablation SHALL take each run's implementer, arm and seed from the plan the ledger signed (`routing.record` signs it), never from the unsigned routing table, and one plan per run SHALL be a uniqueness constraint. A run SHALL count only once its signed `end` marker (signed by the finisher, with the number of the run's stage rows before it) is its last stage row; then the latest decisive row SHALL decide, in order. The ledger SHALL refuse a detail that is not a finite JSON object, and the gates SHALL never sign one. A routing proposal's shares SHALL load back as a config, and an ablation proposal SHALL say an arm is a label while `graph.build(arm=...)` switches nothing off.
+Routing rewards and ablation SHALL take each run's implementer, arm and seed from the plan the ledger signed (`routing.record` signs it), never from the unsigned routing table, and one plan per run SHALL be a uniqueness constraint. A run SHALL count only once its signed `end` marker (signed by the finisher, with the number of the run's stage rows before it) is its last stage row; then the latest decisive row SHALL decide, in order. Once a stage row of a run can't be signed, the registry SHALL refuse that run's `end` marker, also after a restart: it SHALL persist the failed stage before `sign` returns, in the registry, or in the file beside it (`<runs.db>.unsigned`) when the database refuses that row too, and SHALL refuse the end marker when either names the run or can't be read. The ledger SHALL refuse a detail that is not a finite JSON object, and the gates SHALL never sign one. A routing proposal's shares SHALL load back as a config, and an ablation proposal SHALL say an arm is a label while `graph.build(arm=...)` switches nothing off.
 
 #### Scenario: A later failure outranks an earlier gate pass
 - **GIVEN** a run whose gate passed, then a reworked handoff whose job failed, then its end marker
@@ -84,6 +84,11 @@ Routing rewards and ablation SHALL take each run's implementer, arm and seed fro
 - **GIVEN** a run with a signed gate pass, whose later stage row (a rework's failing job) could not be written to the ledger
 - **WHEN** the finisher signs the end marker
 - **THEN** the registry refuses the end marker, so the run never ends and counts neither way, and the old pass earns nothing
+
+#### Scenario: A stage that failed to sign keeps the run from ending after a restart
+- **GIVEN** a run with a signed gate pass, whose later stage row could not be signed, because its detail isn't finite or because the database was locked
+- **WHEN** the orchestrator restarts (a new registry on the same file) and the finisher signs the end marker
+- **THEN** the end marker is refused, so the run counts neither way, while another run's end marker is still signed
 
 #### Scenario: One plan per run, even from two connections
 - **GIVEN** a run with a recorded plan
