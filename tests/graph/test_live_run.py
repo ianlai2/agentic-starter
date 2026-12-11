@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import threading
 from collections.abc import Callable
@@ -283,6 +284,24 @@ threading.Event().wait()
 """
 
 
+def stalled_clock(state: Path, evidence: Path) -> Callable[[], float]:
+    """Past the wall only once the driver has had a snapshot of the stall: the first
+    reading that finds the run stalled still says 0, because the child may have committed
+    the stall after the driver's snapshot and before this reading (Windows CI caught that
+    race). Past the reply wait too if the driver puts a question to the human."""
+    seen: list[bool] = []
+
+    def clock() -> float:
+        if live_run.read_run(state).status != "stalled":
+            return 0.0
+        if not seen:
+            seen.append(True)
+            return 0.0
+        return 10_000.0 * (1 + len(list(evidence.glob("request-*.md"))))
+
+    return clock
+
+
 @pytest.mark.scenario("The live-run driver enforces its own limits")
 @pytest.mark.parametrize("limit", ["wall", "calls", "ask", "stalled", "quiet stall"])
 def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit: str) -> None:
@@ -294,14 +313,9 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         "wall": lambda: 10_000.0 if pids.exists() else 0.0,
         "calls": lambda: 0.0,
         "ask": lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
-        # Past the wall once stalled, and past the reply wait too if the driver asks.
-        "stalled": lambda: (
-            10_000.0 * (1 + len(list(evidence.glob("request-*.md"))))
-            if live_run.read_run(tmp_path).status == "stalled"
-            else 0.0
-        ),
+        "stalled": stalled_clock(tmp_path, evidence),
+        "quiet stall": stalled_clock(tmp_path, evidence),
     }
-    clocks["quiet stall"] = clocks["stalled"]
 
     # The clock is a state, not time. In "wall" it reads 10 000 s on only once the child
     # has started its grandchild, so the kill must reach a process the driver never saw.
@@ -345,6 +359,51 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         until_sync(f"process {pid} is gone", _gone(int(pid)))
     assert live_run.LIMIT_SECONDS == 900 and live_run.LIMIT_CALLS == 12
     assert live_run.REPLY_SECONDS == 20 * 60
+
+
+@pytest.mark.parametrize("letters", [0, 1], ids=["quiet stall", "dead-lettered"])
+def test_a_stall_between_the_drivers_snapshot_and_its_clock_ends_as_a_stall(
+    tmp_path: Path, letters: int
+) -> None:
+    """The interleaving Windows CI hit (run 48683574572), made certain: the run stalls after
+    the driver's snapshot and before its clock reading. The scripted clock may move past
+    the wall only once the driver could have read the stall, so the case ends as a stall,
+    never at the wall."""
+    child = tmp_path / "child.py"
+    child.write_text(CHILD, encoding="utf-8")
+    pids = tmp_path / "pids.json"
+    inner = stalled_clock(tmp_path, tmp_path / "evidence")
+    flipped: list[bool] = []
+
+    def clock() -> float:
+        if not flipped and live_run.read_run(tmp_path).status == "running":
+            db = sqlite3.connect(tmp_path / "mailbox.db")
+            with db:  # the child's run stalls, between the snapshot and this reading
+                db.execute(
+                    "UPDATE runs SET status='stalled', result=?",
+                    (f"no pending messages and no final answer ({letters} dead-lettered)",),
+                )
+            db.close()
+            flipped.append(True)
+        return inner()
+
+    def release() -> None:
+        until_sync("the child wrote its pids", pids.exists)
+        (tmp_path / "go").touch()
+
+    threading.Thread(target=release, daemon=True).start()
+    stop = live_run.supervise(
+        [sys.executable, str(child), str(tmp_path), "wall"],
+        state=tmp_path,
+        evidence=tmp_path / "evidence",
+        clone_sha=SHA,
+        cwd=tmp_path,
+        clock=clock,
+        poll=0.05,
+    )
+    assert flipped and stop.reason is None, stop
+    for pid in json.loads(pids.read_text()):
+        until_sync(f"process {pid} is gone", _gone(int(pid)))
 
 
 def test_a_child_that_trips_its_limit_before_publishing_its_pids_loses_them(

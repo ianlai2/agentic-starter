@@ -424,8 +424,15 @@ def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, bud
         return propose(inp, ctx)
 
     during = _approve_when_asked() if budget <= 5 else None
+    # A refused budget ends the run in seconds (it stalls); 30 s keeps a mutant that asks
+    # the human anyway from waiting out the default 120 s on every CI run.
     run = run_graph(
-        project, tmp_path, cooperative(proposer=proposer_that_reads), during, max_calls=5
+        project,
+        tmp_path,
+        cooperative(proposer=proposer_that_reads),
+        during,
+        timeout=120 if budget <= 5 else 30,
+        max_calls=5,
     )
     assert seen and all("at most 5 agent calls" in system for system, _ in seen), seen
     if budget <= 5:

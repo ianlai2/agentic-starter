@@ -338,7 +338,7 @@ name = "the live-run driver kills only its child, not the tree"
 file = "experiment_graph/live_run.py"
 find = "        tree.kill()\n        tree.close()\n"
 replace = "        tree.proc.kill()\n"
-test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit[wall]"
 
 [[mutant]]
 name = "the wait for steering's reply counts as wall time"
@@ -457,7 +457,7 @@ name = "a budget above the run's call bound goes to the human"
 file = "experiment_graph/gates.py"
 find = "            if self.max_calls is not None and (calls is None or calls > self.max_calls):"
 replace = "            if False:"
-test = "tests/graph/test_experiment_graph.py::test_the_proposer_gets_the_runs_call_bound"
+test = "tests/graph/test_experiment_graph.py::test_the_proposer_gets_the_runs_call_bound[30]"
 
 [[mutant]]
 name = "a stalled run with nothing asked runs on to the wall clock"
@@ -479,3 +479,10 @@ file = "experiment_graph/live_child.py"
 find = 'KIT = ("ml_checks",)'
 replace = "KIT = ()"
 test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"
+
+[[mutant]]
+name = "the stall clock passes the wall before the driver could see the stall"
+file = "tests/graph/test_live_run.py"
+find = "            seen.append(True)"
+replace = "            return 10_000.0"
+test = "tests/graph/test_live_run.py::test_a_stall_between_the_drivers_snapshot_and_its_clock_ends_as_a_stall"
