@@ -1594,6 +1594,8 @@ def test_the_verifier_is_told_to_judge_the_change_only() -> None:
     assert "Whether the gate is isolated is a fact the gate reports" in text, text
     assert "never a reason to fail the change" in text, text
     assert "inconclusive (gate not isolated)" in text and "human gate" in text, text
+
+
 def test_fixture_matches_a_real_graph_run(toy: Project, tmp_path: Path) -> None:
     """tests/graph/runs_fixture.py writes the rows a real scripted run writes."""
     from runs_fixture import FakeRun, write_runs
