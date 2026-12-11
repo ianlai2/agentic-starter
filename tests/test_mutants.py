@@ -54,11 +54,13 @@ def _git(cwd: Path, *args: str) -> str:
 
 def make_copy(root: Path, dest: Path) -> Path:
     """The working tree of `root` at `dest`, as a git repository whose HEAD is `root`'s
-    HEAD: the copied files stay as they are (uncommitted changes show as changes)."""
+    HEAD: the copied files stay as they are (uncommitted changes show as changes). It holds
+    HEAD alone, shallow (`--depth 1`), the same from a full checkout as from CI's one-commit
+    one: fetched whole from a shallow checkout it named a parent it didn't have."""
     shutil.copytree(root, dest, ignore=SKIP)
     head = _git(root, "rev-parse", "HEAD")
     _git(dest, "init", "-q")
-    _git(dest, "fetch", "-q", "--no-tags", str(root.resolve()), head)
+    _git(dest, "fetch", "-q", "--no-tags", "--depth", "1", root.resolve().as_uri(), head)
     _git(dest, "reset", "-q", "--mixed", head)
     return dest
 
@@ -238,6 +240,33 @@ def test_the_copy_is_a_git_repository_at_this_head(tmp_path: Path) -> None:
     dest = make_copy(ROOT, tmp_path / "repo")
     assert live_run.head(dest) == live_run.head(ROOT)
     assert _git(dest, "cat-file", "-t", live_run.head(ROOT)) == "commit"
+
+
+def test_the_copy_of_a_shallow_checkout_can_be_cloned(tmp_path: Path) -> None:
+    """CI checks out one commit (a shallow clone). The copy fetched that commit without its
+    shallow boundary, so its HEAD named a parent it didn't have, and the rehearsals' `git
+    clone --no-local` of it died ("Failed to traverse parents"): every live-run mutant was
+    refused on Linux CI as not passing unchanged. The copy holds HEAD alone, shallow, here
+    as on CI, and can be cloned."""
+    up = tmp_path / "up"
+    up.mkdir()
+    for args in (("init", "-q"), ("config", "user.email", "t@example.invalid")):
+        _git(up, *args)
+    _git(up, "config", "user.name", "t")
+    for n in ("one", "two"):
+        (up / "f.txt").write_text(n, encoding="utf-8")
+        _git(up, "add", "f.txt")
+        _git(up, "commit", "-q", "-m", n)
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", up.resolve().as_uri(), str(shallow))
+    assert _git(shallow, "rev-parse", "--is-shallow-repository") == "true"
+    dest = make_copy(shallow, tmp_path / "copy")
+    clone = subprocess.run(
+        ["git", "clone", "-q", "--no-local", "--no-checkout", str(dest), str(tmp_path / "c")],
+        capture_output=True, text=True, encoding="utf-8",
+    )  # fmt: skip
+    assert clone.returncode == 0, clone.stderr
+    assert _git(tmp_path / "c", "rev-parse", "HEAD") == _git(shallow, "rev-parse", "HEAD")
 
 
 ENDINGS = """

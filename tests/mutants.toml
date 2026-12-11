@@ -1188,3 +1188,10 @@ file = "tests/shards.py"
 find = "    order = sorted(took.items(), key=lambda kv: -kv[1])"
 replace = "    order = sorted(took.items(), key=lambda kv: kv[1])"
 test = "tests/test_tooling.py::test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest"
+
+[[mutant]]
+name = "the harness copy fetches a shallow checkout's HEAD whole (CI, 2026-12-11)"
+file = "tests/test_mutants.py"
+find = '    _git(dest, "fetch", "-q", "--no-tags", "--depth", "1", root.resolve().as_uri(), head)'
+replace = '    _git(dest, "fetch", "-q", "--no-tags", str(root.resolve()), head)'
+test = "tests/test_mutants.py::test_the_copy_of_a_shallow_checkout_can_be_cloned"
