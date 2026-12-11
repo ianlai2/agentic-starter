@@ -249,6 +249,7 @@ THIRD_ATTEMPT_JUDGE = (
         (THIRD_ATTEMPT_JUDGE, "exploratory", False),
         ("mean paired improvement +0.0120 vs min_improvement 0.05", "exploratory", False),
         ("mean paired improvement +0.0120 vs min_improvement 0.15", "confirmatory", False),
+        ("mean paired improvement +0.0120 vs min_improvement 0.15", "binding failed too", False),
     ],
     ids=[
         "below the bar",
@@ -257,6 +258,7 @@ THIRD_ATTEMPT_JUDGE = (
         "third attempt: seeds",
         "a lowered bar",
         "confirmatory",
+        "the binding failed too",
     ],
 )
 def test_the_below_threshold_case_ends_at_the_threshold_comparison(
@@ -268,9 +270,20 @@ def test_the_below_threshold_case_ends_at_the_threshold_comparison(
     the end now, and the case is as expected only when that line compares the measured
     difference with the registered bar (0.15). The end carries the gate's label (left out:
     exploratory), and the case expects an exploratory result: the toy has no fresh seeds."""
+    # The third attempt's end also failed the binding: an honest below-threshold run fails
+    # the judge alone (bind never compares the mean with the bar).
+    bound = "fail" if label == "binding failed too" else "pass"
+    label = "exploratory" if label == "binding failed too" else label
     labelled = {} if label is None else {"label": label}
     gate = json.dumps(
-        {**PASSING, "judge": "fail", "judge_output": output, "code_sha": "c", **labelled}
+        {
+            **PASSING,
+            "bound_to_base": bound,
+            "judge": "fail",
+            "judge_output": output,
+            "code_sha": "c",
+            **labelled,
+        }
     )
     outcome = "FAIL: no passing gate (gate fail) | finisher said: x"
     end = live_run.classify(

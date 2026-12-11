@@ -140,8 +140,9 @@ CASES = {
         "BLOCKED",
         # The judge's threshold comparison at the registered bar (the toy's threshold.toml),
         # not any judge failure: the third live attempt's judge stopped on seeds the job
-        # didn't run, and its end read as expected.
-        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"
+        # didn't run (the binding failed too), and its end read as expected. The judge alone:
+        # the binding never compares the mean with the bar.
+        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"
         r" vs min_improvement 0\.15; exploratory$",
     ),
     "control": Case(
