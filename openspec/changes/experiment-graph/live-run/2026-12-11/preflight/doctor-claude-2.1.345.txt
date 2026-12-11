@@ -1,0 +1,14 @@
+== container claude 2.1.345: refused
+  problem: check_graph refuses: agent 'coordinator' runs claude-cli, and its version 2.1.345 is not one the probe covered (2.1.303, 2.1.340); enable it explicitly with --allow-unprobed (Limits.allow_unprobed=True)
+  check_graph: agent 'coordinator' runs claude-cli, and its version 2.1.345 is not one the probe covered (2.1.303, 2.1.340); enable it explicitly with --allow-unprobed (Limits.allow_unprobed=True)
+  proposer_bound: 12
+  cli implementer: version 2.1.345
+  cli coordinator: version 2.1.345
+  cli proposer: version 2.1.345
+  cli verifier: version 2.1.345
+  cli finisher: version 2.1.345
+  agent env names: HOME HTTPS_PROXY LC_CTYPE NODE_EXTRA_CA_CERTS NO_PROXY PATH REQUESTS_CA_BUNDLE SHELL SSL_CERT_FILE TEMP TERM TMP TMPDIR XDG_DATA_DIRS https_proxy no_proxy
+  child env names: HOME HTTPS_PROXY LC_CTYPE NODE_EXTRA_CA_CERTS NO_PROXY PATH PYTHONIOENCODING PYTHONPATH REQUESTS_CA_BUNDLE SHELL SSL_CERT_FILE TEMP TERM TMP TMPDIR XDG_DATA_DIRS https_proxy no_proxy
+  ANTHROPIC_API_KEY in either: False
+  proposer argv: /opt/node22/bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob --permission-mode dontAsk --model sonnet
+  --bare in any argv: False

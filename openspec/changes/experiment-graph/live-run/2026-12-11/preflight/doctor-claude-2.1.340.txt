@@ -1,0 +1,13 @@
+== probed claude 2.1.340: passes
+  check_graph: passes
+  proposer_bound: 12
+  cli implementer: version 2.1.340
+  cli coordinator: version 2.1.340
+  cli proposer: version 2.1.340
+  cli verifier: version 2.1.340
+  cli finisher: version 2.1.340
+  agent env names: HOME HTTPS_PROXY LC_CTYPE NODE_EXTRA_CA_CERTS NO_PROXY PATH REQUESTS_CA_BUNDLE SHELL SSL_CERT_FILE TEMP TERM TMP TMPDIR XDG_DATA_DIRS https_proxy no_proxy
+  child env names: HOME HTTPS_PROXY LC_CTYPE NODE_EXTRA_CA_CERTS NO_PROXY PATH PYTHONIOENCODING PYTHONPATH REQUESTS_CA_BUNDLE SHELL SSL_CERT_FILE TEMP TERM TMP TMPDIR XDG_DATA_DIRS https_proxy no_proxy
+  ANTHROPIC_API_KEY in either: False
+  proposer argv: <scratch>/claude340/node_modules/.bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob --permission-mode dontAsk --model sonnet
+  --bare in any argv: False
