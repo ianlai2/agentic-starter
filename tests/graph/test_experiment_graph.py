@@ -1618,6 +1618,61 @@ def test_a_seed_a_run_recorded_as_used_is_not_fresh_again(toy: Project, tmp_path
     assert f"recorded as used by run {first.run_id} in the registry" in label["label_why"], label
 
 
+@pytest.mark.scenario("The brief offers confirmatory only when every seed is fresh")
+@pytest.mark.parametrize(
+    ("used", "recorded", "offered"),
+    [
+        ([0, 1, 2], {}, True),  # seeds 3 to 7, all fresh
+        ([0, 1, 2, 3], {}, False),  # one seed the project marks used
+        ([0, 1, 2], {5: ["an-earlier-run"]}, False),  # one seed another run recorded
+        ([0, 1, 2], None, False),  # the registry's recorded seeds couldn't be read
+    ],
+    ids=["all fresh", "one marked used", "one recorded used", "registry unread"],
+)
+def test_the_brief_offers_confirmatory_only_when_every_seed_is_fresh(
+    toy: Project,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    used: list[int],
+    recorded: dict[int, list[str]] | None,
+    offered: bool,
+) -> None:
+    """Steering, on the confirmatory rehearsal: the brief's block never said `confirmatory`,
+    so a proposer that copies it is always exploratory, and an exploratory run on fresh
+    seeds uses them up without anyone choosing that. When every seed the job runs is fresh
+    the block carries `confirmatory = true` and one line says what an exploratory run on
+    them costs; when any seed is used it carries no such line. The gate accepts the block
+    either way, and the human's question says which it is. When code couldn't read the
+    seeds other runs recorded, nothing is offered: the gate refuses confirmatory then."""
+    project = copy_project(toy, tmp_path / "p")
+    _mark_used(project, used)
+    base = gates._git(project.root, "rev-parse", "HEAD")
+    brief = gates.proposer_brief(
+        project.root, base, 12, recorded or {}, seeds_read=recorded is not None
+    )
+    found = re.search(r"```toml\n(.*?)```", brief, re.S)
+    assert found is not None, brief
+    block = found.group(1)
+    assert ("confirmatory = true" in block) is offered, block
+    warned = "an exploratory run on these fresh seeds uses them up" in brief
+    assert warned is offered, brief
+    prereg = gates.parse_preregistration(block)
+    assert prereg.confirmatory is offered, block
+    registry = Registry(tmp_path / "state" / "runs.db")
+    registry.use_seeds("an-earlier-run", list(recorded or {}))
+    proposer = gates.ProposerGate(None, [], project.root, registry=registry)
+    proposer._registered(prereg, "this-run")  # the gate accepts what the brief offers
+    # The gate's own brief, as the proposer gets it: the registry read, or not, by the gate.
+    monkeypatch.setattr(proposer, "_recorded", lambda run_id: recorded)
+    inp = AgentInput(
+        run_id="this-run", goal="g", agent="proposer", system="", inbox=[], artifacts={},
+        can_message=[], can_finish=False,
+    )  # fmt: skip
+    told = re.search(r"```toml\n(.*?)```", proposer.brief(inp).system, re.S)
+    assert told is not None
+    assert ("confirmatory = true" in told.group(1)) is offered, told.group(1)
+
+
 @pytest.mark.scenario("The verifier is handed the diff against the approved base")
 def test_the_verifier_is_handed_the_diff_against_the_approved_base(
     toy: Project, tmp_path: Path

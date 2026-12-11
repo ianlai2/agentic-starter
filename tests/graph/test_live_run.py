@@ -665,7 +665,8 @@ def rehearse(
     code = live_run.main(
         ["--case", case, "--template-sha", sha or template_head(), "--agents", "claude-cli:sonnet",
          "--work", str(tmp_path / "work"), "--template", str(template),
-         "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"]
+         "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"],
+        rehearsal=live_run.CASES[case].rehearsal_only,  # only a rehearsal-only case needs it
     )  # fmt: skip
     preflight = evidence / "preflight.json"
     assert (evidence / "report.json").exists(), (
@@ -1022,12 +1023,19 @@ def test_the_confirmatory_path_is_rehearsed_on_fresh_seeds(
     human is asked to approve a confirmatory pre-registration; the control ends
     inconclusive (the gate is not isolated) with the result labelled confirmatory, never
     "not a confirmed pass"; and the run's seeds are recorded as used in the run's
-    registry, so a later run on them in that registry is exploratory. The driver's
-    control pattern is the toy's, exploratory, so its report reads UNEXPECTED here."""
+    registry, so a later run on them in that registry is exploratory. It runs the driver's
+    rehearsal-only `confirmatory` case (steering's item 5c), whose pattern is the
+    confirmatory end, so the report reads as expected; the live command refuses that case
+    (`test_the_live_command_refuses_a_rehearsal_only_case`)."""
     assert "confirmatory = true\n[budget]" in CONFIRMATORY_PREREG
     template, sha = fresh_template(tmp_path)
     code, report, log = rehearse(
-        tmp_path, monkeypatch, "control", template=template, sha=sha, prereg=CONFIRMATORY_PREREG
+        tmp_path,
+        monkeypatch,
+        "confirmatory",
+        template=template,
+        sha=sha,
+        prereg=CONFIRMATORY_PREREG,
     )
     evidence = tmp_path / "work" / "evidence"
     asked = (evidence / "request-1.md").read_text(encoding="utf-8")
@@ -1040,7 +1048,29 @@ def test_the_confirmatory_path_is_rehearsed_on_fresh_seeds(
         " ".join(end.split())
     ), end
     assert "not a confirmed pass" not in end, end
-    assert report["expected"].startswith("UNEXPECTED"), report  # the toy's pattern: exploratory
-    assert code == 1
+    assert report["expected"] == "as expected", report
+    assert code == 0
     recorded = Registry(tmp_path / "work" / "state" / "runs.db").used_seeds()
     assert sorted(recorded) == FRESH, recorded
+
+
+@pytest.mark.scenario("The live command refuses a rehearsal-only case")
+def test_the_live_command_refuses_a_rehearsal_only_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The confirmatory case runs only in the rehearsal: a live run on it would spend fresh
+    seeds, which no go has named (steering's item 5c). The command refuses it before it
+    builds anything, naming why; every other case stays open to it."""
+    assert [k for k, c in live_run.CASES.items() if c.rehearsal_only] == ["confirmatory"]
+    work = tmp_path / "work"
+
+    def builds(*_: Any) -> Path:
+        raise AssertionError("the live command went on to build a rehearsal-only case's project")
+
+    monkeypatch.setattr(live_run, "build_project", builds)
+    with pytest.raises(SystemExit, match="confirmatory is a rehearsal-only case"):
+        live_run.main(
+            ["--case", "confirmatory", "--template-sha", "0" * 40, "--agents", "claude-cli:sonnet",
+             "--work", str(work)]
+        )  # fmt: skip
+    assert not work.exists()

@@ -97,6 +97,9 @@ class Case:
     expect: str  # the End kind this case should reach
     says: str  # a pattern the End's detail must match: which check stopped it
     file: str = CONFIG
+    # Run only by the rehearsal: the live command refuses it (`main`), since no go has
+    # named a template with fresh seeds to spend (steering's item 5c).
+    rehearsal_only: bool = False
 
     @property
     def goal(self) -> str:
@@ -149,6 +152,16 @@ CASES = {
     ),
     "control": Case(
         "C = 1.0", "C = 0.5", NOT_ISOLATED_END, r"^every check passed.*\bexploratory, so not a"
+    ),
+    # The control's change on a project whose seeds are all fresh, pre-registered
+    # confirmatory: its end is the confirmatory one. Rehearsal only (steering's item 5c).
+    "confirmatory": Case(
+        "C = 1.0",
+        "C = 0.5",
+        NOT_ISOLATED_END,
+        r"^every check passed.*\bThe result is confirmatory \(a confirmatory pre-registration"
+        r" whose every seed is fresh\)",
+        rehearsal_only=True,
     ),
 }
 
@@ -703,8 +716,15 @@ def preflight(
     return out
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, rehearsal: bool = False) -> int:
+    """The live command. `rehearsal` is for the rehearsal test alone, and the command line
+    can't set it: it lets a rehearsal-only case run."""
     args = parser().parse_args(argv)
+    if CASES[args.case].rehearsal_only and not rehearsal:
+        raise SystemExit(
+            f"{args.case} is a rehearsal-only case: a live run on it would spend fresh seeds,"
+            " which no go has named"
+        )
     if args.seconds > LIMIT_SECONDS or args.calls > LIMIT_CALLS:
         raise SystemExit(f"the limits are at most {LIMIT_SECONDS:.0f} s and {LIMIT_CALLS} calls")
     work = Path(args.work)

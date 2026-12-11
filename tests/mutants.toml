@@ -773,7 +773,11 @@ test = "tests/graph/test_experiment_graph.py::test_the_proposer_cant_pre_registe
 [[mutant]]
 name = "the proposer is not handed the registered terms"
 file = "experiment_graph/gates.py"
-find = "            system=inp.system + proposer_brief(self.repo, base, self.max_calls, recorded) + said,"
+find = """            system=inp.system
+            + proposer_brief(
+                self.repo, base, self.max_calls, recorded, seeds_read=recorded is not None
+            )
+            + said,"""
 replace = "            system=inp.system,"
 test = "tests/graph/test_experiment_graph.py::test_code_hands_the_proposer_the_registered_terms"
 
@@ -1156,3 +1160,24 @@ file = "experiment_graph/registry.py"
 find = "            if \"label\" not in have:  # a registry from before labels: its rows are exploratory"
 replace = "            if False:  # a registry from before labels: its rows are exploratory"
 test = "tests/graph/test_ledger.py::test_a_pass_row_from_before_labels_reads_as_exploratory"
+
+[[mutant]]
+name = "the brief offers confirmatory on used seeds (steering's item 5c)"
+file = "experiment_graph/gates.py"
+find = "    confirm = seeds_read and bool(reg.seeds) and len(fresh) == len(reg.seeds)"
+replace = "    confirm = seeds_read and bool(reg.seeds)"
+test = "tests/graph/test_experiment_graph.py::test_the_brief_offers_confirmatory_only_when_every_seed_is_fresh"
+
+[[mutant]]
+name = "the brief offers confirmatory when the registry's recorded seeds weren't read (steering's item 5c)"
+file = "experiment_graph/gates.py"
+find = "                self.repo, base, self.max_calls, recorded, seeds_read=recorded is not None"
+replace = "                self.repo, base, self.max_calls, recorded, seeds_read=True"
+test = "tests/graph/test_experiment_graph.py::test_the_brief_offers_confirmatory_only_when_every_seed_is_fresh"
+
+[[mutant]]
+name = "the live command runs a rehearsal-only case (steering's item 5c)"
+file = "experiment_graph/live_run.py"
+find = "    if CASES[args.case].rehearsal_only and not rehearsal:"
+replace = "    if CASES[args.case].rehearsal_only and not rehearsal and False:"
+test = "tests/graph/test_live_run.py::test_the_live_command_refuses_a_rehearsal_only_case"

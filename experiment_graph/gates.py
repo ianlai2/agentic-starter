@@ -546,7 +546,12 @@ def _used(used: tuple[int, ...] | None) -> str:
 
 
 def proposer_brief(
-    repo: Path, base: str, max_calls: int | None, recorded: dict[int, list[str]] | None = None
+    repo: Path,
+    base: str,
+    max_calls: int | None,
+    recorded: dict[int, list[str]] | None = None,
+    *,
+    seeds_read: bool = True,
 ) -> str:
     """What the proposer must pre-register, read by code at `base` with the reader the
     proposer gate checks against (`registered_terms`), for the proposer's input: the terms
@@ -554,7 +559,13 @@ def proposer_brief(
     run's call bound, and a pre-registration that passes the gate. The proposer could read
     the files itself, but nothing told it which ones count or that the gate refuses any
     other value, and each refusal costs one of the run's calls (steering, before the
-    fourth live attempt). Terms the reader can't read are said, never guessed."""
+    fourth live attempt). Terms the reader can't read are said, never guessed.
+
+    When every seed the job runs is fresh, and the registry's recorded seeds were read
+    (`seeds_read`), the block carries `confirmatory = true` and a line says that an
+    exploratory run on them uses them up (steering's item 5c): before, the block never
+    said `confirmatory`, so a proposer that copied it ran exploratory on fresh seeds and
+    spent them without anyone choosing that."""
     try:
         reg = registered_terms(repo, base, recorded)
     except ValueError as e:
@@ -571,10 +582,15 @@ def proposer_brief(
     lines.append(f"- seeds the job runs ({SETTINGS} seeds): {list(reg.seeds)}")
     used = reg.used()
     fresh = [s for s in reg.seeds if s not in used]
+    confirm = seeds_read and bool(reg.seeds) and len(fresh) == len(reg.seeds)
     lines.append(
         f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)}{_recorded(reg)}; fresh: "
         + (
-            f"{fresh}; confirmatory = true is allowed only if every seed is fresh"
+            f"{fresh}, every seed, so the block below is confirmatory; an exploratory run on"
+            " these fresh seeds uses them up (the job records them as used), so take"
+            " confirmatory out only if the result is meant to be exploratory"
+            if confirm
+            else f"{fresh}; confirmatory = true is allowed only if every seed is fresh"
             if fresh
             else "none, so leave confirmatory out: the result is exploratory"
         )
@@ -588,6 +604,8 @@ def proposer_brief(
         return "\n".join(lines)
     terms = reg.files[0][1]
     block = [f"{k} = {_toml(terms[k])}" for k in COMPARED] + [f"seeds = {list(reg.seeds)}"]
+    if confirm:
+        block.append("confirmatory = true")
     if max_calls is not None:
         lines.append(f"- this run's bound: at most {max_calls} agent calls")
         block += ["", "[budget]", f"max_calls = {max_calls}"]
@@ -1030,7 +1048,11 @@ class ProposerGate(Gate):
         )
         return dataclasses.replace(
             inp,
-            system=inp.system + proposer_brief(self.repo, base, self.max_calls, recorded) + said,
+            system=inp.system
+            + proposer_brief(
+                self.repo, base, self.max_calls, recorded, seeds_read=recorded is not None
+            )
+            + said,
         )
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
