@@ -1133,3 +1133,35 @@ def test_the_vacuous_test_rule_catches_the_past_mistakes() -> None:
         "<test>:2 test_named_scripts_exist: every assert is in a loop that may run zero times"
     ]
     assert vacuous_paths(CHECKED) == []
+
+
+@pytest.mark.scenario("The mutant run reports each mutant's time and names the slowest")
+def test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest() -> None:
+    """Steering's item 2c: the mutant shards are the longest jobs, so a run reports each
+    mutant's time (set-up, call and tear-down, as pytest measured them) and names the
+    slowest first, in the output CI keeps. Other tests are left out; a run with no mutant
+    reports nothing. It reads pytest's own durations, never a clock."""
+    import inspect
+    from types import SimpleNamespace
+
+    from shards import mutant_times
+
+    import conftest
+
+    def rep(name: str, when: str, seconds: float) -> SimpleNamespace:
+        node = f"tests/test_mutants.py::test_mutant_is_caught[{name}]"
+        return SimpleNamespace(nodeid=node, when=when, duration=seconds)
+
+    other = SimpleNamespace(nodeid="tests/test_x.py::test_y", when="call", duration=99.0)
+    reports = [
+        rep("a", "setup", 1.0), rep("a", "call", 2.0), rep("a", "teardown", 0.5),
+        rep("b", "call", 12.25), other,
+    ]  # fmt: skip
+    assert mutant_times(reports) == [
+        "slowest mutant: b (12.2 s); 2 mutants, 15.8 s in all",
+        "  12.2 s  b",
+        "   3.5 s  a",
+    ]
+    assert mutant_times([other]) == []
+    summary = inspect.getsource(conftest.pytest_terminal_summary)
+    assert "mutant_times(" in summary and "write_line" in summary, summary

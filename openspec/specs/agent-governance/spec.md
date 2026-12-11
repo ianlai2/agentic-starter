@@ -51,12 +51,17 @@ AGENTS.md SHALL require that the final review of a change is done by a model fro
 - **THEN** the PR template contains a field for the reviewing vendor, the PASS/FAIL verdict and the head SHA
 
 ### Requirement: Each CI shard runs its share and nothing narrows it
-The test job SHALL choose each shard by `TEST_SHARD` alone; the CI check SHALL refuse a pytest step that narrows the suite with a path, a node id or a filter option, read as pytest reads its arguments: short options run together (`-kgraph`, `-qx`) and the long names of the same filters (`--last-failed`, `--exitfirst`, `--maxfail`, `--collect-only`).
+The test job SHALL choose each shard by `TEST_SHARD` alone; the CI check SHALL refuse a pytest step that narrows the suite with a path, a node id or a filter option, read as pytest reads its arguments: short options run together (`-kgraph`, `-qx`) and the long names of the same filters (`--last-failed`, `--exitfirst`, `--maxfail`, `--collect-only`). A run of the mutant shards SHALL report each mutant's time and name the slowest in its output, so the time the longest jobs spend is seen where CI keeps it.
 
 #### Scenario: A filter attached to its flag narrows the suite
 - **GIVEN** a pytest step that adds `-kgraph`, `-qx` or `--last-failed`, and one that adds only `-rs`, `-rsx` or `--durations=30`
 - **WHEN** the CI check reads the workflow
 - **THEN** the first is refused, naming the filter, and the second passes
+
+#### Scenario: The mutant run reports each mutant's time and names the slowest
+- **GIVEN** a test run that ran mutants (`tests/test_mutants.py::test_mutant_is_caught`) and other tests
+- **WHEN** the run ends
+- **THEN** its output names the slowest mutant first, with the number of mutants and their total time, then each mutant's time, slowest first, from pytest's own durations; a run with no mutant prints none of it
 
 ### Requirement: The PR body check holds the merge line
 The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).

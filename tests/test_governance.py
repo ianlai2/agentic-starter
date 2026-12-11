@@ -265,8 +265,9 @@ ITEMS_31_TO_34 = (
     "A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree,"
     " registry, evidence or scoring code; no user credentials in its environment or home; no"
     " network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate"
-    " not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood"
-    " in the cloud container behind `--allow-full`.",
+    " not isolated)' and the human gate decides. Agentgraph's own dogfood in the cloud container"
+    " behind `--allow-full` is no exception: a dogfood gate that is not isolated reports"
+    " 'inconclusive (gate not isolated)' too, never a pass.",
 )
 
 

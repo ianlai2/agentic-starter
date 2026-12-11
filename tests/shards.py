@@ -70,3 +70,26 @@ def select(items: list[Any], shard: str) -> list[Any]:
         rest = [i for i in items if id(i) not in dealt and shard_of(i) == shard]
         return [i for i in longest_first if dealt[id(i)] == shard] + rest
     return [i for i in items if shard_of(i) == shard]
+
+
+MUTANT_TEST = "tests/test_mutants.py::test_mutant_is_caught["
+
+
+def mutant_times(reports: list[Any]) -> list[str]:
+    """Each mutant's time in a run, slowest first, from pytest's own reports (set-up, call
+    and tear-down added up), and a first line naming the slowest (steering's item 2c): the
+    mutant shards are the longest jobs, so their output says where the time goes. No mutant
+    ran: no lines."""
+    took: dict[str, float] = {}
+    for r in reports:
+        node = str(getattr(r, "nodeid", ""))
+        if node.startswith(MUTANT_TEST) and node.endswith("]"):
+            name = node[len(MUTANT_TEST) : -1]
+            took[name] = took.get(name, 0.0) + float(getattr(r, "duration", 0.0) or 0.0)
+    if not took:
+        return []
+    order = sorted(took.items(), key=lambda kv: -kv[1])
+    name, most = order[0]
+    total = sum(took.values())
+    head = f"slowest mutant: {name} ({most:.1f} s); {len(took)} mutants, {total:.1f} s in all"
+    return [head, *(f"{s:6.1f} s  {n}" for n, s in order)]

@@ -1181,3 +1181,10 @@ file = "experiment_graph/live_run.py"
 find = "    if CASES[args.case].rehearsal_only and not rehearsal:"
 replace = "    if CASES[args.case].rehearsal_only and not rehearsal and False:"
 test = "tests/graph/test_live_run.py::test_the_live_command_refuses_a_rehearsal_only_case"
+
+[[mutant]]
+name = "the mutant run names its fastest mutant as the slowest (steering's item 2c)"
+file = "tests/shards.py"
+find = "    order = sorted(took.items(), key=lambda kv: -kv[1])"
+replace = "    order = sorted(took.items(), key=lambda kv: kv[1])"
+test = "tests/test_tooling.py::test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest"

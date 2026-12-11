@@ -78,7 +78,7 @@ PR_CHECKLIST = tuple(
 - A check counts as green only when its job ran every required step at the head SHA and ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later run never replaces a failed check of the same name unless it ran the same jobs.
 - Any rule that decides which jobs to skip compares the head with the PR's base, never with the previous push; when the comparison cannot be made, every job runs.
 - Every prevention test states, in the test and in the PR, what it cannot observe (for example other processes, another operating system, code outside the tests).
-- A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree, registry, evidence or scoring code; no user credentials in its environment or home; no network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood in the cloud container behind `--allow-full`.
+- A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree, registry, evidence or scoring code; no user credentials in its environment or home; no network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate not isolated)' and the human gate decides. Agentgraph's own dogfood in the cloud container behind `--allow-full` is no exception: a dogfood gate that is not isolated reports 'inconclusive (gate not isolated)' too, never a pass.
 """.splitlines()  # noqa: E501
     if line.startswith("- ")
 )

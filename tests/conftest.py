@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fail_on_skip import pytest_sessionfinish  # noqa: F401  (hook, see fail_on_skip.py)
@@ -41,6 +42,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         chosen = {id(i) for i in kept}
         config.hook.pytest_deselected(items=[i for i in items if id(i) not in chosen])
         items[:] = kept
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    """Each mutant's time and the slowest, in the output CI keeps (steering's item 2c)."""
+    from shards import mutant_times
+
+    reports = [
+        r for key in ("passed", "failed", "error") for r in terminalreporter.stats.get(key, [])
+    ]
+    lines = mutant_times(reports)
+    if lines:
+        terminalreporter.write_sep("-", "mutant times")
+        for line in lines:
+            terminalreporter.write_line(line)
 
 
 @pytest.fixture
