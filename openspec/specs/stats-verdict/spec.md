@@ -82,6 +82,11 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **WHEN** the paired differences are read
 - **THEN** it fails, naming the seed
 
+#### Scenario: Finite metrics whose difference overflows
+- **GIVEN** evidence whose candidate scores `1e308` and baseline `-1e308` on one seed, both finite
+- **WHEN** the kit's or the gate's reader takes the paired differences
+- **THEN** it fails, naming the seed and that the difference overflows, never returning an infinite difference
+
 #### Scenario: A lower-is-better metric that got worse
 - **GIVEN** 10 seeds where the candidate's loss is 0.4 higher than the baseline's
 - **WHEN** the check runs with `higher_is_better` False

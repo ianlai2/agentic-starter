@@ -172,6 +172,11 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 - **WHEN** a later run in the same registry reads the same seeds
 - **THEN** the registry holds the seeds as recorded by the first run (and nothing when that run is set aside); the later run's brief names them as recorded by earlier runs with no fresh seed; its gate refuses `confirmatory = true` on them, naming the seeds; and the verifier's gate labels a result on them exploratory, naming the run that recorded them
 
+#### Scenario: A rework round on the same seeds is exploratory
+- **GIVEN** a `confirmatory = true` pre-registration on fresh seeds whose first verification asks the implementer for a rework
+- **WHEN** the gate judges the reworked candidate on the same seeds
+- **THEN** the first round's label is confirmatory and the rework round's exploratory, and the label's reason, the outcome and the end say that the first results on those seeds informed the reworked candidate and only the first evaluation on fresh seeds can confirm
+
 #### Scenario: A pre-registration that repeats a seed
 - **GIVEN** a pre-registration whose seeds are `[0, 1, 2, 3, 4, 4]`, or only `[0, 1, 2, 3]`
 - **WHEN** the gate parses it
@@ -295,6 +300,11 @@ The job node SHALL run `verify` doctor, launch, drive and evidence at the handof
 - **GIVEN** an approved base whose listed pre-registration gives the binding nothing to compare with the approved metric, bar and direction
 - **WHEN** the gate binds the evidence to the base
 - **THEN** the binding is inconclusive (exit 2), the gate's result is `inconclusive` and not `pass`, and a listed Markdown file without a ```toml block, or a file of another format, fails the binding instead
+
+#### Scenario: The binding compares no seed
+- **GIVEN** an approved seed list that is empty
+- **WHEN** the binding compares the evidence's baseline with the approved base's
+- **THEN** it reports a problem naming the empty list, so a binding that compared nothing is never bound
 
 #### Scenario: Too few seeds reach the gate
 - **GIVEN** an approved pre-registration with 5 seeds and no `alpha`, and evidence with a large improvement on 3 seeds and no difference on 2

@@ -141,6 +141,8 @@ def problems(
 ) -> list[str]:
     if not isinstance(evidence, dict):
         return ["the evidence is not a JSON object"]
+    if not seeds:  # nothing compared is not bound (codex, PR 3 row 5)
+        return ["no seeds to compare the baseline on: the approved seeds are empty"]
     try:
         settings = verify.load_settings(base)
         data_hash = verify._hash_paths(base, settings.data)

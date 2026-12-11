@@ -343,6 +343,22 @@ def test_malformed_evidence_fails_the_judge_without_raising(tmp_path: Path, payl
     assert out["judge"] == "fail" and out["judge_output"], out
 
 
+@pytest.mark.scenario("Finite metrics whose difference overflows")
+def test_finite_metrics_whose_difference_overflows_are_refused_by_name() -> None:
+    """Codex, PR 5 row 4 (the kit's reader, swept to the gate's): 1e308 against -1e308
+    are finite, their difference is not. The gate's reader names the overflow."""
+    seeds = ["3", "4", "5", "6", "7"]
+    candidate = {s: {"accuracy": 1e308 if s == "3" else 0.9} for s in seeds}
+    baseline = {s: {"accuracy": -1e308 if s == "3" else 0.5} for s in seeds}
+    evidence = {
+        "seeds": seeds,
+        "metrics": {"per_seed": candidate},
+        "baseline": {"per_seed": baseline},
+    }
+    with pytest.raises(ValueError, match="difference overflows"):
+        gates.paired_differences(evidence, gates.parse_preregistration(PREREG))
+
+
 FIVE = [3, 4, 5, 6, 7]  # the fewest seeds a sign-flip test can take to p <= 0.05
 
 

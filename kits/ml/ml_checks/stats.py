@@ -117,7 +117,13 @@ def paired_differences(evidence: Mapping[str, Any], metric: str) -> list[float]:
             raise CheckFailed(
                 f"paired_differences: seed {seed}: {metric} is not a finite number ({a!r} vs {b!r})"
             )
-        diffs.append(fa - fb)
+        diff = fa - fb
+        if not math.isfinite(diff):  # finite metrics, e.g. 1e308 and -1e308 (codex, PR 5 row 4)
+            raise CheckFailed(
+                f"paired_differences: seed {seed}: the {metric} difference overflows"
+                f" ({a!r} - {b!r} is not a finite number): rescale the metric before judging it"
+            )
+        diffs.append(diff)
     return diffs
 
 

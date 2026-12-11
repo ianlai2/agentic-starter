@@ -62,6 +62,8 @@ def test_evidence_with_a_missing_baseline_seed() -> None:
             _evidence({"0": 0.9, "1": 0.9, "2": 0.9}, {"0": 0.5, "2": 0.5}) | {"seeds": [0, 2]},
             "not in the evidence's seeds",
         ),
+        # Codex, PR 5 row 4: finite metrics whose difference is not finite.
+        (_evidence({"0": 1e308, "1": 0.5}, {"0": -1e308, "1": 0.5}), "difference overflows"),
     ],
     ids=[
         "empty",
@@ -73,8 +75,10 @@ def test_evidence_with_a_missing_baseline_seed() -> None:
         "seed without metrics",
         "repeated seeds",
         "unlisted seed",
+        "difference overflows",
     ],
 )
+@pytest.mark.scenario("Finite metrics whose difference overflows")
 def test_differences_fail_closed(evidence: dict[str, Any], message: str) -> None:
     with pytest.raises(CheckFailed, match=message):
         paired_differences(evidence, "accuracy")

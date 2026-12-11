@@ -197,7 +197,13 @@ def test_a_non_finite_or_misshapen_signed_event_is_refused(tmp_path: Path) -> No
     assert read_ledger(db, key_file(tmp_path)) == []
     assert reg.sign("r", "gate", mean_improvement=0.3) is True
     assert reg._key is not None
-    for detail in ('{"mean_improvement":NaN}', "[1, 2]"):
+    # Codex, PR 4 row 6: 1e999 parses to infinity without being NaN, Infinity or -Infinity.
+    for detail, why in (
+        ('{"mean_improvement":NaN}', "not finite"),
+        ('{"mean_improvement":1e999}', "not finite"),
+        ('{"rows":[-1e999]}', "not finite"),
+        ("[1, 2]", "not an object"),
+    ):
         with sqlite3.connect(db) as con:
             last = con.execute("SELECT mac FROM ledger ORDER BY id DESC LIMIT 1").fetchone()[0]
             from experiment_graph.registry import _mac
@@ -208,7 +214,7 @@ def test_a_non_finite_or_misshapen_signed_event_is_refused(tmp_path: Path) -> No
                 (detail, mac),
             )
         con.close()
-        with pytest.raises(LedgerError, match=r"finite|object"):
+        with pytest.raises(LedgerError, match=why):
             read_ledger(db, key_file(tmp_path))
         with sqlite3.connect(db) as con:
             con.execute("DELETE FROM ledger WHERE id = (SELECT MAX(id) FROM ledger)")

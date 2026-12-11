@@ -35,6 +35,10 @@
 - [wrong-command] Restacking onto experiment-graph 61ea3be, the AGENTS.md resolver again kept only this branch's side of the table, dropping the base's new change-folder row (caught by the delta check before the push, as the last such correction said it would be) → the row is put back; the scratch resolver now names every base-only row it drops, so the restack stops on it rather than leaving it to the delta check
 - [wrong-command] Restacking onto experiment-graph's Windows race fix, this branch's copy of the nondeterminism row in AGENTS.md (from the commit that put it back after an earlier restack) replaced the base's updated row, which adds the scripted-clock clause and its test; the resolver printed "BASE-ONLY ROW DROPPED" → the base's row put back, and stats-verdict restacked on it.
 
+- [masked-failure] Codex review, PR 4 row 6 (2026-12-11): a signed detail with `1e999` parsed to infinity without being NaN or Infinity, so the non-finite check let it through → `read_ledger` parses every float through `_finite_float`, refusing one that isn't finite, nested or not; `test_a_non_finite_or_misshapen_signed_event_is_refused` (two new details), a mutant.
+- [masked-failure] Codex review, PR 4 row 4: ablation's mean paired difference took every pair with two gate results, including pairs whose runs never ended → only counted pairs (both runs ended and counted) enter the mean, and the table says so; `test_ablation_means_only_over_ended_counted_pairs`, a mutant.
+- [gate-trusts-agent] Codex review, PR 4 row 5: deleting an ablation run's unsigned routing rows left it out of the pairs, and the proposal was still written → any run whose signed plan the routing table doesn't match blocks the proposal, naming the run; `test_deleted_routing_rows_block_the_proposal`, a mutant.
+
 ## Proofs that checks fail
 
 - Defect 3: with the old `routing.py`, `test_a_registry_inside_a_git_work_tree_is_refused` fails for both a checkout and a linked worktree (`Failed: DID NOT RAISE`); the location check is a mutant.
@@ -64,6 +68,10 @@
 - At `8ac76ac`, `test_tests_never_write_over_a_dotgit_in_place` failed: `.git written over in place at ['tests/graph/test_ledger.py:102', 'tests/graph/test_routing.py:440']` (run 48647986176, `test (ubuntu-latest)`, 1 failed, 901 passed). With the two marked, it passes (6 passed with the two work-tree tests).
 
 - Steering's remaining item 1, restart safety (2026-12-11): before the fix, `test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart` failed in both cases (`[unsignable detail]`, `[database locked]`) with `AssertionError: a restart forgot the unsigned stage` (`True = sign('run0001', 'end')`, `2 failed`). After: the reward-integrity tests `15 passed` plus the two new cases; mutants "a restarted registry forgets a stage that failed to sign", "the end marker reads only this process's memory of unsigned stages" and "a locked registry loses the unsigned stage (no file beside it)" are caught, and the PR 4 row 3 mutant follows the moved check. Closes the Spec gap on the restart.
+
+- Codex PR 4 row 6, before the fix: `test_a_non_finite_or_misshapen_signed_event_is_refused` `DID NOT RAISE LedgerError` on `{"mean_improvement":1e999}`.
+- Codex PR 4 row 4, before the fix: `assert 6 == 5`, the stratum's differences counting the pair whose arm run never ended (`mean_difference=0.7416666666666667` against `-0.05` over the five counted pairs).
+- Codex PR 4 row 5, before the fix: `test_deleted_routing_rows_block_the_proposal` failed with `AssertionError: proposed .../openspec/changes/ablate-2026-12-09/proposal.md`.
 
 ## Spec gaps not closed
 

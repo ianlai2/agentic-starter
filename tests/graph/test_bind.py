@@ -66,6 +66,21 @@ def test_a_baseline_that_is_not_an_object_is_a_problem(
     assert found == ["the evidence has no per-seed baseline"], found
 
 
+@pytest.mark.scenario("The binding compares no seed")
+def test_an_empty_seed_list_is_a_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex, PR 3 row 5: `problems()` with no seeds compared no baseline and found
+    nothing, so a binding that checked nothing read as bound."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    settings = SimpleNamespace(
+        data=[], baseline="python baseline.py", preregistration=["threshold.toml"]
+    )
+    monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
+    monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
+    evidence = {"data_hash": "h", "baseline": {"per_seed": {"3": {"accuracy": 0.5}}}}
+    found = bind.problems(tmp_path, evidence, "accuracy", [], tmp_path, 0.01, True)
+    assert found == ["no seeds to compare the baseline on: the approved seeds are empty"], found
+
+
 def test_a_base_without_settings_is_a_problem(tmp_path: Path) -> None:
     found = bind.problems(tmp_path, {}, "accuracy", [3], tmp_path)
     assert len(found) == 1 and "approved base's settings" in found[0], found

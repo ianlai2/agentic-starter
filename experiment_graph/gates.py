@@ -786,7 +786,13 @@ def paired_differences(evidence: dict[str, Any], prereg: Preregistration) -> lis
             raise ValueError(
                 f"{prereg.metric} is missing or not finite for seed {seed}: {a!r} vs {b!r}"
             )
-        diffs.append(float(a) - float(b))  # type: ignore[arg-type]
+        diff = float(a) - float(b)  # type: ignore[arg-type]
+        if not math.isfinite(diff):  # 1e308 and -1e308 (codex, PR 5 row 4)
+            raise ValueError(
+                f"the {prereg.metric} difference overflows for seed {seed}: {a!r} - {b!r} is"
+                " not a finite number; rescale the metric"
+            )
+        diffs.append(diff)
     return diffs
 
 
@@ -1535,6 +1541,7 @@ class VerifierGate(Gate):
             parse_preregistration(prereg_text),
             ctx,
             str(approval["base"]),
+            rework=REWORK in inp.artifacts,  # set by this gate on the first round only
         )
         # Signed before the agent runs: the code-made result is the reward, whatever the
         # agent then says or does.
@@ -1610,6 +1617,7 @@ class VerifierGate(Gate):
         prereg: Preregistration,
         ctx: RunContext,
         base: str,
+        rework: bool = False,
     ) -> dict:  # type: ignore[type-arg]
         gate: dict[str, Any] = {"sha": evidence["evidence_sha"], "code_sha": evidence["code_sha"]}
         gate["checkout"], gate["checkout_output"] = self._links(checkout, base)
@@ -1642,7 +1650,7 @@ class VerifierGate(Gate):
         gate["bound_to_base"] = state(r.returncode, r.timed_out)  # bind exits 2: inconclusive
         gate["bound_to_base_output"] = (r.stdout + r.stderr).strip()[-1500:]
         gate.update(judge(checkout, evidence, prereg))
-        gate.update(seed_label(self.repo, base, prereg, self.registry, ctx.run_id))
+        gate.update(seed_label(self.repo, base, prereg, self.registry, ctx.run_id, rework))
         parts = ("checkout", "check_evidence", "bound_to_base", "judge")
         gate["result"] = overall([gate[k] for k in parts])
         gate["isolation"] = isolation_problems(self.repo)
@@ -1768,6 +1776,7 @@ def seed_label(
     prereg: Preregistration,
     registry: Registry | None = None,
     run_id: str = "",
+    rework: bool = False,
 ) -> dict[str, Any]:
     """The seeds the project marks as used at the approved base (`used_seeds`, read like
     the threshold, with `git show`), which of the run's seeds are fresh, and the result's
@@ -1775,7 +1784,10 @@ def seed_label(
     is fresh, exploratory otherwise. With no `used_seeds` list every seed counts as used;
     a list the gate can't read makes the result exploratory, never confirmatory. A seed
     another run recorded as used in the registry is not fresh either (`recorded_seeds`),
-    and a registry the gate can't read makes the result exploratory too."""
+    and a registry the gate can't read makes the result exploratory too. A `rework` round
+    reruns the run's own seeds after their first results informed the reworked candidate:
+    only the first evaluation on fresh seeds can confirm, so it is exploratory (codex,
+    PR 5 row 1)."""
     try:
         reg = registered_terms(repo, base, recorded_seeds(registry, run_id))
     except ValueError as e:
@@ -1791,12 +1803,15 @@ def seed_label(
     fresh = sorted(s for s in set(prereg.seeds) if s not in marked)
     stale = sorted(set(prereg.seeds) - set(fresh))
     by = reg.recorded_by(stale)
-    confirmed = prereg.confirmatory and len(fresh) == len(set(prereg.seeds))
+    confirmed = prereg.confirmatory and len(fresh) == len(set(prereg.seeds)) and not rework
     why = (
         "a confirmatory pre-registration whose every seed is fresh"
         if confirmed
         else "not pre-registered as confirmatory"
         if not prereg.confirmatory
+        else "a rework round: the first results on these seeds informed the reworked"
+        " candidate, and only the first evaluation on fresh seeds can confirm"
+        if rework
         else f"seeds {stale} were run before"
         + (f" (recorded as used by run {', '.join(by)} in the registry)" if by else "")
     )

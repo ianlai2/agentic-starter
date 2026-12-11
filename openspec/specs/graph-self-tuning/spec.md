@@ -96,7 +96,7 @@ Routing rewards and ablation SHALL take each run's implementer, arm and seed fro
 - **THEN** the database refuses it
 
 #### Scenario: A signed number must be finite
-- **GIVEN** a gate outcome with a NaN gain, and ledger rows whose detail is NaN or not an object under a valid MAC
+- **GIVEN** a gate outcome with a NaN gain, and ledger rows whose detail is NaN, a number such as `1e999` that parses to infinity (at the top or nested), or not an object, under a valid MAC
 - **WHEN** the gate signs it, and the ledger is read
 - **THEN** nothing is signed, and reading refuses the ledger
 
@@ -186,6 +186,16 @@ Each routing plan SHALL be written to a `routing` table in `runs.db`, one row pe
 - **GIVEN** a run planned with an ablation arm whose gates signed a different arm
 - **WHEN** ablation compares runs
 - **THEN** that run is left out and listed
+
+#### Scenario: Ablation means only over ended pairs
+- **GIVEN** six pairs of one arm, one of whose ablation runs never ended, with a large gain
+- **WHEN** ablation compares them
+- **THEN** the mean paired difference is over the five counted pairs only, and says so
+
+#### Scenario: Deleted routing rows block the proposal
+- **GIVEN** enough pairs for a proposal, and the unsigned routing rows of one ablation run deleted
+- **WHEN** ablation runs
+- **THEN** it writes no proposal, and its message names the run whose signed plan the routing table no longer matches
 
 #### Scenario: Enough runs
 - **GIVEN** an ablation arm with at least the minimum counted pairs

@@ -267,8 +267,8 @@ test = "tests/graph/test_ablate.py::test_a_run_whose_signed_arm_isnt_its_plan_is
 [[mutant]]
 name = "ablation averages passing pairs only"
 file = "experiment_graph/ablate.py"
-find = "        diffs = [q.difference for q in group if q.difference is not None]"
-replace = "        diffs = [q.difference for q in group if q.difference is not None and q.arm_outcome == q.normal_outcome == \"pass\"]"
+find = "        diffs = [q.difference for q in counted if q.difference is not None]"
+replace = "        diffs = [q.difference for q in counted if q.difference is not None and q.arm_outcome == q.normal_outcome == \"pass\"]"
 test = "tests/graph/test_ablate.py::test_the_paired_difference_is_over_every_gated_pair"
 
 [[mutant]]
@@ -1021,3 +1021,52 @@ file = "tests/test_mutants.py"
 find = "    for r in failed:\n"
 replace = "    for r in failed[:0]:  # any failure counts\n"
 test = "tests/test_mutants.py::test_the_harness_counts_only_real_catches"
+
+[[mutant]]
+name = "a rework round on the run's own seeds stays confirmatory (codex, PR 5 row 1)"
+file = "experiment_graph/gates.py"
+find = "            rework=REWORK in inp.artifacts,  # set by this gate on the first round only\n"
+replace = "            rework=False,\n"
+test = "tests/graph/test_experiment_graph.py::test_a_rework_round_on_the_same_seeds_is_exploratory"
+
+[[mutant]]
+name = "finite metrics whose difference overflows are judged (codex, PR 5 row 4)"
+file = "kits/ml/ml_checks/stats.py"
+find = "        if not math.isfinite(diff):  # finite metrics, e.g. 1e308 and -1e308 (codex, PR 5 row 4)\n"
+replace = "        if False:\n"
+test = "tests/kit/test_stats.py::test_differences_fail_closed"
+
+[[mutant]]
+name = "a signed 1e999 reads as infinity (codex, PR 4 row 6)"
+file = "experiment_graph/registry.py"
+find = "            parsed = json.loads(str(detail), parse_constant=_not_finite, parse_float=_finite_float)\n"
+replace = "            parsed = json.loads(str(detail), parse_constant=_not_finite)\n"
+test = "tests/graph/test_reward_integrity.py::test_a_non_finite_or_misshapen_signed_event_is_refused"
+
+[[mutant]]
+name = "the gate's reader judges finite metrics whose difference overflows (codex, PR 5 row 4)"
+file = "experiment_graph/gates.py"
+find = "        if not math.isfinite(diff):  # 1e308 and -1e308 (codex, PR 5 row 4)\n"
+replace = "        if False:\n"
+test = "tests/graph/test_gate_inputs.py::test_finite_metrics_whose_difference_overflows_are_refused_by_name"
+
+[[mutant]]
+name = "the binding compares no seed and finds nothing (codex, PR 3 row 5)"
+file = "experiment_graph/bind.py"
+find = "    if not seeds:  # nothing compared is not bound (codex, PR 3 row 5)\n"
+replace = "    if False:\n"
+test = "tests/graph/test_bind.py::test_an_empty_seed_list_is_a_problem"
+
+[[mutant]]
+name = "ablation means take pairs whose runs never ended (codex, PR 4 row 4)"
+file = "experiment_graph/ablate.py"
+find = "        diffs = [q.difference for q in counted if q.difference is not None]\n"
+replace = "        diffs = [q.difference for q in group if q.difference is not None]\n"
+test = "tests/graph/test_ablate.py::test_ablation_means_only_over_ended_counted_pairs"
+
+[[mutant]]
+name = "deleted routing rows are left out and the proposal is written (codex, PR 4 row 5)"
+file = "experiment_graph/ablate.py"
+find = "    if c.mismatched:  # a deleted or changed routing row blocks, never drops (PR 4 row 5)\n"
+replace = "    if False:\n"
+test = "tests/graph/test_ablate.py::test_deleted_routing_rows_block_the_proposal"

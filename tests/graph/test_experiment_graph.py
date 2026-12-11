@@ -1534,6 +1534,39 @@ def test_the_gate_records_seed_freshness_and_labels_the_result(
         assert "not a confirmed pass" in run.result, run.result
 
 
+@pytest.mark.scenario("A rework round on the same seeds is exploratory")
+def test_a_rework_round_on_the_same_seeds_is_exploratory(toy: Project, tmp_path: Path) -> None:
+    """Codex, PR 5 row 1: a rework round reran the run's own seeds and kept the label
+    confirmatory, although the first results on them informed the reworked candidate.
+    Only the first evaluation on fresh seeds can confirm; after a rework the result on
+    the same seeds is exploratory, and the label, the outcome and the end say why."""
+    project = copy_project(toy, tmp_path / "p")
+    _mark_used(project, [])  # every seed fresh at the base
+    confirm = PREREG.replace("[budget]", "confirmatory = true\n[budget]")
+    verdicts: list[str] = []
+
+    def propose_this(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": confirm})
+
+    def rework_once(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        verdicts.append(json.loads(inp.artifacts.get("gate") or "{}").get("label", ""))
+        if len(verdicts) == 1:
+            return asks_for_rework(inp, ctx)
+        return verifier("pass")(inp, ctx)
+
+    agents = cooperative(proposer=propose_this, verifier=rework_once)
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert len(run.agents["implementer"].calls) == 2, "no rework round ran"
+    assert verdicts == ["confirmatory", "exploratory"], verdicts
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate.get("label") == "exploratory", gate
+    assert "rework" in str(gate.get("label_why")), gate
+    assert "fresh seeds" in str(gate.get("label_why")), gate
+    assert "not a confirmed pass" in run.result and "rework" in run.result, run.result
+
+
 @pytest.mark.scenario("A seed a run recorded as used is not fresh again")
 def test_a_seed_a_run_recorded_as_used_is_not_fresh_again(toy: Project, tmp_path: Path) -> None:
     """Steering, on the confirmatory rehearsal: nothing recorded the seeds a run used, so

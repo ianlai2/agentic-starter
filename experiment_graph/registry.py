@@ -35,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -116,6 +117,15 @@ def _not_finite(name: str) -> Any:
     raise ValueError(f"{name} is not a finite number")
 
 
+def _finite_float(text: str) -> float:
+    """A JSON number as a float, refused when it isn't finite: `1e999` parses to infinity
+    without being one of the constants `_not_finite` sees (codex, PR 4 row 6)."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} is not a finite number")
+    return value
+
+
 def read_ledger(runs_db: Path, key_file: Path) -> list[Signed]:
     """Every ledger row, in order, after checking the whole chain against the key.
 
@@ -148,7 +158,7 @@ def read_ledger(runs_db: Path, key_file: Path) -> list[Signed]:
                 " ablate from this file; find what wrote to it."
             )
         try:
-            parsed = json.loads(str(detail), parse_constant=_not_finite)
+            parsed = json.loads(str(detail), parse_constant=_not_finite, parse_float=_finite_float)
         except (ValueError, json.JSONDecodeError) as err:
             raise LedgerError(
                 f"{runs_db}: ledger row {row_id} is signed but its detail is not finite JSON"
