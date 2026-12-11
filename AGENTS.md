@@ -48,6 +48,12 @@ Two tools, two jobs:
 
 How to invoke these differs by agent. See the table in `README.md`.
 
+**Each spec scenario names the test that checks it.** In Python, mark the test
+with `@pytest.mark.scenario("<scenario name>")`; for a check that only runs in
+CI, put `# scenario: <scenario name>` next to the CI step. Projects adopted with
+`--with-graph` get a CI check that fails on a finished change whose scenarios
+aren't all named, so the spec and its tests can't silently disagree.
+
 ### Superpowers overrides for this repo
 
 These override the Superpowers skill defaults:
@@ -97,9 +103,93 @@ anything is done, and show the command output as evidence.
 
 ## Review
 
-Review with a **different provider** from the one that wrote the code when you
-can. That catches more than a model reviewing its own work. Review against the
-change's spec deltas, not just the diff.
+The final review of a change is done by a model from a **different vendor**
+than the one that implemented it, against the change's spec deltas and not just
+the diff. Green CI is not a verdict. The reviewer starts fresh, checks the head
+SHA, and gives **PASS** or **FAIL**. Record it in the PR's Review section: the
+reviewing vendor, the verdict and the head SHA.
+
+If only one vendor is available, record "same vendor (override), cross-vendor
+review pending" and get the cross-vendor review before merge.
+
+## Corrections become checks
+
+A correction is anything that had to be fixed after an agent called it done:
+review comments, the user's edits, CI failures, and your own failed attempts.
+
+1. **Log it** in the change's `notes.md` under `## Corrections`, as
+   `- [class] what happened → what fixed it`. Use a class from
+   `scripts/correction-classes.txt`, or add one there if none fits. CI rejects
+   unknown classes, because synonyms would dodge rule 2.
+2. **The second time a class happens, turn it into a check** in the same
+   change. Use the highest layer that works: architecture (make the mistake
+   impossible to write), then types, then lint or CI with an error message that
+   names the fix, then tests, and docs last. Add a lint first to stop the
+   mistake spreading, then clean up.
+3. **Prove the check fails** on the real past mistake: reintroduce it, show the
+   failure, and record the output in `notes.md` under "Proofs that checks fail".
+4. **Add a row** to the table below with that class.
+
+<!-- template-only:start -->
+In this template, `scripts/governance.py` runs in CI and fails when a class has
+two or more corrections and no row, when a row points at a path or test that
+doesn't exist, when a class is unknown, or when a spec scenario of a finished
+change names no test. `adopt.sh --with-graph` installs the same check into a
+project.
+<!-- template-only:end -->
+
+## Rule → enforcement
+
+| Rule | Class | Layer | Enforced by | Proven by |
+|---|---|---|---|---|
+| A plain `adopt.sh` adds no Python files and no `graph/` | — | test | `scripts/adopt.sh` | `tests/test_adopt.py::test_plain_adopt_adds_no_python_or_graph` |
+| `adopt.sh` never modifies a file that already exists | — | test | `scripts/adopt.sh` | `tests/test_adopt.py::test_adopt_preserves_existing_files` |
+| Adoption tests check every file `adopt.sh` actually writes, not a hand-picked list | missing-test | test | `tests/test_adopt.py` | `tests/test_adopt.py::test_adopt_never_overwrites_any_file_it_writes`, `tests/test_adopt.py::test_adopted_agents_md_has_empty_enforcement_table` |
+| Skills load where symlinks don't work (Windows) | platform | test, CI on windows-latest | `scripts/adopt.sh`, `.github/workflows/ci.yml` | `tests/test_adopt.py::test_copies_when_symlinks_unsupported`, `tests/test_adopt.py::test_skills_are_readable_files` |
+| Corrections use a known class | — | CI test | `scripts/corrections.py`, `scripts/correction-classes.txt` | `tests/test_corrections.py::test_unknown_class_message_names_the_fix` |
+| A class seen twice gets a check and a row here | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_repeated_class_needs_row` |
+| This table only points at real files and tests | — | CI test | `scripts/governance.py` | `tests/test_governance.py::test_table_paths_exist`, `tests/test_governance.py::test_table_tests_exist` |
+| Checks fail closed: input a check can't judge (NaN, empty, never fitted, renamed or uncommitted code) is an error, not a pass | masked-failure | test | `kits/ml/ml_checks/leakage.py`, `kits/ml/ml_checks/regression.py`, `kits/ml/ml_checks/verify.py` | `tests/kit/test_fail_closed.py::test_fail_closed`, `tests/kit/test_fail_closed.py::test_every_check_has_a_fail_closed_case`, `tests/kit/test_verify.py::test_rename_into_runs_is_refused`, `tests/kit/test_verify.py::test_non_finite_metric_is_refused` |
+| Every spec scenario names the test that checks it, so a spec and its tests can't silently disagree | spec-contradiction | CI test | `scripts/governance.py` | `tests/test_governance.py::test_scenario_without_a_test_is_reported`, `tests/test_governance.py::test_repo_scenarios_all_name_a_test` |
+| Every check, parser and validator fails on empty input and on unparseable input | masked-failure | test | `kits/ml/ml_checks/leakage.py`, `kits/ml/ml_checks/verify.py`, `scripts/governance.py`, `scripts/corrections.py` | `tests/test_empty_and_unparseable.py::test_fails_on_empty_and_unparseable_input`, `tests/test_empty_and_unparseable.py::test_every_check_and_parser_has_both_cases` |
+| CI runs the whole suite on Windows and Linux, and a skipped or xfail test fails the run | platform | CI test | `tests/fail_on_skip.py`, `.github/workflows/ci.yml` | `tests/test_fail_on_skip.py::test_skip_fails_the_run_when_flag_is_set`, `tests/test_fail_on_skip.py::test_an_xfail_fails_the_run_when_flag_is_set`, `tests/test_fail_on_skip.py::test_ci_sets_the_flag` |
+| Nothing generated gets committed with build output or secrets in it: build folders are gitignored, and evidence redacts secret-looking config values | artifact | test | `.gitignore`, `kits/ml/ml_checks/verify.py` | `tests/test_tooling.py::test_build_outputs_are_gitignored`, `tests/kit/test_verify.py::test_secret_looking_config_values_are_redacted` |
+| `verify` settings can't do damage or lose information: cleanup refuses `.git` and tracked paths, and evidence redacts only credential keys, keeping every real setting | config | test | `kits/ml/ml_checks/verify.py` | `tests/kit/test_verify.py::test_cleanup_refuses_git_and_tracked_paths`, `tests/kit/test_verify.py::test_redaction_keeps_hyperparameters_that_mention_tokens` |
+| A pre-registration is committed before the code that produced the results, and unchanged since | prereg-order | test | `kits/ml/ml_checks/verify.py` | `tests/kit/test_verify.py::test_preregistration_in_the_same_commit_as_the_code_is_refused`, `tests/kit/test_verify.py::test_preregistration_changed_after_the_runs_is_refused` |
+| CI spends minutes only where needed and never skips Windows on a PR: no condition but the docs-only one skips a job or step, the test matrix drops no OS, nothing continues on error, superseded runs are cancelled, pushes run CI on main only, every PR push runs both OSes (no draft or label gate), a PR is judged by its whole diff against its base, only docs-only PRs skip the code jobs, every job has a measured timeout | ci-cost | CI test | `.github/workflows/ci.yml`, `tests/fixtures/ci_draft_gated.yml` | `tests/test_tooling.py::test_ci_keeps_its_cost_controls`, `tests/test_tooling.py::test_the_cost_check_catches_the_old_ci`, `tests/test_tooling.py::test_the_ci_rules_catch_a_test_job_that_skips_windows` |
+| Tests start bash by its full path (`adopt_helpers.bash()`), never by bare name, which on Windows can start WSL's bash | platform | lint test | `tests/adopt_helpers.py` | `tests/test_tooling.py::test_tests_start_bash_by_its_full_path`, `tests/test_tooling.py::test_the_bash_rule_catches_the_windows_mistake` |
+| Product code decodes a child process's output with a named encoding (git's as UTF-8), never the locale's codepage, which is cp1252 on Windows | platform | lint test | `kits/ml/ml_checks/verify.py`, `scripts/build_ml_schema.py` | `tests/test_tooling.py::test_product_code_names_the_encoding_of_child_output`, `tests/test_tooling.py::test_the_encoding_rule_catches_the_windows_mistake`, `tests/kit/test_verify.py::test_a_utf8_preregistration_is_read_in_a_non_utf8_locale` |
+| A PR body answers all 34 checklist items (pass, fail, inconclusive or n/a, each with evidence), has a retro, per-phase metrics, each changed file that judges it named under `## Changes to what judges this PR`, and a Review section (implementing and reviewing vendor, verdict, head); while the test gate is not isolated its only status is "Ready to merge: no (test gate not isolated)"; once isolated, a "yes" names the head, a PASS at it from a vendor other than the implementing one, and a CI run in which every job and step ran green on attempt 1 (a green that needed a re-run never counts); CI fails it otherwise | unstated-mechanism | CI check | `scripts/governance.py`, `.github/workflows/pr-body.yml`, `.github/pull_request_template.md` | `tests/test_governance.py::test_the_template_as_written_fails`, `tests/test_governance.py::test_each_gap_in_the_pr_body_is_reported`, `tests/test_governance.py::test_ci_checks_the_pr_body_on_every_edit`, `tests/test_governance.py::test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head`, `tests/test_governance.py::test_a_green_that_needed_a_re_run_never_counts`, `tests/test_governance.py::test_a_skipped_or_missing_job_is_not_run`, `tests/test_governance.py::test_only_not_ready_is_allowed_while_the_test_gate_is_not_isolated`, `tests/test_governance.py::test_the_review_section_names_vendor_verdict_and_head`, `tests/test_governance.py::test_a_yes_needs_a_reviewer_from_another_vendor`, `tests/test_governance.py::test_a_job_is_green_only_when_every_step_ran_green`, `tests/test_governance.py::test_a_change_to_what_judges_the_pr_must_be_named` |
+| Public text names no local home path, email address or whose machine: the PR's added lines (vendored code aside) and its body are checked by the PR-body workflow | docs-drift | CI test | `scripts/public_text.py`, `.github/workflows/pr-body.yml` | `tests/test_public_text.py::test_public_text_finds_what_should_not_be_public`, `tests/test_public_text.py::test_text_with_nothing_private_passes`, `tests/test_public_text.py::test_ci_checks_the_diff_and_the_body` |
+| PRs record the reviewer's vendor, verdict and head SHA | — | template, CI test | `.github/pull_request_template.md` | `tests/test_governance.py::test_pr_template_has_review_fields` |
+
+## Orchestrated mode
+
+> Arrives with the `experiment-graph` change. Until then, `graph/` doesn't
+> exist; this section describes the intended rules so other work stays
+> compatible.
+
+`adopt.sh --with-graph` adds an opt-in orchestrator, `graph/`, that drives
+terminal coding agents (`claude -p`, `codex exec`, `gemini -p`,
+`opencode run`) through a fixed experiment lifecycle: coordinator → proposer →
+human gate → implementer → job runner → verifier → finisher, with `reflect`
+running afterwards. It makes no LLM API calls itself.
+
+Climb the trust ladder in order and don't skip a rung:
+
+1. **One agent, by hand.** Use the normal lifecycle above until the project's
+   verification skill (for ML, `verify-experiment`) passes end to end.
+2. **One agent plus parallel helpers,** once step 1 is reliable.
+3. **The graph,** once both are reliable.
+
+Rules that hold in orchestrated mode:
+
+- Gates are code, not prose. The verifier must be a different vendor from the
+  implementer unless `--allow-same-vendor` is passed for single-CLI testing.
+- The graph never merges, deploys, force-pushes or deletes. It stops at
+  merge-ready and waits for a human.
+- `reflect` only proposes fixes, as OpenSpec changes behind a human gate. It
+  never applies anything itself.
 
 ## Conventions
 

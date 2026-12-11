@@ -1,0 +1,21 @@
+# Settings for `python -m ml_checks.verify`. Commands run from the repo root.
+# {seed} and {out} are substituted; eval and baseline must write a JSON object
+# of metrics (e.g. {"accuracy": 0.91}) to {out}.
+# Write nothing else under experiments/runs/: any other file there counts as code
+# and makes later steps refuse. Logs and checkpoints go elsewhere (e.g. outputs/).
+[verify]
+# The pre-registration (metric, threshold, seeds), committed on its own before the
+# code that runs it; check-evidence refuses results from the commit that wrote it.
+# Replace <change-id>. At least one file: an empty list is refused.
+preregistration = ["openspec/changes/<change-id>/experiment.md"]
+smoke = "python train.py --smoke"
+eval = "python train.py --seed {seed} --out {out}"
+# Optional: same seeds, paired with eval for the verifier's comparison.
+baseline = "python train.py --baseline --seed {seed} --out {out}"
+seeds = [0, 1, 2, 3, 4]
+launch_timeout = 120     # seconds for the smoke run
+run_timeout = 3600       # seconds per eval/baseline seed
+data = ["data/"]          # files or folders hashed into the evidence
+config = "configs/run.toml"
+cleanup = ["outputs/tmp"]
+required_packages = ["numpy"]

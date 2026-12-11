@@ -1,0 +1,374 @@
+"""The scratch_repo fixture must give each test an empty git repo and an isolated HOME."""
+
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+
+def test_scratch_repo_is_isolated_empty_git_repo(scratch_repo: Path) -> None:
+    out = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=scratch_repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout == ""
+    assert [p.name for p in scratch_repo.iterdir()] == [".git"]
+    assert os.environ["HOME"].startswith(str(scratch_repo.parent))
+    assert os.environ["XDG_CONFIG_HOME"].startswith(str(scratch_repo.parent))
+    assert os.environ["OPENSPEC_TELEMETRY"] == "0"
+
+
+def test_shell_scripts_keep_lf_endings() -> None:
+    """Git Bash on Windows fails on CRLF; .gitattributes must pin *.sh to LF."""
+    import subprocess
+
+    from paths import REPO_ROOT
+
+    out = subprocess.run(
+        ["git", "check-attr", "eol", "scripts/adopt.sh", "scripts/install-superpowers.sh"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out.count("eol: lf") == 2, out
+
+
+def test_workflow_actions_are_pinned_by_commit_sha() -> None:
+    """Review risk 25: a tag like @v4 can be moved to different code; a commit SHA can't."""
+    import re
+
+    from paths import REPO_ROOT
+
+    unpinned = []
+    for workflow in sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml")):
+        for n, line in enumerate(workflow.read_text().splitlines(), 1):
+            m = re.match(r"\s*-?\s*uses:\s*(\S+)", line)
+            if (
+                m
+                and not m.group(1).startswith("./")
+                and not re.search(r"@[0-9a-f]{40}$", m.group(1))
+            ):
+                unpinned.append(f"{workflow.name}:{n}: {m.group(1)}")
+    assert not unpinned, (
+        "pin each action to a full commit SHA, with the tag in a comment, e.g. "
+        "`uses: actions/checkout@<sha>  # v4.4.0`: " + ", ".join(unpinned)
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["pkg.egg-info/PKG-INFO", "src/__pycache__/m.cpython-312.pyc", ".venv/bin/python"]
+)
+def test_build_outputs_are_gitignored(path: str) -> None:
+    """[artifact] twice: build output (an egg-info folder) was committed once."""
+    from paths import REPO_ROOT
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "--no-index", path], cwd=REPO_ROOT, check=False
+    )
+    assert ignored.returncode == 0, f"{path} is not gitignored: add its pattern to .gitignore"
+
+
+# How CI is allowed to spend runner minutes, read from the parsed workflow: one run per ref
+# (a new push cancels the old), pushes only on main, every PR push runs both OSes (no draft
+# or label gate), a PR's changed files are always its whole diff against its base, only
+# docs skip the code jobs, and every job has a time limit.
+CI_GROUP = "${{ github.workflow }}-${{ github.ref }}"
+OSES = {"ubuntu-latest", "windows-latest"}
+# changed files -> whether the code jobs must run
+DOCS_CASES = {
+    ("README.md",): False,
+    ("openspec/changes/c/notes.md", "openspec/changes/c/tasks.md"): False,
+    ("openspec/changes/c/.openspec.yaml",): True,
+    ("README.md", "scripts/adopt.sh"): True,
+    (".agents/skills/verify-experiment/SKILL.md",): True,
+    ("kits/ml/templates/experiment.md",): True,
+    ("AGENTS.md",): True,
+    ("graph/README.md",): True,
+    (".github/pull_request_template.md",): True,
+    (): True,  # an empty or failed diff counts as code
+}
+
+
+CODE_ONLY = "needs.changes.outputs.code == 'true'"  # the one condition a job or step may have
+
+
+def _mappings(node: object, where: str = "") -> list[tuple[str, dict[str, Any]]]:
+    """Every mapping in the parsed workflow, with its path (jobs, steps, ...)."""
+    found: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(node, dict):
+        found.append((where, node))
+        found += [m for k, v in node.items() for m in _mappings(v, f"{where}.{k}")]
+    elif isinstance(node, list):
+        found += [m for i, v in enumerate(node) for m in _mappings(v, f"{where}[{i}]")]
+    return found
+
+
+def _strings(node: object, where: str = "") -> list[tuple[str, str]]:
+    if isinstance(node, dict):
+        return [s for k, v in node.items() for s in _strings(v, f"{where}.{k}")]
+    if isinstance(node, list):
+        return [s for i, v in enumerate(node) for s in _strings(v, f"{where}[{i}]")]
+    return [(where, node)] if isinstance(node, str) else []
+
+
+def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path) -> tuple[str, str]:
+    """Run the changes job's script under bash with `git` stubbed: (git's argv, code)."""
+    log, out, listing = tmp / "git.log", tmp / "out", tmp / "files"
+    for f in (log, out):
+        f.write_text("")
+    # newline="\n": on Windows write_text would end each name with \r, which no pattern
+    # in the script expects.
+    listing.write_text("".join(f"{f}\n" for f in files), newline="\n")
+    env = {k: str(v) for k, v in (step.get("env") or {}).items() if "${{" not in str(v)}
+    env.update(
+        EVENT=event, ACTION="synchronize", BEFORE="before0", AFTER="after0", SHA="sha0",
+        PR_BASE="base0", PR_HEAD="head0",
+        GITHUB_OUTPUT=out.as_posix(), LOG=log.as_posix(), FILES=listing.as_posix(),
+    )  # fmt: skip
+    stub = 'git() { printf "%s\\n" "$*" >> "$LOG"; cat "$FILES"; [ -s "$FILES" ]; }\n'
+    from adopt_helpers import bash  # Git Bash on Windows; a bare "bash" can be WSL's
+
+    ran = subprocess.run(
+        [bash(), "-c", stub + str(step["run"])], env={**os.environ, **env}, check=False,
+        capture_output=True, text=True,
+    )  # fmt: skip
+    assert ran.returncode == 0, f"the decide script failed: {ran.stderr}"
+    code = dict(line.split("=", 1) for line in out.read_text().split())
+    return log.read_text().strip(), code.get("code", "")
+
+
+def ci_cost_gaps(ci: str, tmp: Path) -> list[str]:
+    """How `ci` (the text of ci.yml) breaks the rules above."""
+    import yaml
+
+    try:
+        doc = yaml.safe_load(ci)
+    except yaml.YAMLError as exc:
+        return [f"ci.yml doesn't parse: {exc}"]
+    if not isinstance(doc, dict):
+        return ["ci.yml isn't a mapping"]
+    gaps = []
+    raw_on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` key as true
+    on: dict[Any, Any] = raw_on if isinstance(raw_on, dict) else {}
+    if not isinstance(on.get("push"), dict) or on["push"].get("branches") != ["main"]:
+        gaps.append("push runs CI on main only")
+    pr = on.get("pull_request", "missing")
+    types = pr.get("types") if isinstance(pr, dict) else None
+    if pr == "missing" or (types is not None and not {"opened", "synchronize"} <= set(types)):
+        gaps.append("every PR push runs CI (pull_request, default types)")
+    conc: dict[str, Any] = doc["concurrency"] if isinstance(doc.get("concurrency"), dict) else {}
+    if conc.get("group") != CI_GROUP:
+        gaps.append(f"concurrency group is {CI_GROUP}")
+    if conc.get("cancel-in-progress") is not True:
+        gaps.append("cancel-in-progress: true")
+    jobs: dict[str, Any] = doc["jobs"] if isinstance(doc.get("jobs"), dict) else {}
+    for name, job in jobs.items():
+        if not isinstance(job, dict) or not isinstance(job.get("timeout-minutes"), int):
+            gaps.append(f"timeout-minutes on job {name}")
+    matrix = ((jobs.get("test") or {}).get("strategy") or {}).get("matrix") or {}
+    if not (isinstance(matrix.get("os"), list) and set(matrix["os"]) >= OSES):
+        gaps.append("the test job lists ubuntu-latest and windows-latest in its matrix")
+    if isinstance(matrix, dict) and ({"exclude", "include"} & set(matrix)):
+        gaps.append(
+            "the test job's matrix has no exclude or include (it could drop windows-latest)"
+        )
+    if (jobs.get("test") or {}).get("runs-on") != "${{ matrix.os }}":
+        gaps.append("the test job runs on ${{ matrix.os }}")
+    for where, node in _mappings(doc):
+        if "if" in node and str(node["if"]).strip() != CODE_ONLY:
+            gaps.append(f"only `{CODE_ONLY}` may skip a job or step: {where}.if")
+        if node.get("continue-on-error") not in (None, False):
+            gaps.append(f"no continue-on-error (a failure must fail the run): {where}")
+    for where, value in _strings(doc):
+        if "draft" in value or "labels" in value or "full-ci" in value:
+            gaps.append(f"no draft or label gate (jobs run on every PR push): {where}")
+    steps = (jobs.get("changes") or {}).get("steps") or []
+    decide = next((s for s in steps if isinstance(s, dict) and s.get("id") == "decide"), None)
+    if decide is None:
+        return [*gaps, "the changes job has a `decide` step"]
+    for event in ("pull_request", "push"):
+        want = "diff --name-only " + (
+            "base0...head0" if event == "pull_request" else "before0..sha0"
+        )
+        argv, _ = _decide(decide, event, ("x.py",), tmp)
+        if argv != want:
+            gaps.append(f"on {event}, changed files come from `git {want}`, not `git {argv}`")
+    for files, code in DOCS_CASES.items():
+        _, said = _decide(decide, "pull_request", files, tmp)
+        if said != str(code).lower():
+            gaps.append(f"changes {list(files)} should {'' if code else 'not '}run the code jobs")
+    return gaps
+
+
+def test_ci_keeps_its_cost_controls(tmp_path: Path) -> None:
+    """[ci-cost] Five stacked draft PRs ran the full matrix on every push; then a draft
+    gate kept Windows off PR pushes and a Linux-only fix went red on Windows. This fails
+    if ci.yml drifts from the rules above."""
+    from paths import REPO_ROOT
+
+    gaps = ci_cost_gaps((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(), tmp_path)
+    assert not gaps, f"ci.yml breaks its rules: {gaps}; see the comment above CI_GROUP"
+
+
+def test_the_cost_check_catches_the_old_ci(tmp_path: Path) -> None:
+    """The check fails on the workflow that burned the minutes and on the draft-gated one
+    that kept Windows off PR pushes (both as they were committed)."""
+    burning = (
+        "on:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n"
+        "  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ruff check .\n"
+        "  test:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n"
+        "    runs-on: ${{ matrix.os }}\n    timeout-minutes: 30\n"
+    )
+    gaps = ci_cost_gaps(burning, tmp_path)
+    assert "cancel-in-progress: true" in gaps
+    assert "timeout-minutes on job lint" in gaps
+    assert "timeout-minutes on job test" not in gaps
+    gated = ci_cost_gaps((Path(__file__).parent / "fixtures" / "ci_draft_gated.yml").read_text(),
+                         tmp_path)  # fmt: skip
+    assert "the test job lists ubuntu-latest and windows-latest in its matrix" in gated
+    assert any(g.startswith("no draft or label gate") for g in gated), gated
+    assert any(g.startswith("on pull_request, changed files come from") for g in gated), gated
+    assert "changes ['openspec/changes/c/.openspec.yaml'] should run the code jobs" in gated
+
+
+WINDOWS_DROPPED = {
+    "test-job-if-false": (
+        "    if: needs.changes.outputs.code == 'true'\n    strategy:",
+        "    if: false\n    strategy:",
+        "only `needs.changes.outputs.code == 'true'` may skip a job or step: .jobs.test.if",
+    ),
+    "matrix-exclude-windows": (
+        "        os: [ubuntu-latest, windows-latest]\n",
+        "        os: [ubuntu-latest, windows-latest]\n        exclude:\n"
+        "          - os: windows-latest\n",
+        "the test job's matrix has no exclude or include (it could drop windows-latest)",
+    ),
+    "pytest-step-if-false": (
+        "      - name: pytest (full suite on both; a skipped test fails the run)\n",
+        "      - name: pytest (full suite on both; a skipped test fails the run)\n"
+        "        if: ${{ false }}\n",
+        "only `needs.changes.outputs.code == 'true'` may skip a job or step:"
+        " .jobs.test.steps[5].if",
+    ),
+    "continue-on-error": (
+        "    timeout-minutes: 35\n",
+        "    timeout-minutes: 35\n    continue-on-error: true\n",
+        "no continue-on-error (a failure must fail the run): .jobs.test",
+    ),
+    "runs-on-ubuntu": (
+        "    runs-on: ${{ matrix.os }}\n",
+        "    runs-on: ubuntu-latest\n",
+        "the test job runs on ${{ matrix.os }}",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(WINDOWS_DROPPED), ids=list(WINDOWS_DROPPED))
+def test_the_ci_rules_catch_a_test_job_that_skips_windows(tmp_path: Path, case: str) -> None:
+    """Codex round 2: `if: false` on the test job, or a matrix `exclude` that drops
+    Windows, kept every rule above green. Limit: the rules read ci.yml as written; a
+    required-check setting on GitHub, or a reusable workflow it calls, isn't seen."""
+    from paths import REPO_ROOT
+
+    real = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    find, replace, gap = WINDOWS_DROPPED[case]
+    assert real.count(find) == 1, f"ci.yml changed: this case no longer applies ({case})"
+    gaps = ci_cost_gaps(real.replace(find, replace), tmp_path)
+    assert gap in gaps, gaps
+
+
+def bare_bash_calls(source: str) -> list[int]:
+    """Lines that start a process as `["bash", ...]`. On Windows a bare "bash" is found
+    by CreateProcess's own search, System32 first, so it can start WSL's bash instead
+    of Git Bash; tests use `adopt_helpers.bash()`, the full path."""
+    import ast
+
+    return sorted(
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.List)
+        and node.elts
+        and isinstance(node.elts[0], ast.Constant)
+        and node.elts[0].value == "bash"
+    )
+
+
+def test_tests_start_bash_by_its_full_path() -> None:
+    """[platform] The CI guard test ran `["bash", "-c", ...]` and failed only on Windows
+    (run 48403554493). This fails on any test that starts bash by its bare name."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in bare_bash_calls(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"bash started by bare name at {found}: use adopt_helpers.bash()"
+
+
+def test_the_bash_rule_catches_the_windows_mistake() -> None:
+    """The call as it was committed."""
+    past = (
+        "subprocess.run(\n"
+        '    ["bash", "-c", stub + str(step["run"])], env={**os.environ, **env}, check=True,\n'
+        "    capture_output=True,\n"
+        ")\n"
+    )
+    assert bare_bash_calls(past) == [2]
+
+
+PRODUCT_DIRS = ("kits", "scripts", "experiment_graph")
+
+
+def locale_decoded_calls(source: str) -> list[int]:
+    """Lines of calls that decode a child's output as text without naming an encoding
+    (`text=True` or `universal_newlines=True` alone): Python then uses the locale's
+    codepage, cp1252 on Windows, and UTF-8 output crashes the read."""
+    import ast
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        names = {k.arg: k.value for k in node.keywords if k.arg}
+        texty = any(
+            isinstance(value, ast.Constant) and value.value is True
+            for value in (names.get("text"), names.get("universal_newlines"))
+        )
+        if texty and "encoding" not in names:
+            found.append(node.lineno)
+    return found
+
+
+def test_product_code_names_the_encoding_of_child_output() -> None:
+    """[platform] check-evidence read `git show` in the locale's codepage and crashed on
+    Windows on a pre-registration with a dash in it (toy run 48534255030). Product code
+    decodes a child's output with an explicit encoding."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for top in PRODUCT_DIRS
+        if (REPO_ROOT / top).is_dir()
+        for path in sorted((REPO_ROOT / top).rglob("*.py"))
+        for line in locale_decoded_calls(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"output decoded in the locale's codepage at {found}: pass encoding="
+
+
+def test_the_encoding_rule_catches_the_windows_mistake() -> None:
+    """The call as it was committed."""
+    past = (
+        "def _git(root, *args):\n"
+        '    result = subprocess.run(["git", *args], cwd=root, capture_output=True,'
+        " text=True, check=False)\n"
+    )
+    assert locale_decoded_calls(past) == [2]
+    fixed = past.replace("text=True", 'encoding="utf-8"')
+    assert locale_decoded_calls(fixed) == []

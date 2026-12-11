@@ -1,0 +1,643 @@
+"""scripts/governance.py: the rule → enforcement table and the twice rule."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import governance as g
+from paths import REPO_ROOT
+
+HEADER = (
+    "# AGENTS.md\n\n## Rule → enforcement\n\n"
+    "| Rule | Class | Layer | Enforced by | Proven by |\n|---|---|---|---|---|\n"
+)
+
+
+def _repo(tmp_path: Path, rows: str, notes: str = "") -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "AGENTS.md").write_text(HEADER + rows + "\n## Next section\n", encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "check.sh").write_text("true\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text("def test_real() -> None:\n    pass\n")
+    if notes:
+        path = tmp_path / "openspec" / "changes" / "c" / "notes.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(notes, encoding="utf-8")
+    return tmp_path
+
+
+GOOD_ROW = "| Rule A | leakage | test | `scripts/check.sh` | `tests/test_x.py::test_real` |\n"
+
+
+def test_repo_table_is_valid() -> None:
+    assert g.check_table(REPO_ROOT) == []
+
+
+@pytest.mark.scenario("Dangling enforcement reference")
+def test_table_paths_exist(tmp_path: Path) -> None:
+    assert g.check_table(_repo(tmp_path, GOOD_ROW)) == []
+    bad = "| Rule B | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    problems = g.check_table(_repo(tmp_path / "b", bad))
+    assert len(problems) == 1
+    assert "Rule B" in problems[0] and "scripts/gone.sh" in problems[0]
+
+
+@pytest.mark.scenario("Dangling enforcement reference")
+def test_table_tests_exist(tmp_path: Path) -> None:
+    bad = "| Rule C | — | test | `scripts/check.sh` | `tests/test_x.py::test_missing` |\n"
+    problems = g.check_table(_repo(tmp_path, bad))
+    assert len(problems) == 1
+    assert "Rule C" in problems[0] and "test_missing" in problems[0]
+
+
+def test_table_must_exist(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
+    assert "no rule → enforcement table" in g.check_table(tmp_path)[0]
+
+
+@pytest.mark.scenario("First occurrence is allowed")
+@pytest.mark.scenario("Second occurrence without a check")
+def test_repeated_class_needs_row(tmp_path: Path) -> None:
+    twice = "## Corrections\n- [shape] one → fixed\n- [shape] two → fixed\n"
+    problems = g.check_repeated(_repo(tmp_path, GOOD_ROW, twice))
+    assert len(problems) == 1
+    assert "shape" in problems[0] and "add a check" in problems[0]
+
+    once = "## Corrections\n- [shape] one → fixed\n"
+    assert g.check_repeated(_repo(tmp_path / "once", GOOD_ROW, once)) == []
+
+    covered = "## Corrections\n- [leakage] one → fixed\n- [leakage] two → fixed\n"
+    assert g.check_repeated(_repo(tmp_path / "covered", GOOD_ROW, covered)) == []
+
+
+def test_repo_has_no_uncovered_repeated_class() -> None:
+    assert g.check_repeated(REPO_ROOT) == []
+
+
+@pytest.mark.scenario("PR template asks for the verdict")
+def test_pr_template_has_review_fields() -> None:
+    text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    for field in ["Implementing vendor:", "Reviewing vendor:", "Verdict (PASS/FAIL):", "Head SHA:"]:
+        assert field in text, f"PR template is missing '{field}'"
+
+
+# --- every spec scenario names its test ---------------------------------------------
+
+SPEC = (
+    "## ADDED Requirements\n\n### Requirement: R\nText SHALL hold.\n\n"
+    "#### Scenario: Evidence at a later commit\n- **GIVEN** a\n- **WHEN** b\n- **THEN** c\n"
+)
+
+
+def _spec_repo(tmp_path: Path, test_body: str, tasks: str = "- [x] 1.1 done\n") -> Path:
+    change = tmp_path / "openspec" / "changes" / "c"
+    (change / "specs" / "cap").mkdir(parents=True)
+    (change / "specs" / "cap" / "spec.md").write_text(SPEC, encoding="utf-8")
+    (change / "tasks.md").write_text(tasks, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_y.py").write_text(test_body, encoding="utf-8")
+    return tmp_path
+
+
+MARKED = '@pytest.mark.scenario("Evidence at a later commit")\ndef test_y() -> None:\n    pass\n'
+
+
+@pytest.mark.scenario("Scenario with no test")
+def test_scenario_without_a_test_is_reported(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n")
+    problems = g.check_scenarios(root)
+    assert len(problems) == 1
+    assert "Evidence at a later commit" in problems[0]
+    assert '@pytest.mark.scenario("Evidence at a later commit")' in problems[0]
+
+
+def test_marked_scenario_passes(tmp_path: Path) -> None:
+    assert g.check_scenarios(_spec_repo(tmp_path, MARKED)) == []
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        '@pytest.mark.scenario("Evidence at a later commit\'s end")',
+        "@pytest.mark.scenario('Evidence at a later \"commit\" end')",
+    ],
+    ids=["apostrophe", "double-quote"],
+)
+def test_a_scenario_name_may_hold_the_other_quote(tmp_path: Path, marker: str) -> None:
+    """A scenario name with an apostrophe was read as no marker at all, three times in
+    this change: the marker's pattern stopped at either quote. Each name now ends only
+    at the quote that opened it."""
+    name = marker.split("(", 1)[1][1:-2]
+    spec = SPEC.replace("Evidence at a later commit", name)
+    root = _spec_repo(tmp_path, f"{marker}\ndef test_y() -> None:\n    pass\n")
+    (root / "openspec/changes/c/specs/cap/spec.md").write_text(spec, encoding="utf-8")
+    assert g.check_scenarios(root) == []
+
+
+def test_marker_for_a_scenario_that_no_longer_exists(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, MARKED.replace("later commit", "renamed thing"))
+    problems = g.check_scenarios(root)
+    assert any("renamed thing" in p and "no scenario" in p for p in problems)
+
+
+def test_unfinished_change_is_not_checked_yet(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n", tasks="- [ ] 1.1 todo\n")
+    assert g.check_scenarios(root) == []
+    assert len(g.check_scenarios(root, include_unfinished=True)) == 1
+
+
+def test_ci_workflow_comment_counts(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n")
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "workflows" / "ci.yml").write_text(
+        "jobs: {}  # scenario: Evidence at a later commit\n", encoding="utf-8"
+    )
+    assert g.check_scenarios(root) == []
+
+
+def test_repo_scenarios_all_name_a_test() -> None:
+    assert g.check_scenarios(REPO_ROOT) == []
+
+
+# --- steering code review at 3f759b1 (defect 6) -------------------------------------
+
+
+def test_indented_row_is_an_error_not_the_end_of_the_table(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "  | Rule B | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule B" in p for p in problems), problems
+
+
+def test_row_with_wrong_cell_count_is_an_error(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "| Rule C | — | test | `scripts/gone.sh` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule C" in p and "5 cells" in p for p in problems), problems
+
+
+def test_text_between_rows_does_not_hide_later_rows(tmp_path: Path) -> None:
+    rows = (
+        GOOD_ROW
+        + "\nsome note\n\n"
+        + "| Rule D | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    )
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule D" in p for p in problems), problems
+
+
+# --- steering batch-2 review (governance.py:54, :58) ---------------------------------
+
+
+def test_row_without_leading_pipe_is_an_error(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "Rule F | — | test | `scripts/gone.sh` | `tests/test_x.py::test_real` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule F" in p and "|" in p for p in problems), problems
+
+
+def test_row_of_empty_cells_is_an_error_not_a_separator(tmp_path: Path) -> None:
+    rows = GOOD_ROW + "|  |  |  |  |  |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("empty" in p for p in problems), problems
+
+
+def test_proven_by_must_name_a_test(tmp_path: Path) -> None:
+    rows = "| Rule E | — | test | `scripts/check.sh` | `tests/test_x.py` |\n"
+    problems = g.check_table(_repo(tmp_path, rows))
+    assert any("Rule E" in p and "::" in p for p in problems), problems
+
+
+def test_scenarios_at_any_heading_level_count(tmp_path: Path) -> None:
+    root = _spec_repo(tmp_path, "def test_y() -> None:\n    pass\n")
+    spec = root / "openspec" / "changes" / "c" / "specs" / "cap" / "spec.md"
+    spec.write_text(spec.read_text().replace("#### Scenario:", "### Scenario:"))
+    assert len(g.check_scenarios(root)) == 1
+
+
+# --- the PR body answers the checklist, and has a retro and per-phase metrics -------
+
+
+def _answered(answer: str = "pass", evidence: str = "tests/test_x.py::test_y") -> str:
+    items = "".join(
+        f"- {item} | Answer: {answer} | Evidence: {evidence}\n" for item in g.PR_CHECKLIST
+    )
+    metrics = "".join(f"- {m}: 0\n" for m in g.PR_METRICS)
+    return (
+        f"## Summary\n\nx\n\n{NOT_READY}\n\n{REVIEW}\n## Retro\n\nWhat went well, what"
+        f" didn't.\n\n## Per-phase metrics\n\n{metrics}\n## Checklist\n\n{items}"
+    )
+
+
+NOT_READY = "**Ready to merge: no (test gate not isolated)**"
+REVIEW = (
+    "## Review\n\n- Implementing vendor: Anthropic (Claude Code)\n"
+    "- Reviewing vendor: OpenAI (codex)\n- Verdict (PASS/FAIL): FAIL\n"
+    "- Head SHA: `" + "c" * 40 + "`\n"
+)
+
+
+def test_a_fully_answered_pr_body_passes() -> None:
+    assert g.check_pr_body(_answered()) == []
+    assert g.check_pr_body(_answered("n/a", "no GPU backend in this change")) == []
+
+
+ITEM_16 = (
+    "Every check fails on empty input and on input it can't parse. A meta-test covers every"
+    " public check and parser, and its list is derived from the code, not written by hand."
+    " A prevention test has a control that fails when the test observed nothing."
+)
+ITEM_19 = (
+    "Pre-registration is committed strictly before the runs it governs, the check compares the"
+    " committed files (and fails if it compared none), and the threshold states the metric's"
+    " direction. The seed list is part of the pre-registration. A seed added after a result on"
+    " any listed seed has been seen is not pre-registered, and a result that uses it is reported"
+    " as exploratory, not as meeting the threshold."
+)
+ITEMS_31_TO_34 = (
+    "A check counts as green only when its job ran every required step at the head SHA and"
+    " ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later"
+    " run never replaces a failed check of the same name unless it ran the same jobs.",
+    "Any rule that decides which jobs to skip compares the head with the PR's base, never with"
+    " the previous push; when the comparison cannot be made, every job runs.",
+    "Every prevention test states, in the test and in the PR, what it cannot observe (for"
+    " example other processes, another operating system, code outside the tests).",
+    "A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree,"
+    " registry, evidence or scoring code; no user credentials in its environment or home; no"
+    " network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate"
+    " not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood"
+    " in the cloud container behind `--allow-full`.",
+)
+
+
+def test_the_checklist_has_the_34_items_word_for_word() -> None:
+    """The owner's list as approved on 2026-12-10 (items 31 to 34 and the sentences added to
+    items 16 and 19), and item 30 as decided on 2026-12-11; both repos pin this text."""
+    assert len(g.PR_CHECKLIST) == 34
+    assert len(set(g.PR_CHECKLIST)) == 34
+    assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
+    assert g.PR_CHECKLIST[15] == ITEM_16
+    assert g.PR_CHECKLIST[18] == ITEM_19
+    assert g.PR_CHECKLIST[26] == (
+        "Results state where they were verified (CI run, local, which OS). A red check with"
+        ' zero steps is "not run", not a failure.'
+    )
+    assert g.PR_CHECKLIST[29] == (  # item 30 as the owner decided it on 2026-12-11
+        "A PR is called ready only when a full CI run, Windows job included, is green on"
+        " attempt 1 at its head SHA and is linked in the PR body; a green that needed a re-run"
+        " never counts: a red that turned green on a re-run is a flake, recorded under the"
+        " failure protocol with its fix pushed, and the new head must be green on attempt 1."
+    )
+    assert g.PR_CHECKLIST[30:] == ITEMS_31_TO_34
+
+
+def test_the_template_as_written_fails() -> None:
+    """The template itself, not filled in, must fail: every item is unanswered."""
+    text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    problems = g.check_pr_body(text)
+    assert sum("not answered" in p for p in problems) == 34, problems
+    assert any("Retro" in p for p in problems)
+    assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (_answered().replace("| Answer: pass", "| Answer: maybe", 1), "not answered"),
+        (_answered().replace("| Evidence: tests/test_x.py::test_y", "| Evidence:", 1),
+         "no evidence"),
+        (_answered().replace(f"- {g.PR_CHECKLIST[3]}", "- something else", 1), "missing"),
+        (_answered().replace("What went well, what didn't.", "<!-- write it -->"), "Retro"),
+        (_answered().replace("## Retro", "## Notes"), "Retro"),
+        (_answered().replace(f"- {g.PR_METRICS[1]}: 0", f"- {g.PR_METRICS[1]}:"), "metric"),
+        ("", "missing"),
+    ],
+)  # fmt: skip
+def test_each_gap_in_the_pr_body_is_reported(body: str, expected: str) -> None:
+    assert any(expected in p for p in g.check_pr_body(body)), g.check_pr_body(body)
+
+
+HEAD = "c" * 40
+RUN_URL = "https://github.com/o/r/actions/runs/123"
+
+
+def _ready(line: str, review: str = REVIEW) -> str:
+    return _answered().replace(NOT_READY, line).replace(REVIEW, review)
+
+
+PASSED = REVIEW.replace(": FAIL", ": PASS")
+
+
+def _all_jobs(**conclusions: str) -> dict[str, object]:
+    return _jobs(**{**{name: "success" for name in g.ci_jobs(REPO_ROOT)}, **conclusions})
+
+
+def _run_json(**over: object) -> dict[str, object]:
+    run = {"id": 123, "path": ".github/workflows/ci.yml", "head_sha": HEAD,
+           "status": "completed", "conclusion": "success", "run_attempt": 1}  # fmt: skip
+    return {**run, **over}
+
+
+def _jobs(**conclusions: str) -> dict[str, object]:
+    names = {"changes": "success", "test (ubuntu-latest)": "success",
+             "test (windows-latest)": "success", **conclusions}  # fmt: skip
+    return {"jobs": [{"name": n, "status": "completed", "conclusion": c, "steps": _steps(c)}
+                     for n, c in names.items()]}  # fmt: skip
+
+
+def _steps(conclusion: str, **over: str) -> list[dict[str, object]]:
+    """A job's steps as the jobs API lists them, each ending as the job did."""
+    names = ["Set up job", "Run tests", "Complete job"]
+    return [{"name": n, "status": "completed", "conclusion": over.get(n, conclusion)}
+            for n in names]  # fmt: skip
+
+
+@pytest.mark.scenario("A job is green only when every step ran green")
+@pytest.mark.parametrize(
+    "steps, expected",
+    [
+        (_steps("success", **{"Run tests": "skipped"}), "step Run tests was skipped: not run"),
+        ([], "lists no steps"),
+    ],
+    ids=["skipped-step", "no-steps"],
+)
+def test_a_job_is_green_only_when_every_step_ran_green(steps: object, expected: str) -> None:
+    """Codex round 3, row 5 on PR 1: a job's success stood in for its steps, so a job
+    whose pytest step was skipped counted as run."""
+    jobs = _all_jobs()
+    listed = jobs["jobs"]
+    assert isinstance(listed, list)
+    listed[0] = {**listed[0], "steps": steps}
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    problems = g.check_pr_body(body, HEAD, _run_json(), jobs, isolated=True)
+    assert any(expected in p for p in problems), problems
+
+
+def test_ready_to_merge_no_needs_no_run() -> None:
+    assert (
+        g.check_pr_body(_ready("Ready to merge: no (test gate not isolated); codex failed")) == []
+    )
+    assert g.ready_claim(_ready("Ready to merge: no")) is None
+
+
+@pytest.mark.scenario("Ready to merge while the test gate is not isolated")
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"Ready to merge: yes, at {HEAD}, {RUN_URL}", "the test gate is not isolated"),
+        ("Ready to merge: no, codex round 2 failed", "Ready to merge: no (test gate not isolated)"),
+        ("", "Ready to merge: no (test gate not isolated)"),
+    ],
+    ids=["yes", "no-without-the-reason", "no-status-line"],
+)
+def test_only_not_ready_is_allowed_while_the_test_gate_is_not_isolated(
+    line: str, expected: str
+) -> None:
+    """Owner's decision of 10 Dec: until gate isolation lands, every PR ends "Ready to
+    merge: no (test gate not isolated)"; a green run doesn't change that."""
+    body = _ready(line, PASSED)
+    problems = g.check_pr_body(body, head=HEAD, run=_run_json(), jobs=_all_jobs())
+    assert any(expected in p for p in problems), problems
+    assert not g.TEST_GATE_ISOLATED
+
+
+@pytest.mark.scenario("A PR body without a review record")
+@pytest.mark.parametrize(
+    ("review", "expected"),
+    [
+        ("", "## Review"),
+        (REVIEW.replace("OpenAI (codex)", ""), "Reviewing vendor"),
+        (REVIEW.replace("Anthropic (Claude Code)", ""), "Implementing vendor"),
+        (REVIEW.replace(": FAIL", ":"), "Verdict"),
+        (REVIEW.replace("`" + "c" * 40 + "`", ""), "Head SHA"),
+    ],
+    ids=["no-section", "no-vendor", "no-implementer", "no-verdict", "no-sha"],
+)
+def test_the_review_section_names_vendor_verdict_and_head(review: str, expected: str) -> None:
+    """Codex round 3, row 7 on PR 1: the body check never read the Review section."""
+    problems = g.check_pr_body(_ready(NOT_READY, review))
+    assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("review", "expected"),
+    [
+        (REVIEW, "verdict is not PASS"),
+        (PASSED.replace("OpenAI (codex)", "same vendor (override), cross-vendor review pending"),
+         "different vendor"),
+        (PASSED.replace("c" * 40, "d" * 40), "reviewed head is not the head"),
+    ],
+    ids=["fail-verdict", "same-vendor", "stale-review"],
+)  # fmt: skip
+def test_ready_to_merge_yes_needs_a_different_vendor_pass_at_the_head(
+    review: str, expected: str
+) -> None:
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) != []
+    problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
+    assert any(expected in p for p in problems), problems
+    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(good, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+
+
+@pytest.mark.scenario("A skipped or missing CI job is not run")
+@pytest.mark.parametrize(
+    ("jobs", "expected"),
+    [
+        (_jobs(lint="skipped"), "job lint was skipped: not run"),
+        ("drop-openspec", "job openspec did not run"),
+    ],
+    ids=["skipped-lint", "missing-openspec"],
+)
+def test_a_skipped_or_missing_job_is_not_run(jobs: object, expected: str) -> None:
+    """Checklist item 31 and codex round 3, row 6 on PR 1: a skipped job counted as green,
+    and only the two test jobs were required."""
+    if jobs == "drop-openspec":
+        listed = _all_jobs()["jobs"]
+        assert isinstance(listed, list)
+        jobs = {"jobs": [j for j in listed if j["name"] != "openspec"]}
+    else:
+        jobs = _all_jobs(**{"lint": "skipped"})
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    problems = g.check_pr_body(body, HEAD, _run_json(), jobs, isolated=True)
+    assert any(expected in p for p in problems), problems
+
+
+def test_the_required_jobs_are_the_ci_workflow_s_jobs() -> None:
+    import yaml
+
+    flow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    expected = set()
+    for key, job in flow["jobs"].items():
+        oses = job.get("strategy", {}).get("matrix", {}).get("os")
+        expected |= {f"{key} ({o})" for o in oses} if oses else {key}
+    assert set(g.ci_jobs(REPO_ROOT)) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Ready to merge: yes", "names no full head SHA"),
+        (f"**Ready to merge: yes** at {HEAD}", "links no CI run"),
+        (f"Ready to merge: yes, at {'d' * 40}, {RUN_URL}", f"but the head is {HEAD}"),
+    ],
+    ids=["bare-yes", "no-run", "stale-sha"],
+)
+def test_ready_to_merge_yes_names_the_head_and_a_run(line: str, expected: str) -> None:
+    """Codex round 2: "Ready to merge" beside an old or cancelled run passed, since the
+    check never saw CI state. Checklist item 30 is now enforced by the PR-body workflow."""
+    problems = g.check_pr_body(
+        _ready(line, PASSED), head=HEAD, run=_run_json(), jobs=_all_jobs(), isolated=True
+    )
+    assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("run", "jobs", "expected"),
+    [
+        (_run_json(head_sha="d" * 40), _jobs(), "ran at dddddddddddd"),
+        (_run_json(conclusion="cancelled"), _jobs(), "not a completed success"),
+        (_run_json(status="in_progress", conclusion=None), _jobs(), "not a completed success"),
+        (_run_json(path=".github/workflows/pr-body.yml"), _jobs(), "is not the CI workflow"),
+        (_run_json(), _jobs(**{"test (windows-latest)": "skipped"}),
+         "no green test job on windows-latest"),
+        (_run_json(), {"jobs": []}, "no green test job on ubuntu-latest"),
+        (_run_json(), _jobs(lint="failure"), "job lint ended failure"),
+        (None, None, "can't check the run"),
+    ],
+    ids=["other-sha", "cancelled", "running", "other-workflow", "windows-skipped", "no-jobs",
+         "a-job-failed", "run-not-fetched"],
+)  # fmt: skip
+def test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head(
+    run: dict[str, object] | None, jobs: dict[str, object] | None, expected: str
+) -> None:
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+    problems = g.check_pr_body(body, head=HEAD, run=run, jobs=jobs, isolated=True)
+    assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.scenario("A green that needed a re-run never supports Ready to merge")
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        (_run_json(run_attempt=2), "attempt 2, not attempt 1"),
+        ({k: v for k, v in _run_json().items() if k != "run_attempt"},
+         "attempt None, not attempt 1"),
+        (_run_json(run_attempt=True), "attempt True, not attempt 1"),
+    ],
+    ids=["green-on-a-re-run", "attempt-unknown", "attempt-not-a-number"],
+)  # fmt: skip
+def test_a_green_that_needed_a_re_run_never_counts(run: dict[str, object], expected: str) -> None:
+    """Item 30 as decided on 2026-12-11: a red that turned green on a re-run is a flake.
+    The run cited for "yes" must be green on attempt 1 at the head."""
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+    problems = g.check_pr_body(body, head=HEAD, run=run, jobs=_all_jobs(), isolated=True)
+    assert any(expected in p and "flake" in p for p in problems), problems
+
+
+def test_the_pr_body_workflow_fetches_the_linked_run() -> None:
+    """Without the run and its jobs the claim can't be checked, so the workflow fetches
+    them with the read-only token and passes them, with the head SHA, to the check."""
+    import yaml
+
+    flow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "pr-body.yml").read_text(encoding="utf-8")
+    )
+    assert flow["permissions"] == {"contents": "read", "actions": "read"}
+    steps = [s for job in flow["jobs"].values() for s in job["steps"]]
+    run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
+    assert run["env"]["HEAD"] == "${{ github.event.pull_request.head.sha }}"
+    for part in ("--ready-run-id", "actions/runs/$run\"", "/jobs", "--head \"$HEAD\"",
+                 "--run ", "--jobs "):  # fmt: skip
+        assert part in run["run"], part
+
+
+def test_the_cli_checks_a_pr_body_file(tmp_path: Path) -> None:
+    body = tmp_path / "body.md"
+    body.write_text(_answered(), encoding="utf-8")
+    assert g.main(["governance.py", "--pr-body", str(body)]) == 0
+    body.write_text("", encoding="utf-8")
+    assert g.main(["governance.py", "--pr-body", str(body)]) == 1
+
+
+def test_ci_checks_the_pr_body_on_every_edit() -> None:
+    """The check runs in a workflow of its own, on edits too, and fails the PR."""
+    import yaml
+
+    flow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "pr-body.yml").read_text(encoding="utf-8")
+    )
+    on = flow.get("on", flow.get(True))  # YAML 1.1 reads a bare `on` key as true
+    assert {"opened", "edited", "synchronize"} <= set(on["pull_request"]["types"])
+    steps = [s for job in flow["jobs"].values() for s in job["steps"]]
+    run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
+    assert run["env"]["BODY"] == "${{ github.event.pull_request.body }}"  # never inlined
+    assert "${{" not in run["run"], "the body reaches the shell only through the env"
+
+
+@pytest.mark.scenario("A review by the implementer's own vendor is not cross-vendor")
+@pytest.mark.parametrize("reviewer", ["Anthropic", "anthropic (another session)", "Claude"])
+def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
+    """Codex round 3, row 6 on PR 1: no implementing vendor was compared, so a reviewer of
+    the same vendor passed unless its line said "same vendor"."""
+    review = PASSED.replace("OpenAI (codex)", reviewer)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+    problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
+    assert any("different vendor" in p for p in problems), problems
+    assert not [
+        p
+        for p in g.check_pr_body(
+            _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED),
+            HEAD, _run_json(), _all_jobs(), isolated=True,
+        )
+        if "vendor" in p
+    ]  # fmt: skip
+
+
+JUDGES = "## Changes to what judges this PR"
+
+
+@pytest.mark.scenario("A change to what judges the PR is named in its body")
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/governance.py",
+        "scripts/public_text.py",
+        ".github/workflows/pr-body.yml",
+        ".github/workflows/ci.yml",
+        "tests/fail_on_skip.py",
+    ],
+)
+def test_a_change_to_what_judges_the_pr_must_be_named(path: str) -> None:
+    """F53: the PR-body workflow runs the PR's own copy of the scripts that judge it, so a
+    PR can change its judge. Until the base's copy judges it, the body must name each such
+    change under a fixed heading, so a reviewer sees it."""
+    body = _answered()
+    problems = g.check_pr_body(body, changed=[path, "README.md"])
+    assert [p for p in problems if path in p and JUDGES in p], problems
+    named = body + f"\n{JUDGES}\n\n- `{path}`: what changed and why.\n"
+    assert g.check_pr_body(named, changed=[path, "README.md"]) == []
+    assert g.check_pr_body(body, changed=["README.md", "scripts/check.sh"]) == []
+    elsewhere = body.replace("## Retro", f"## Retro\n\nWe touched `{path}`.", 1)
+    assert [p for p in g.check_pr_body(elsewhere, changed=[path]) if path in p], (
+        "a mention outside the heading doesn't count"
+    )
+
+
+@pytest.mark.scenario("A change to what judges the PR is named in its body")
+def test_ci_passes_the_prs_changed_files_to_the_body_check() -> None:
+    import yaml
+
+    flow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "pr-body.yml").read_text(encoding="utf-8")
+    )
+    steps = [s for job in flow["jobs"].values() for s in job["steps"]]
+    run = next(s for s in steps if "--pr-body" in str(s.get("run", "")))
+    assert 'git diff --name-only "$BASE...$HEAD"' in run["run"], run["run"]
+    assert "--changed" in run["run"]
+    assert run["env"]["BASE"] == "${{ github.event.pull_request.base.sha }}"
+    assert JUDGES in (REPO_ROOT / ".github" / "pull_request_template.md").read_text(
+        encoding="utf-8"
+    )

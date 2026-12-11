@@ -1,0 +1,61 @@
+name: PR body
+
+# The PR body answers every checklist item with evidence and has a retro and per-phase
+# metrics, and a "Ready to merge: yes" names the head and a green CI run at it on both
+# systems (scripts/governance.py --pr-body). A workflow of its own, so editing the body
+# re-checks it without cancelling the code jobs in ci.yml.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read  # to fetch the CI run a "Ready to merge: yes" links
+
+jobs:
+  checklist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # stdlib only; under 30 s
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0  # the public-text check reads the PR's diff against its base
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: the PR body answers the checklist; "Ready to merge yes" links a green run
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/body.md"
+          # A body that calls the PR ready must link a CI run: fetch it and its jobs, so
+          # the check sees CI's state, not the body's word for it (checklist item 30).
+          run=$(python scripts/governance.py --ready-run-id "$RUNNER_TEMP/body.md")
+          args=()
+          if [ -n "$run" ]; then
+            gh api "repos/$REPO/actions/runs/$run" > "$RUNNER_TEMP/run.json"
+            gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+            args=(--run "$RUNNER_TEMP/run.json" --jobs "$RUNNER_TEMP/jobs.json")
+          fi
+          # F53: this runs the PR's own scripts, so the body names each change to them.
+          git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
+          python scripts/governance.py --pr-body "$RUNNER_TEMP/body.md" --head "$HEAD" \
+            --changed "$RUNNER_TEMP/changed.txt" "${args[@]}"
+      - name: public text, the PR's added lines and body name no local path, email or whose machine
+        # scenario: Public text with a local path, an email or a whose-machine phrase
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/public.md"
+          python scripts/public_text.py --body "$RUNNER_TEMP/public.md"
+          python scripts/public_text.py --diff "$BASE...$HEAD"

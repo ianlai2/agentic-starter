@@ -1,0 +1,232 @@
+"""Meta-test: every public check in ml_checks has a test that expects it to fail."""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import inspect
+import types
+from pathlib import Path
+
+import pytest
+
+KIT_TESTS = Path(__file__).parent
+CHECK_MODULES = [
+    "ml_checks.leakage",
+    "ml_checks.schema",
+    "ml_checks.shapes",
+    "ml_checks.config",
+    "ml_checks.regression",
+]
+
+
+def _proves_target(decorator: ast.expr) -> str | None:
+    if (
+        isinstance(decorator, ast.Call)
+        and isinstance(decorator.func, ast.Attribute)
+        and decorator.func.attr == "proves"
+        and decorator.args
+        and isinstance(decorator.args[0], ast.Constant)
+    ):
+        return str(decorator.args[0].value)
+    return None
+
+
+def _names_used(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)
+    }
+
+
+def _called(node: ast.AST) -> set[str]:
+    """Names in the callee of each call in ``node``: ``m.check(x)`` gives ``m`` and
+    ``check``, ``g.fit(X)`` gives ``g`` and ``fit``. A name only passed, assigned or
+    read isn't called (codex round 3, row 11 on PR 1)."""
+    return {name for n in ast.walk(node) if isinstance(n, ast.Call) for name in _names_used(n.func)}
+
+
+def _bound_from(test: ast.FunctionDef, check: str) -> set[str]:
+    """Names assigned from a call to ``check``, e.g. ``guard = fit_guard(...)``."""
+    return {
+        t.id
+        for n in ast.walk(test)
+        if isinstance(n, ast.Assign)
+        and isinstance(n.value, ast.Call)
+        and check in _names_used(n.value.func)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
+def _scan(source: str) -> tuple[set[str], list[str]]:
+    """Checks proven in ``source``, and markers whose test is hollow.
+
+    A marked test must use the check, by naming it or by calling a module-level
+    helper that does (e.g. a function decorated with ``@shapecheck``), and must
+    call it, or an object it returned, inside a ``with pytest.raises(...)`` block: a name
+    there counts only as the callee of a call. Can't observe: whether the call is the
+    one that raises (another call in the same block may raise first).
+    """
+    tree = ast.parse(source)
+    helpers = {
+        node.name: _names_used(node)
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("test_")
+    }
+    proven: set[str] = set()
+    hollow: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        used = _names_used(node)
+        for helper in used & set(helpers):
+            used |= helpers[helper]
+        expected: set[str] = set()  # names used inside `with pytest.raises(...)` blocks
+        for block in ast.walk(node):
+            if isinstance(block, ast.With) and any(
+                isinstance(item.context_expr, ast.Call)
+                and isinstance(item.context_expr.func, ast.Attribute)
+                and item.context_expr.func.attr == "raises"
+                for item in block.items
+            ):
+                for stmt in block.body:
+                    expected |= _called(stmt)
+        for helper in expected & set(helpers):
+            expected |= helpers[helper]
+        for decorator in node.decorator_list:
+            target = _proves_target(decorator)
+            if target is None:
+                continue
+            if target not in used:
+                hollow.append(f"{node.name} is marked proves({target!r}) but never uses {target}")
+            elif target not in expected and not (_bound_from(node, target) & expected):
+                hollow.append(
+                    f"{node.name} is marked proves({target!r}) but never expects it to fail "
+                    "(call it inside `with pytest.raises(CheckFailed):`)"
+                )
+            else:
+                proven.add(target)
+    return proven, hollow
+
+
+def _proven_names() -> set[str]:
+    names: set[str] = set()
+    for path in KIT_TESTS.glob("test_*.py"):
+        names |= _scan(path.read_text(encoding="utf-8"))[0]
+    return names
+
+
+def _unlisted(module: object) -> list[str]:
+    """Public functions defined in ``module`` but missing from its CHECKS."""
+    name = getattr(module, "__name__", "")
+    listed = set(getattr(module, "CHECKS", ()))
+    return sorted(
+        attr
+        for attr, obj in vars(module).items()
+        if inspect.isfunction(obj)
+        and obj.__module__ == name
+        and not attr.startswith("_")
+        and attr not in listed
+    )
+
+
+def _unproven(modules: dict[str, tuple[str, ...]], proven: set[str]) -> list[str]:
+    return [
+        f"{mod}.{name}" for mod, checks in modules.items() for name in checks if name not in proven
+    ]
+
+
+def test_meta_test_reports_an_unproven_check() -> None:
+    assert _unproven({"fake": ("assert_new_thing",)}, {"other"}) == ["fake.assert_new_thing"]
+
+
+@pytest.mark.scenario("A check that cannot fail is rejected")
+def test_every_public_check_has_a_failing_test() -> None:
+    modules = {}
+    for module_name in CHECK_MODULES:
+        checks = getattr(importlib.import_module(module_name), "CHECKS", None)
+        assert checks, f"{module_name} must list its public checks in CHECKS"
+        modules[module_name] = tuple(checks)
+    missing = _unproven(modules, _proven_names())
+    assert missing == [], (
+        f"checks with no test expecting them to fail: {missing}. Add a test that seeds the "
+        "mistake, expects the failure, and is marked @pytest.mark.proves('<check>')."
+    )
+
+
+def test_meta_test_reports_a_hollow_marker() -> None:
+    source = (
+        "@pytest.mark.proves('assert_x')\n"
+        "def test_a():\n    with pytest.raises(E):\n        assert_y()\n\n"
+        "@pytest.mark.proves('assert_y')\n"
+        "def test_b():\n    with pytest.raises(E):\n        m.assert_y()\n\n"
+        "@shapecheck\n"
+        "def helper():\n    pass\n\n"
+        "@pytest.mark.proves('shapecheck')\n"
+        "def test_c():\n    with pytest.raises(E):\n        helper()\n\n"
+        "@pytest.mark.proves('assert_z')\n"
+        "def test_d():\n    assert_z(good_input)\n\n"
+        "@pytest.mark.proves('assert_w')\n"
+        "def test_e():\n    assert_w(1)\n    with pytest.raises(KeyError):\n        d['k']\n\n"
+        "@pytest.mark.proves('guard')\n"
+        "def test_f():\n    g = guard(est)\n    with pytest.raises(E):\n        g.fit(X)\n"
+    )
+    proven, hollow = _scan(source)
+    assert proven == {"assert_y", "shapecheck", "guard"}
+    assert hollow == [
+        "test_a is marked proves('assert_x') but never uses assert_x",
+        "test_d is marked proves('assert_z') but never expects it to fail "
+        "(call it inside `with pytest.raises(CheckFailed):`)",
+        "test_e is marked proves('assert_w') but never expects it to fail "
+        "(call it inside `with pytest.raises(CheckFailed):`)",
+    ]
+
+
+@pytest.mark.scenario("A check named but not called where it should fail")
+@pytest.mark.parametrize(
+    "body",
+    ["check = assert_v", "print(assert_v)", "assert_v.__doc__"],
+    ids=["assigned", "passed-as-argument", "attribute"],
+)
+def test_a_check_named_but_not_called_in_raises_is_hollow(body: str) -> None:
+    """Codex round 3, row 11 on PR 1: the scan matched names, so a test that only named
+    the check inside `pytest.raises` counted as its proof. It must be called there."""
+    source = (
+        "@pytest.mark.proves('assert_v')\n"
+        f"def test_g():\n    assert_v(ok)\n    with pytest.raises(E):\n        {body}\n"
+    )
+    proven, hollow = _scan(source)
+    assert proven == set()
+    assert hollow == ["test_g is marked proves('assert_v') but never expects it to fail "
+                      "(call it inside `with pytest.raises(CheckFailed):`)"]  # fmt: skip
+
+
+def test_no_hollow_markers() -> None:
+    hollow = [
+        f"{path.name}: {h}"
+        for path in sorted(KIT_TESTS.glob("test_*.py"))
+        for h in _scan(path.read_text(encoding="utf-8"))[1]
+    ]
+    assert hollow == [], f"tests marked proves(...) that never use the check: {hollow}"
+
+
+def test_meta_test_reports_a_check_missing_from_checks() -> None:
+    fake = types.ModuleType("ml_checks.fake")
+    exec(
+        "CHECKS = ('assert_listed',)\n"
+        "def assert_listed(): pass\n"
+        "def assert_forgotten(): pass\n"
+        "def _private(): pass\n",
+        fake.__dict__,
+    )
+    assert _unlisted(fake) == ["assert_forgotten"]
+
+
+def test_every_public_function_is_listed_in_checks() -> None:
+    unlisted = {
+        name: found for name in CHECK_MODULES if (found := _unlisted(importlib.import_module(name)))
+    }
+    assert unlisted == {}, (
+        f"public functions missing from CHECKS: {unlisted}. Add them to the module's CHECKS "
+        "(then prove them), or make them private with a leading underscore."
+    )

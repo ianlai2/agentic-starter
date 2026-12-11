@@ -1,0 +1,2 @@
+# Shell scripts must keep LF endings, or bash on Windows (Git Bash) fails on \r.
+*.sh text eol=lf

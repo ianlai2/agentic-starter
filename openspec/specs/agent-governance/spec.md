@@ -1,0 +1,99 @@
+# agent-governance Specification
+
+## Purpose
+
+How agent mistakes are recorded and turned into durable deterministic checks, and how reviews stay independent of the model that wrote the code.
+
+## Requirements
+
+### Requirement: Rule to enforcement table is accurate
+AGENTS.md SHALL contain a rule → enforcement table with the columns Rule, Class, Layer, Enforced by and Proven by, and CI SHALL fail if any `Enforced by` path does not exist or any `Proven by` test cannot be found.
+
+#### Scenario: Dangling enforcement reference
+- **GIVEN** a table row whose `Enforced by` path was deleted
+- **WHEN** CI runs
+- **THEN** the governance test fails and names the row and the missing path
+
+### Requirement: Repeated corrections become checks
+Corrections SHALL be logged in each change's `notes.md` under `## Corrections` as `- [class] what happened → fix`, and CI SHALL fail when any class appears two or more times across active and archived changes without a row for that class in the enforcement table.
+
+#### Scenario: Second occurrence without a check
+- **GIVEN** two corrections tagged `[leakage]` in different changes and no `leakage` row in the table
+- **WHEN** CI runs
+- **THEN** the governance test fails with a message telling the agent to add a check for `leakage` and a table row
+
+#### Scenario: First occurrence is allowed
+- **GIVEN** one correction tagged `[shape]` and no `shape` row
+- **WHEN** CI runs
+- **THEN** the governance test passes
+
+### Requirement: Every spec scenario names its test
+Each scenario in `openspec/specs/` and in the spec deltas of a change whose tasks are all ticked SHALL be named by at least one test marker (`@pytest.mark.scenario("<name>")` under `tests/`, or `# scenario: <name>` in a CI workflow), and CI SHALL fail on a scenario with no marker or a marker that names no scenario.
+
+#### Scenario: Scenario with no test
+- **GIVEN** a finished change whose spec has the scenario "Evidence at a later commit" and no test marked with it
+- **WHEN** CI runs
+- **THEN** governance fails, names the scenario and shows the marker to add
+
+### Requirement: Correction classes come from a fixed list
+Every correction class SHALL appear in `scripts/correction-classes.txt`, and CI SHALL fail on an unknown class with a message telling the agent to reuse an existing class or add the new one to that file.
+
+#### Scenario: Unknown class
+- **GIVEN** a correction tagged `[leak]` when the list has `leakage` but not `leak`
+- **WHEN** CI runs
+- **THEN** the governance test fails and says to reuse an existing class or add `leak` to `scripts/correction-classes.txt`
+
+### Requirement: Different-vendor review
+AGENTS.md SHALL require that the final review of a change is done by a model from a different vendor than the one that implemented it, recorded in the PR as vendor, verdict (PASS or FAIL) and head SHA.
+
+#### Scenario: PR template asks for the verdict
+- **WHEN** a pull request is opened
+- **THEN** the PR template contains a field for the reviewing vendor, the PASS/FAIL verdict and the head SHA
+
+### Requirement: The PR body check holds the merge line
+The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
+
+#### Scenario: Ready to merge while the test gate is not isolated
+- **GIVEN** a body saying "Ready to merge: yes" beside a green run and a PASS, or "Ready to merge: no" without the reason, or no status line
+- **WHEN** the PR-body check runs while the test gate is not isolated
+- **THEN** it fails, naming the one allowed line
+
+#### Scenario: A PR body without a review record
+- **GIVEN** a body with no `## Review` section, or one missing the vendor, the verdict or the head SHA
+- **WHEN** the PR-body check runs
+- **THEN** it fails naming the missing field; and a "yes" fails on a FAIL verdict, a same-vendor review or a review of another head
+
+#### Scenario: A skipped or missing CI job is not run
+- **GIVEN** a "yes" whose linked run skipped `lint`, or lacks the `openspec` job
+- **WHEN** the PR-body check runs with the test gate isolated
+- **THEN** it fails, saying the job was not run
+
+#### Scenario: A green that needed a re-run never supports Ready to merge
+- **GIVEN** a "yes" whose linked run at the head is green on attempt 2, or whose attempt is unknown
+- **WHEN** the PR-body check runs with the test gate isolated
+- **THEN** it fails, saying the run is not attempt 1 and that a red turned green on a re-run is a flake to record and fix
+
+#### Scenario: Public text with a local path, an email or a whose-machine phrase
+- **GIVEN** added lines or a body with a user's home directory (under home, Users or root's home), an email address, or a phrase saying whose machine something ran on
+- **WHEN** the public-text check runs
+- **THEN** it fails naming the line and what it found; reserved example addresses, decorators and vendored code pass
+
+#### Scenario: A review by the implementer's own vendor is not cross-vendor
+- **GIVEN** a "Ready to merge: yes" whose Review section names the same vendor as implementing and reviewing, under any of its names (Anthropic or Claude, OpenAI or codex)
+- **WHEN** the PR body check runs with the gate isolated
+- **THEN** it fails, naming both vendors; a Review section with no implementing vendor fails too
+
+#### Scenario: A job is green only when every step ran green
+- **GIVEN** a "Ready to merge: yes" whose run lists every CI job as a success, but one job's test step was skipped or the job lists no steps
+- **WHEN** the PR body check runs with the gate isolated
+- **THEN** it fails, naming the skipped step or the job with no steps: a job's success doesn't stand in for its steps
+
+#### Scenario: A change to what judges the PR is named in its body
+- **GIVEN** a PR whose diff changes a script or workflow that judges it (the PR-body check runs the PR's own copy)
+- **WHEN** the PR body check runs with the PR's changed files
+- **THEN** it fails unless the body names each such path under `## Changes to what judges this PR`; a mention elsewhere doesn't count, and other changed files need nothing
+
+#### Scenario: Text that is not a diff is refused
+- **GIVEN** input to the diff check that has no `diff --git` header, or a git diff that only deletes a file or changes a binary one
+- **WHEN** the check runs
+- **THEN** the input with no header is refused as not a diff, since nothing in it was checked, and the deletion-only and binary diffs pass
