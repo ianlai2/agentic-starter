@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -10,14 +11,36 @@ from fail_on_skip import pytest_sessionfinish  # noqa: F401  (hook, see fail_on_
 
 from paths import REPO_ROOT  # noqa: F401  (re-exported)
 
+SHARD = pytest.StashKey[str]()
+
 
 def pytest_configure(config: pytest.Config) -> None:
+    # CI's test job runs one shard (tests/shards.py). The variable is taken out of the
+    # environment, so the pytest a test starts (the mutants' runs) runs its whole selection.
+    shard = os.environ.pop("TEST_SHARD", "")
+    if shard:
+        from shards import SHARDS
+
+        if shard not in SHARDS:
+            raise pytest.UsageError(f"TEST_SHARD {shard!r} is not a shard: {', '.join(SHARDS)}")
+        config.stash[SHARD] = shard
     config.addinivalue_line(
         "markers", "not_isolated: use the real gates.isolation_problems (no stand-in probe)"
     )
     config.addinivalue_line(
         "markers", "scenario(name): this test checks the named spec scenario (see governance.py)"
     )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    shard = config.stash.get(SHARD, "")
+    if shard:
+        from shards import select
+
+        kept = select(items, shard)
+        chosen = {id(i) for i in kept}
+        config.hook.pytest_deselected(items=[i for i in items if id(i) not in chosen])
+        items[:] = kept
 
 
 @pytest.fixture

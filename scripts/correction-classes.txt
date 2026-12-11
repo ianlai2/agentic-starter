@@ -19,3 +19,4 @@ prereg-order — a threshold, metric or seed set fixed after seeing results, or 
 ci-cost — CI that spends runner minutes it doesn't need (no cancel of superseded runs, the full matrix on drafts or docs-only commits, jobs without a timeout)
 gate-trusts-agent — a gate that reads, imports or runs something the agent it gates can write (files in its commit, the import path, self-reported fields)
 hand-setup — a run or test set up by hand next to the tested path, so it differs from what that path builds
+ci-limit — a CI job's time limit reached as the suite grew, or set under twice its measured time

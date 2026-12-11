@@ -17,6 +17,7 @@ Usage: ``python scripts/governance.py [repo-root]`` or
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import sys
@@ -270,6 +271,7 @@ TEST_OSES = ("ubuntu-latest", "windows-latest")
 TEST_GATE_ISOLATED = False
 NOT_ISOLATED_LINE = "Ready to merge: no (test gate not isolated)"
 JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
+MATRIX_KEY = re.compile(r"^        ([A-Za-z_][\w-]*):\s*\[([^\]]*)\]\s*(?:#.*)?$")
 REVIEW_FIELDS = ("Implementing vendor", "Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
 # Names that mean one vendor, so "Claude" reviewing "Anthropic"'s work is the same vendor.
 VENDOR_NAMES = {
@@ -288,14 +290,31 @@ def _vendor_of(text: str) -> str:
 
 
 def ci_jobs(root: Path) -> list[str]:
-    """The job names a run of `.github/workflows/ci.yml` lists: each top-level job, and the
-    test job once per system in TEST_OSES. Read without a YAML parser (stdlib only)."""
+    """The job names a run of `.github/workflows/ci.yml` lists: each top-level job, and a
+    matrix job (the test job: each system crossed with each shard) once per combination of
+    its matrix values, named as GitHub names it, `test (windows-latest, graph)`. Read without
+    a YAML parser (stdlib only): a matrix key's values are a one-line `[a, b]` list."""
     text = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     _, found, after = text.partition("\njobs:\n")
-    keys = [m.group(1) for m in map(JOB_KEY.match, after.splitlines()) if m] if found else []
-    if not keys:
+    blocks: dict[str, list[str]] = {}
+    for line in after.splitlines() if found else []:
+        job = JOB_KEY.match(line)
+        if job:
+            blocks[job.group(1)] = []
+        elif blocks:
+            blocks[list(blocks)[-1]].append(line)
+    if not blocks:
         raise ValueError("no jobs found under `jobs:` in .github/workflows/ci.yml")
-    return [n for k in keys for n in ([f"{k} ({o})" for o in TEST_OSES] if k == "test" else [k])]
+    names = []
+    for key, lines in blocks.items():
+        values = [
+            [v.strip().strip("\"'") for v in m.group(2).split(",") if v.strip()]
+            for m in map(MATRIX_KEY.match, lines)
+            if m
+        ]
+        combos = itertools.product(*values) if values else [()]
+        names += [f"{key} ({', '.join(c)})" if c else key for c in combos]
+    return names
 
 
 def ready_claim(body: str) -> dict[str, Any] | None:
