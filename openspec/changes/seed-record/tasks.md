@@ -1,0 +1,14 @@
+## 1. The record at the end of a run
+
+- [ ] 1.1 Tests first (red in `notes.md`): the rehearsal's confirmatory and control cases leave `seeds-used.json` with the run id, base, seeds, label, settings and line; a refused run leaves an empty list; the report and the printed end carry the one line. A mutant.
+- [ ] 1.2 `live_run`: write `seeds-used.json` and the report's `seeds_used` line.
+
+## 2. The CI check
+
+- [ ] 2.1 Tests first: a commit adding a `seeds-used.json` whose seeds `used_seeds` leaves out fails, naming the seeds and the line; the same commit with them passes; a later fix doesn't excuse the adding commit under `--base`; unreadable file, missing settings and no list fail closed. A mutant.
+- [ ] 2.2 `scripts/seeds_used.py` and its step in CI's `lint` job (whole history); `test_ci_runs_the_seed_record_check`.
+- [ ] 2.3 The gate reads only the approved base: a `seeds-used.json` in the base's tree leaves its seeds fresh to the gate.
+
+## 3. Records
+
+- [ ] 3.1 The experiment-graph spec, an AGENTS row, `notes.md`; the run before a push; one report with head and run.
