@@ -358,7 +358,7 @@ class Registered:
     seeds the job runs, and the seeds marked used (None: no list, so none is known fresh)."""
 
     files: tuple[tuple[str, dict[str, Any]], ...]
-    seeds: Any
+    seeds: tuple[int, ...]
     used_seeds: tuple[int, ...] | None
 
 
@@ -375,6 +375,9 @@ def registered_terms(repo: Path, base: str) -> Registered:
     files = table.get("preregistration")
     if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files):
         raise ValueError(f"{SETTINGS} at the base lists no `preregistration` files to compare")
+    seeds = table.get("seeds")
+    if not isinstance(seeds, list) or any(type(s) is not int for s in seeds):
+        raise ValueError(f"{SETTINGS} at the base: `seeds` must be a list of integers")
     used = table.get("used_seeds")
     if used is not None and (not isinstance(used, list) or any(type(s) is not int for s in used)):
         raise ValueError(f"{SETTINGS} at the base: `used_seeds` must be a list of integers")
@@ -397,12 +400,7 @@ def registered_terms(repo: Path, base: str) -> Registered:
         if missing := [k for k in TERMS if k not in terms]:
             raise ValueError(f"pre-registration {rel} at the base doesn't state {missing}")
         found.append((rel, {k: terms[k] for k in TERMS}))
-    seeds = table.get("seeds")
-    return Registered(
-        tuple(found),
-        tuple(seeds) if isinstance(seeds, list) else seeds,
-        None if used is None else tuple(used),
-    )
+    return Registered(tuple(found), tuple(seeds), None if used is None else tuple(used))
 
 
 def _toml(value: Any) -> str:
@@ -411,10 +409,6 @@ def _toml(value: Any) -> str:
 
 def _shown(value: Any) -> str:
     return json.dumps(value) if isinstance(value, bool) else repr(value)
-
-
-def _seeds(seeds: Any) -> str:
-    return repr(list(seeds)) if isinstance(seeds, tuple) else repr(seeds)
 
 
 def _used(used: tuple[int, ...] | None) -> str:
@@ -856,6 +850,14 @@ class ProposerGate(Gate):
         ]
         if differ:
             raise InvalidAction("; ".join(differ))
+        # Finding (c): the job runs the project's seeds, and the judge compares them as a
+        # set with the approved ones; any other set could never be judged.
+        if sorted(prereg.seeds) != sorted(reg.seeds):
+            raise InvalidAction(
+                f"[pre-registration] {SETTINGS} at the base lists seeds {list(reg.seeds)}, the"
+                f" seeds the job runs; the proposal {list(prereg.seeds)}: write seeds ="
+                f" {list(reg.seeds)}"
+            )
         # No used_seeds list: no seed is known fresh, so every one counts as used.
         used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
         stale = sorted(s for s in prereg.seeds if s in used)
@@ -871,7 +873,7 @@ class ProposerGate(Gate):
         for k in TERMS:
             side = "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files)
             lines.append(f"- {k}: proposed {_shown(mine[k])}; {side}")
-        lines.append(f"- seeds: proposed {list(prereg.seeds)}; {SETTINGS} {_seeds(reg.seeds)}")
+        lines.append(f"- seeds: proposed {list(prereg.seeds)}; {SETTINGS} {list(reg.seeds)}")
         lines.append(
             f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)};"
             f" fresh among the proposed: {fresh or 'none'}"

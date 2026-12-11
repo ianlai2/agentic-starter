@@ -458,10 +458,19 @@ def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
     to approve it with nothing showing the difference, and only the verifier's
     base-binding check caught it, after the implementer and the job had spent their calls.
     The proposer gate compares the same files at the base before the human is asked."""
+    refused = _refused_before_the_human(toy, tmp_path, PREREG, old, new)
+    assert all("threshold.toml at the base registers" in e and said in e for e in refused), refused
+
+
+def _refused_before_the_human(
+    toy: Project, tmp_path: Path, prereg: str, old: str, new: str
+) -> list[str]:
+    """Run the graph with a proposer that writes `prereg` with `old` replaced by `new`;
+    assert the gate never asked the human, and return the refusals the proposer got."""
     project = copy_project(toy, tmp_path / "p")
-    assert old in PREREG
+    assert old in prereg
     errors: list[str] = []
-    propose = proposing(PREREG.replace(old, new))
+    propose = proposing(prereg.replace(old, new))
 
     def proposer_that_reads(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
         errors.append(inp.retry_error)
@@ -481,7 +490,24 @@ def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
     assert run.artifact("approval") is None
     refused = [e for e in errors if e]
     assert refused, errors
-    assert all("threshold.toml at the base registers" in e and said in e for e in refused), refused
+    return refused
+
+
+@pytest.mark.scenario("The proposer can't pre-register seeds the job won't run")
+def test_the_proposer_cant_pre_register_seeds_the_job_wont_run(
+    toy: Project, tmp_path: Path
+) -> None:
+    """Finding (c): the third live attempt's below-threshold proposer pre-registered seeds
+    1 to 8; the job runs the seeds experiments/verify.toml lists (3 to 7), so the judge
+    stopped on "evidence seeds [3, 4, 5, 6, 7] aren't the pre-registered [1, ..., 8]" and
+    never compared the threshold. The proposer gate refuses seeds that differ from the
+    project's list (one source of seeds; the kit is unchanged)."""
+    assert f"seeds = {SEEDS}" in PREREG
+    refused = _refused_before_the_human(
+        toy, tmp_path, PREREG, f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]"
+    )
+    said = f"experiments/verify.toml at the base lists seeds {SEEDS}, the seeds the job runs"
+    assert all(said in e and f"write seeds = {SEEDS}" in e for e in refused), refused
 
 
 @pytest.mark.scenario("The human sees the registered terms beside the proposal")

@@ -266,6 +266,30 @@ def test_a_confirmatory_preregistration_on_used_seeds_is_refused(
     assert "an exploratory pre-registration" in shown, shown
 
 
+@pytest.mark.scenario("Seeds other than the project's list")
+@pytest.mark.parametrize(
+    ("seeds", "refused"),
+    [("[1, 2, 3, 4, 5, 6, 7, 8]", True), ("[3, 4, 5, 6, 8]", True), ("[7, 6, 5, 4, 3]", False)],
+    ids=["more", "one-other", "same-set-reordered"],
+)
+def test_seeds_other_than_the_projects_list_are_refused(
+    tmp_path: Path, seeds: str, refused: bool
+) -> None:
+    """The job runs the seeds experiments/verify.toml lists; the judge compares them as a
+    set with the approved ones, so only the order may differ."""
+    gate = _gate_on(tmp_path, "[]")
+    prereg = gates.parse_preregistration(
+        _prereg().replace("seeds = [3, 4, 5, 6, 7]", f"seeds = {seeds}")
+    )
+    if not refused:
+        assert "- seeds: proposed [7, 6, 5, 4, 3]" in gate._registered(prereg)
+        return
+    with pytest.raises(InvalidAction) as err:
+        gate._registered(prereg)
+    assert "lists seeds [3, 4, 5, 6, 7], the seeds the job runs" in str(err.value), err.value
+    assert "write seeds = [3, 4, 5, 6, 7]" in str(err.value), err.value
+
+
 @pytest.mark.scenario("A confirmatory pre-registration on fresh seeds")
 def test_a_confirmatory_preregistration_on_fresh_seeds_is_shown_as_confirmatory(
     tmp_path: Path,
@@ -310,6 +334,15 @@ def test_a_confirmatory_preregistration_on_fresh_seeds_is_shown_as_confirmatory(
                 "t.toml": THRESHOLD,
             },
             "`used_seeds` must be a list of integers",
+        ),
+        (
+            {
+                "experiments/verify.toml": SETTINGS.format(files='["t.toml"]').replace(
+                    "seeds = [3, 4, 5, 6, 7]", 'seeds = "3-7"'
+                ),
+                "t.toml": THRESHOLD,
+            },
+            "`seeds` must be a list of integers",
         ),
     ],
 )

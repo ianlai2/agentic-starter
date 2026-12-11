@@ -535,3 +535,10 @@ file = "experiment_graph/gates.py"
 find = "        used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)"
 replace = "        used = set(reg.used_seeds or ())"
 test = "tests/graph/test_bind.py::test_a_confirmatory_preregistration_on_used_seeds_is_refused[no-list]"
+
+[[mutant]]
+name = "the proposer may pre-register seeds the job won't run"
+file = "experiment_graph/gates.py"
+find = "        if sorted(prereg.seeds) != sorted(reg.seeds):"
+replace = "        if False:"
+test = "tests/graph/test_bind.py::test_seeds_other_than_the_projects_list_are_refused"
