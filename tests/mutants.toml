@@ -1209,3 +1209,10 @@ file = "tests/test_tooling.py"
 find = "                problems.append(f\"line {line}: {file}::{name} doesn't exist\")"
 replace = "                pass  # a gone test passes"
 test = "tests/test_tooling.py::test_the_confirmation_check_catches_a_gone_test_and_a_missing_row"
+
+[[mutant]]
+name = "the harness counts a mutant whose target fails unchanged (steering, 2026-12-11)"
+file = "tests/test_mutants.py"
+find = "    if not unchanged or bad:\n"
+replace = "    if not unchanged:\n"
+test = "tests/test_mutants.py::test_the_harness_counts_only_real_catches"

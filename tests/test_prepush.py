@@ -160,8 +160,10 @@ def test_each_shard_runs_with_what_ci_sets_and_nothing_more(
         return subprocess.CompletedProcess(cmd, 0, "1 passed in 0.1s", "")
 
     monkeypatch.setenv("PYTHONPATH", "elsewhere")
-    monkeypatch.setenv("TEST_SHARD", "rest")
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    for name in step["env"]:  # set by the caller too when this runs inside a shard, as on CI
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TEST_SHARD", "rest")
     monkeypatch.setattr(subprocess, "run", fake)
     prepush.pytest_run(tmp_path, "graph")
     added = {k for k in seen["env"] if k not in os.environ or k == "TEST_SHARD"}
