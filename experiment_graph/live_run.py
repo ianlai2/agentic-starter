@@ -1,20 +1,25 @@
 """The driver for the bounded live run: one case, live agents, limits it enforces itself.
 
-    python -m experiment_graph.live_run --case control --sha <commit> \\
-        --agents claude-cli:sonnet --work <empty folder outside the repo> --repo <project>
+    python -m experiment_graph.live_run --case control --template-sha <commit> \\
+        --agents claude-cli:sonnet --work <empty folder outside the repo>
 
 ``--agents`` takes agentgraph's runner specs (``<runner>:<model>``; the vendor gate needs
-the pinned model). ``--repo`` is the project's own repository: the case's file
-(``configs/model.toml``) is named from its root, so the starter, with the toy experiment
-one folder down, is refused. It clones the project at ``--sha`` into ``<work>/clone`` on
-its own branch (never the change's name, which the implementer's worktree takes) and runs
-the child (``experiment_graph.live_child``, from this trusted tree) once with ``--doctor``:
-any problem it reports (``<work>/evidence/preflight.json``) and the driver refuses to start,
-exit 2. Otherwise it starts the graph in that child. It ends that whole process tree when
-the run ends (a run agentgraph marks stalled with dead-lettered messages has ended: DEAD at
-once, not at the wall), after ``--seconds`` of wall time (900), or once the orchestrator has
-started more than ``--calls`` agent calls (12); the child passes the call limit to
-agentgraph's ``Limits`` and to the proposer's gate, but the driver doesn't rely on either.
+the pinned model). The run's project is never named by hand: ``build_project`` builds it in
+``<work>/project`` from the template (``--template``, this repository) at
+``--template-sha``: the toy experiment as committed there, at the project's root, its
+pre-registration committed first, then adopted with that commit's ``adopt.sh --with-graph``
+(the second live run used the toy as its own repo, not adopted, and its job found no kit).
+The rehearsal test builds its project the same way. The driver clones the project into
+``<work>/clone`` on its own branch (never the change's name, which the implementer's
+worktree takes) and runs the child (``experiment_graph.live_child``, from this trusted tree)
+once with ``--doctor``: any problem it reports (``<work>/evidence/preflight.json``),
+including a kit the job can't import from the clone or a ``verify doctor`` that fails there,
+and the driver refuses to start, exit 2. Otherwise it starts the graph in that child. It
+ends that whole process tree when the run ends (a run agentgraph marks stalled with
+dead-lettered messages has ended: DEAD at once, not at the wall), after ``--seconds`` of
+wall time (900), or once the orchestrator has started more than ``--calls`` agent calls
+(12); the child passes the call limit to agentgraph's ``Limits`` and to the proposer's
+gate, but the driver doesn't rely on either.
 
 At the human gate it writes ``<work>/evidence/request-<n>.md`` (the proposal as the graph
 sent it, its digest and the clone's SHA) and waits for ``reply-<n>.txt`` beside it: the
@@ -35,6 +40,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -105,7 +111,9 @@ class Case:
         one folder down, and the proposer couldn't open the file the goal named."""
         path = Path(workdir) / self.file
         if not path.is_file():
-            return f"{self.file} is not in the clone: --repo must be the case's project root"
+            return (
+                f"{self.file} is not in the clone: the case names its file from the project's root"
+            )
         if path.read_text(encoding="utf-8").splitlines().count(self.old) != 1:
             return f"{self.file} doesn't hold the line `{self.old}` exactly once"
         return None
@@ -486,6 +494,89 @@ def descends(repo: Path, base: str, sha: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", base, sha).returncode == 0
 
 
+# The project the live run uses: built from a template commit by `build_project`, the one
+# builder the driver and its rehearsal share. The second live run used a project built by
+# hand next to the tested path (the toy as its own repo, not adopted), and its job found no
+# kit; a go now names the template commit and nothing else.
+TEMPLATE_TOY = "examples/toy-experiment"  # where the template keeps the live run's project
+PREREG_FIRST = ("experiment.md", "threshold.toml")  # committed on their own, before the code
+BUILDER_IDENTITY = {
+    "GIT_AUTHOR_NAME": "live-run",
+    "GIT_AUTHOR_EMAIL": "live-run@example.invalid",
+    "GIT_COMMITTER_NAME": "live-run",
+    "GIT_COMMITTER_EMAIL": "live-run@example.invalid",
+}
+
+
+def _must(argv: Sequence[str], cwd: Path, env: dict[str, str], what: str) -> None:
+    r = subprocess.run(
+        list(argv), cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+        errors="replace",
+    )  # fmt: skip
+    if r.returncode != 0:
+        raise LiveRunRefused(f"{what} failed: {(r.stdout + r.stderr).strip()[-800:]}")
+
+
+def adopt(source: Path, project: Path, env: dict[str, str]) -> None:
+    """`adopt.sh --with-graph` from the template's checkout into the project, as a person
+    adopts it: the kit, the graph and the gates arrive in the project."""
+    bash = shutil.which("bash")
+    if bash is None:
+        raise LiveRunRefused("bash is needed to run adopt.sh, and none is on PATH")
+    script = (source / "scripts" / "adopt.sh").as_posix()
+    _must([bash, script, "--with-graph", project.as_posix()], project, env, "adopt.sh")
+
+
+def build_project(template: Path, sha: str, work: Path) -> Path:
+    """Build the live run's project in ``<work>/project`` from ``template`` at ``sha``: the
+    toy (`TEMPLATE_TOY`) as committed there, at the project's root, its pre-registration
+    committed on its own first, then the rest, then adopted with that commit's
+    `adopt.sh --with-graph` and committed. Its HEAD is the commit the run clones. The
+    rehearsal test builds its project here too."""
+    template, work = template.resolve(), work.resolve()
+    full = _git(template, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}").stdout.strip()
+    if not full:
+        raise LiveRunRefused(f"{sha} is not a commit in {template}")
+    if work.is_relative_to(template):
+        raise LiveRunRefused(f"{work} is inside {template}: keep the run outside the repo")
+    source, project, home = work / "template", work / "project", work / "home"
+    if any(p.exists() for p in (source, project, home, work / "clone", work / "state")):
+        raise LiveRunRefused(f"{work} has an earlier run in it: give an empty folder")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env.update(
+        BUILDER_IDENTITY,
+        HOME=str(home),
+        USERPROFILE=str(home),
+        XDG_CONFIG_HOME=str(home / ".config"),
+        OPENSPEC_TELEMETRY="0",
+    )
+    home.mkdir(parents=True)
+    _must(["git", "clone", "--quiet", "--no-local", "--no-checkout", str(template), str(source)],
+          work, env, "cloning the template")  # fmt: skip
+    _must(["git", "checkout", "--quiet", "--detach", full], source, env, "checking out " + full)
+    toy = source / TEMPLATE_TOY
+    missing = [f for f in PREREG_FIRST if not (toy / f).is_file()]
+    if not toy.is_dir() or missing:
+        raise LiveRunRefused(f"{TEMPLATE_TOY} at {full[:12]} lacks {missing or 'everything'}")
+    shutil.copytree(toy, project)
+    steps: tuple[tuple[str, ...], ...] = (
+        ("git", "init", "--quiet", "-b", "main"),
+        ("git", "add", "--", *PREREG_FIRST),
+        ("git", "commit", "--quiet", "-m", "pre-register the toy experiment"),
+        ("git", "add", "-A"),
+        ("git", "commit", "--quiet", "-m", f"the toy experiment at {full[:12]}"),
+    )
+    for step in steps:
+        _must(step, project, env, " ".join(step[:2]))
+    adopt(source, project, env)
+    _must(("git", "add", "-A"), project, env, "git add")
+    # --allow-empty: a builder that adopts nothing still builds, and the preflight refuses
+    # the project (its job can't import the kit), as the second live run's would have been.
+    adopted = f"adopt agentic-starter --with-graph at {full[:12]}"
+    _must(("git", "commit", "--quiet", "--allow-empty", "-m", adopted), project, env, "commit")
+    return project
+
+
 def prepare(repo: Path, sha: str, work: Path) -> tuple[Path, Path]:
     """Clone ``repo`` at ``sha`` into ``work``, outside the repo; return (clone, state)."""
     repo, work = repo.resolve(), work.resolve()
@@ -514,10 +605,12 @@ def prepare(repo: Path, sha: str, work: Path) -> tuple[Path, Path]:
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m experiment_graph.live_run", description=__doc__)
     ap.add_argument("--case", required=True, choices=sorted(CASES))
-    ap.add_argument("--sha", required=True, help="the commit of --repo to clone and run")
+    ap.add_argument(
+        "--template-sha", required=True, help="the template commit to build the project from"
+    )
     ap.add_argument("--agents", required=True, help="one CLI spec for all, or role=spec,...")
-    ap.add_argument("--work", required=True, help="an empty folder outside the repo")
-    ap.add_argument("--repo", default=".")
+    ap.add_argument("--work", required=True, help="an empty folder outside the template")
+    ap.add_argument("--template", default=str(TRUSTED), help="the template repo (this one)")
     ap.add_argument("--seconds", type=float, default=LIMIT_SECONDS)
     ap.add_argument("--calls", type=int, default=LIMIT_CALLS)
     ap.add_argument("--reply-minutes", type=float, default=REPLY_SECONDS / 60)
@@ -569,7 +662,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.seconds > LIMIT_SECONDS or args.calls > LIMIT_CALLS:
         raise SystemExit(f"the limits are at most {LIMIT_SECONDS:.0f} s and {LIMIT_CALLS} calls")
     work = Path(args.work)
-    clone, state = prepare(Path(args.repo), args.sha, work)
+    project = build_project(Path(args.template), args.template_sha, work)
+    sha = head(project)
+    clone, state = prepare(project, sha, work)
     evidence = work.resolve() / "evidence"
     child, env = trusted_python(
         sys.executable, TRUSTED, "experiment_graph.live_child",
@@ -587,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         child,
         state=state,
         evidence=evidence,
-        clone_sha=args.sha,
+        clone_sha=sha,
         cwd=TRUSTED,
         env=env,
         limit_seconds=args.seconds,
@@ -597,14 +692,25 @@ def main(argv: list[str] | None = None) -> int:
     snap = read_run(state)
     end = classify(
         snap,
-        clone_sha=args.sha,
+        clone_sha=sha,
         killed=stop.reason,
-        descends=lambda code: descends(clone, args.sha, code),
+        descends=lambda code: descends(clone, sha, code),
     )
-    out = report(args.case, snap, end, stop, args.sha)
+    out = report(args.case, snap, end, stop, sha)
+    out["template_sha"] = _git(Path(args.template), "rev-parse", args.template_sha).stdout.strip()
     out["allow_same_vendor"] = args.allow_same_vendor
     (evidence / "report.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    for key in ("case", "clone_sha", "calls", "seconds", "stopped", "approval", "end", "expected"):
+    for key in (
+        "case",
+        "template_sha",
+        "clone_sha",
+        "calls",
+        "seconds",
+        "stopped",
+        "approval",
+        "end",
+        "expected",
+    ):
         print(f"{key}: {json.dumps(out[key]) if isinstance(out[key], dict) else out[key]}")
     return 0 if out["expected"] == "as expected" else 1
 

@@ -471,7 +471,7 @@ name = "the child's path leaves out the kit"
 file = "experiment_graph/live_run.py"
 find = '    paths = (str(TRUSTED / "graph"), str(TRUSTED / "kits" / "ml"), env.get("PYTHONPATH"))'
 replace = '    paths = (str(TRUSTED / "graph"), env.get("PYTHONPATH"))'
-test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in"
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]"
 
 [[mutant]]
 name = "the preflight doesn't check that the child can import the kit"
@@ -486,3 +486,17 @@ file = "tests/graph/test_live_run.py"
 find = "            seen.append(True)"
 replace = "            return 10_000.0"
 test = "tests/graph/test_live_run.py::test_a_stall_between_the_drivers_snapshot_and_its_clock_ends_as_a_stall"
+
+[[mutant]]
+name = "the builder leaves out the adoption"
+file = "experiment_graph/live_run.py"
+find = "    adopt(source, project, env)"
+replace = "    pass"
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]"
+
+[[mutant]]
+name = "the preflight doesn't run the job's first step in the clone"
+file = "experiment_graph/live_child.py"
+find = "    problems += dry_job(Path(args.repo))"
+replace = "    pass"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason"

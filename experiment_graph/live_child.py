@@ -34,7 +34,7 @@ from agentgraph.runners.headless import HeadlessRunner
 from agentgraph.runners.specs import make_runner
 from agentgraph.runners.worktree import Worktrees
 
-from .gates import gate_checkout
+from .gates import gate_checkout, kit, trusted_python
 from .graph import build
 from .live_run import CHANGE
 from .registry import Registry
@@ -120,6 +120,34 @@ def dry_worktrees(repo: Path, scratch: Path) -> list[str]:
     return problems
 
 
+def _tail(r: subprocess.CompletedProcess[str]) -> str:
+    return " ".join((r.stdout + r.stderr).strip().splitlines()[-6:])[-800:]
+
+
+def dry_job(repo: Path) -> list[str]:
+    """The job's first step, as the job runs it, with no agent called: the kit imported
+    with the clone as the trusted tree (the job's `gates.kit` takes the kit from the
+    project, not from this process), then `verify doctor` on a checkout of the clone's HEAD.
+    The second live run's project was not adopted, and its job found no kit only after
+    five model calls."""
+    run = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace"}
+    argv, env = trusted_python(sys.executable, repo, "ml_checks.verify", "--help")
+    r = subprocess.run(argv, cwd=repo, env=env, **run)  # type: ignore[call-overload]
+    if r.returncode != 0:
+        return [f"the job can't import the kit with the clone as the trusted tree: {_tail(r)}"]
+    path = repo / ".worktrees" / "preflight-doctor"
+    _git(repo, "worktree", "add", "--detach", str(path), _git(repo, "rev-parse", "HEAD"))
+    try:
+        argv, env = kit(sys.executable, repo, "doctor", path)
+        r = subprocess.run(argv, cwd=repo, env=env, **run)  # type: ignore[call-overload]
+    finally:
+        _git(repo, "worktree", "remove", "--force", str(path))
+        _git(repo, "worktree", "prune")
+    if r.returncode != 0:
+        return [f"the job's verify doctor fails in the clone: {_tail(r)}"]
+    return []
+
+
 # The kit's modules the gates import in the graph's own process.
 KIT = ("ml_checks",)
 
@@ -166,6 +194,7 @@ def doctor(args: argparse.Namespace) -> dict[str, Any]:
         if "--bare" in argv:
             problems.append(f"{agent}'s argv has --bare")
     problems += dry_worktrees(Path(args.repo), scratch)
+    problems += dry_job(Path(args.repo))
     shutil.rmtree(scratch, ignore_errors=True)
     return out
 

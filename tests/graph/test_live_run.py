@@ -14,6 +14,7 @@ wrote the reply file (the mailbox records only "human").
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 import json
 import os
@@ -487,11 +488,16 @@ def test_the_driver_starts_only_from_the_named_commit_outside_the_repo(
 
 def test_the_command_line_needs_a_case_a_commit_and_the_agents() -> None:
     with pytest.raises(SystemExit):
-        live_run.parser().parse_args(["--case", "control", "--sha", SHA])
+        live_run.parser().parse_args(["--case", "control", "--template-sha", SHA])
+    with pytest.raises(SystemExit):  # the project is built, never named by hand
+        live_run.parser().parse_args(
+            ["--case", "control", "--sha", SHA, "--repo", ".", "--agents", "c", "--work", "w"]
+        )
     args = live_run.parser().parse_args(
-        ["--case", "control", "--sha", SHA, "--agents", "claude", "--work", "w"]
+        ["--case", "control", "--template-sha", SHA, "--agents", "claude", "--work", "w"]
     )
     assert args.seconds == 900 and args.calls == 12 and args.reply_minutes == 20
+    assert Path(args.template) == live_run.TRUSTED
 
 
 def inspect_args(fn: Callable[..., Any]) -> list[str]:
@@ -526,22 +532,29 @@ def fake_cli(bin_dir: Path, case: live_run.Case, version: str = "2.1.340") -> No
         (bin_dir / "claude").chmod(0o755)
 
 
+def template_head() -> str:
+    """The commit of this checkout: the template the driver builds the live project from."""
+    return live_run.head(REPO_ROOT)
+
+
 @pytest.mark.scenario("The driver's real path is rehearsed with only the model stood in")
+@pytest.mark.parametrize("case", ["control", "leaky", "below-threshold"])
 def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
-    toy: Project,  # noqa: F811
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    case: str,
 ) -> None:
-    """`live_run.main` as a person runs it: a clone at a commit, the child process in the
-    trusted environment, agentgraph's CLI check and runner, real git and `Worktrees`, the
-    job and the gates. The one stand-in is the model (`fake_claude.py` as `claude` on PATH),
-    and the test answers the human gate as steering does, from the request file. The
-    control must reach its expected end. It failed on the two defects of the first live run:
-    the child could not import agentgraph, and the clone's branch was the change's name."""
-    project = copy_project(toy, tmp_path / "p")
-    sha = project.git("rev-parse", "HEAD").strip()
-    case = live_run.CASES["control"]
-    fake_cli(tmp_path / "bin", case)
+    """`live_run.main` as a person runs it, for every case: the project built from the
+    template commit by the driver's own builder (the step the live run uses, so the two
+    can't differ), a clone at its commit, the child process in the trusted environment,
+    agentgraph's CLI check and runner, real git and `Worktrees`, the job and the gates.
+    The one stand-in is the model (`fake_claude.py` as `claude` on PATH), and the test
+    answers the human gate as steering does, from the request file. Each case must reach
+    its expected end: the control the not-isolated end, the leaky split and the
+    below-threshold change their blocks. It failed on the two defects of the first live
+    run (the child could not import agentgraph; the clone's branch was the change's name),
+    and on the second run's: a project built by hand, without adoption, has no kit."""
+    fake_cli(tmp_path / "bin", live_run.CASES[case])
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
     evidence = tmp_path / "work" / "evidence"
     request = evidence / "request-1.md"
@@ -555,18 +568,52 @@ def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
     steering = threading.Thread(target=answer, daemon=True)
     steering.start()
     code = live_run.main(
-        ["--case", "control", "--sha", sha, "--agents", "claude-cli:sonnet",
-         "--work", str(tmp_path / "work"), "--repo", str(project.root),
+        ["--case", case, "--template-sha", template_head(), "--agents", "claude-cli:sonnet",
+         "--work", str(tmp_path / "work"), "--template", str(REPO_ROOT),
          "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"]
     )  # fmt: skip
     report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
     log = (evidence / "child.log").read_text(encoding="utf-8", errors="replace")
     assert report["expected"] == "as expected", (report, log[-2000:])
     assert code == 0
+    assert report["template_sha"] == template_head(), report
     preflight = json.loads((evidence / "preflight.json").read_text(encoding="utf-8"))
     assert preflight["problems"] == [] and preflight["check_graph"] == "passes", preflight
     assert {c["version"] for c in preflight["cli"].values()} == {"2.1.340"}, preflight
     assert preflight["proposer_bound"] == 12, preflight
+
+
+@pytest.mark.scenario("The live project is built from a template commit by one builder")
+def test_the_live_project_is_built_from_the_template_commit(tmp_path: Path) -> None:
+    """The builder the driver and the rehearsal share: the toy at the project's root, as
+    committed in the template at the named commit, its pre-registration committed on its
+    own first, then adopted with `adopt.sh --with-graph` from that same commit, and the
+    project clean. A go names the template commit and nothing else."""
+    sha = template_head()
+    with pytest.raises(live_run.LiveRunRefused, match="not a commit"):
+        live_run.build_project(REPO_ROOT, "0" * 40, tmp_path / "w0")
+    with pytest.raises(live_run.LiveRunRefused, match="inside"):
+        live_run.build_project(REPO_ROOT, sha, REPO_ROOT / ".worktrees" / "not-here")
+    project = live_run.build_project(REPO_ROOT, sha, tmp_path / "w1")
+    with pytest.raises(live_run.LiveRunRefused, match="earlier run"):
+        live_run.build_project(REPO_ROOT, sha, tmp_path / "w1")
+
+    def git(*args: str) -> str:
+        return live_run._git(project, *args).stdout.strip()
+
+    def blobs(repo: Path, tree: str) -> dict[str, str]:
+        out = live_run._git(repo, "ls-tree", "-r", tree).stdout.splitlines()
+        return {line.split("\t")[1]: line.split()[2] for line in out}
+
+    example = blobs(REPO_ROOT, f"{sha}:{live_run.TEMPLATE_TOY}")
+    built = blobs(project, "HEAD")
+    assert example and {k: built.get(k) for k in example} == example  # unchanged, at the root
+    first = git("rev-list", "--max-parents=0", "HEAD")
+    assert sorted(blobs(project, first)) == sorted(live_run.PREREG_FIRST)
+    for adopted in ("ml_checks/verify.py", "experiment_graph/gates.py", "graph/agentgraph"):
+        assert any(k == adopted or k.startswith(adopted + "/") for k in built), adopted
+    assert git("status", "--porcelain") == ""
+    assert sha[:12] in git("log", "-1", "--format=%s")
 
 
 def graph_left_off(env: dict[str, str]) -> dict[str, str]:
@@ -581,6 +628,20 @@ def graph_only(env: dict[str, str]) -> dict[str, str]:
     return {**env, "PYTHONPATH": os.pathsep.join(p for p in (graph, env.get("PYTHONPATH")) if p)}
 
 
+CONFIG_FILE = "configs/model.toml"
+
+
+def adopt_then_break_verify(adopt: Callable[..., None]) -> Callable[..., None]:
+    """Adopt as the builder does, then leave out the data `verify.toml` lists: the kit
+    imports, but the job's `verify doctor` refuses the project."""
+
+    def broken(source: Path, project: Path, env: dict[str, str]) -> None:
+        adopt(source, project, env)
+        shutil.rmtree(project / "data")
+
+    return broken
+
+
 @pytest.mark.scenario("The preflight refuses to start a run it can't finish, with the reason")
 @pytest.mark.parametrize(
     "defect, reason",
@@ -590,11 +651,12 @@ def graph_only(env: dict[str, str]) -> dict[str, str]:
         ("child can't import the kit", "No module named 'ml_checks'"),
         ("clone branch is the change's", "the implementer's worktree"),
         ("API key reaches the child", "ANTHROPIC_API_KEY"),
-        ("repo is not the case's project", "configs/model.toml is not in the clone"),
+        ("the case's file is not in the project", "configs/model.toml is not in the clone"),
+        ("project not adopted", "with the clone as the trusted tree"),
+        ("the job's verify doctor fails", "the job's verify doctor fails in the clone"),
     ],
 )
 def test_the_preflight_refuses_to_start_with_the_reason(
-    toy: Project,  # noqa: F811
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     defect: str,
@@ -603,14 +665,13 @@ def test_the_preflight_refuses_to_start_with_the_reason(
     """Each defect the first live run hit, or could have: the preflight runs in the child,
     as the run would, and refuses before the graph starts, with the reason in its output.
     The graph's records are never created, and no agent is called."""
-    project = copy_project(toy, tmp_path / "p")
-    if defect == "repo is not the case's project":  # the first live run: the toy inside the starter
-        entries = sorted(p.name for p in project.root.iterdir() if p.name != ".git")
-        (project.root / "examples" / "toy-experiment").mkdir(parents=True)
-        for entry in entries:
-            project.git("mv", entry, f"examples/toy-experiment/{entry}")
-        project.git("commit", "-qm", "the project one folder down")
-    sha = project.git("rev-parse", "HEAD").strip()
+    if defect == "the case's file is not in the project":  # the first run: the starter's root
+        down = dataclasses.replace(live_run.CASES["control"], file="examples/" + CONFIG_FILE)
+        monkeypatch.setitem(live_run.CASES, "control", down)
+    if defect == "project not adopted":  # the second run: the toy as its own repo, no kit
+        monkeypatch.setattr(live_run, "adopt", lambda *args: None)
+    if defect == "the job's verify doctor fails":  # a project the kit can't run as committed
+        monkeypatch.setattr(live_run, "adopt", adopt_then_break_verify(live_run.adopt))
     fake_cli(
         tmp_path / "bin",
         live_run.CASES["control"],
@@ -631,8 +692,8 @@ def test_the_preflight_refuses_to_start_with_the_reason(
         )
     work = tmp_path / "work"
     code = live_run.main(
-        ["--case", "control", "--sha", sha, "--agents", "claude-cli:sonnet",
-         "--work", str(work), "--repo", str(project.root),
+        ["--case", "control", "--template-sha", template_head(), "--agents", "claude-cli:sonnet",
+         "--work", str(work), "--template", str(REPO_ROOT),
          "--seconds", "30", "--reply-minutes", "0.05", "--allow-same-vendor"]
     )  # fmt: skip
     preflight = json.loads((work / "evidence" / "preflight.json").read_text(encoding="utf-8"))
