@@ -65,6 +65,8 @@ file = "experiment_graph/gates.py"
 find = "    except Exception as err:  # malformed evidence fails the gate, never crashes it"
 replace = "    except (OSError, ValueError) as err:"
 test = "tests/graph/test_gate_inputs.py::test_malformed_evidence_fails_the_judge_without_raising"
+# The test's claim is that the judge never raises: the mutant's crash is the failure.
+expect = ["AttributeError", "TypeError", "KeyError"]
 
 [[mutant]]
 name = "bind crashes on a console that can't show check marks"
@@ -186,10 +188,10 @@ replace = "        if plan is None:"
 test = "tests/graph/test_routing.py::test_ablation_runs_earn_no_reward"
 
 [[mutant]]
-name = "a run record's gate result supplies the routing reward"
+name = "a run with no signed outcome earns a pass (the run record's result standing in)"
 file = "experiment_graph/routing.py"
 find = "        result = outcome(events)\n"
-replace = "        result = outcome(events) or (\"pass\" if run.passed else \"fail\")\n"
+replace = "        result = outcome(events) or \"pass\"\n"
 test = "tests/graph/test_routing.py::test_run_records_without_signed_rows_earn_nothing"
 
 [[mutant]]
@@ -408,6 +410,8 @@ file = "experiment_graph/gates.py"
 find = "    head = said.strip().lower().split(\":\", 1)[0].split()\n    word = head[0] if head else \"\""
 replace = "    word = said.strip().lower().split(\":\")[0].split()[0] if said.strip() else \"\""
 test = "tests/graph/test_gate_inputs.py::test_the_agent_verdict_word_never_raises"
+# The test's claim is that reading the verdict never raises: the mutant's IndexError is the failure.
+expect = ["IndexError"]
 
 [[mutant]]
 name = "a trailing dot or space makes a different protected name"
@@ -694,7 +698,7 @@ name = "the clone's branch is the change's name"
 file = "experiment_graph/live_run.py"
 find = 'BASE_BRANCH = "live-run-base"'
 replace = 'BASE_BRANCH = "live-run"'
-test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[clone branch is the change's-the implementer's worktree]"
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]"
 
 [[mutant]]
 name = "the driver starts a run its preflight refused"
@@ -1010,3 +1014,10 @@ file = "experiment_graph/registry.py"
 find = "                f.write(json.dumps({\"run_id\": run_id, \"event\": event}) + \"\\n\")"
 replace = "                pass"
 test = "tests/graph/test_reward_integrity.py::test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart[database locked]"
+
+[[mutant]]
+name = "the harness counts any failure as a catch (steering, 2026-12-11)"
+file = "tests/test_mutants.py"
+find = "    for r in failed:\n"
+replace = "    for r in failed[:0]:  # any failure counts\n"
+test = "tests/test_mutants.py::test_the_harness_counts_only_real_catches"

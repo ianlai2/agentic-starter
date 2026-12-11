@@ -439,9 +439,21 @@ def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, bud
         seen.append((inp.system, inp.retry_error))
         return propose(inp, ctx)
 
-    during = _approve_when_asked() if budget <= 5 else None
-    # A refused budget ends the run in seconds (it stalls); 30 s keeps a mutant that asks
-    # the human anyway from waiting out the default 120 s on every CI run.
+    async def never_asked(orc: Orchestrator, run_id: str) -> None:
+        # Fails at the first question to the human, never by waiting out a clock: the
+        # refusal shows in the proposer's next call, a question in the human's mailbox.
+        def refused() -> bool:
+            return any("above the run's bound" in error for _, error in seen)
+
+        await until(
+            "the proposer gate refused or the human was asked",
+            lambda: refused() or bool(_human_asks(orc, run_id)),
+        )
+        asked = _human_asks(orc, run_id)
+        assert asked == [], f"a budget above the run's bound went to the human: {asked}"
+
+    during = _approve_when_asked() if budget <= 5 else never_asked
+    # A refused budget ends the run in seconds (it stalls).
     run = run_graph(
         project,
         tmp_path,
@@ -476,6 +488,7 @@ def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
     base-binding check caught it, after the implementer and the job had spent their calls.
     The proposer gate compares the same files at the base before the human is asked."""
     refused = _refused_before_the_human(toy, tmp_path, PREREG, old, new)
+    assert refused
     assert all("threshold.toml at the base registers" in e and said in e for e in refused), refused
 
 
@@ -530,6 +543,7 @@ def test_the_proposer_cant_pre_register_seeds_the_job_wont_run(
         toy, tmp_path, PREREG, f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]"
     )
     said = f"experiments/verify.toml at the base lists seeds {SEEDS}, the seeds the job runs"
+    assert refused
     assert all(said in e and f"write seeds = {SEEDS}" in e for e in refused), refused
 
 

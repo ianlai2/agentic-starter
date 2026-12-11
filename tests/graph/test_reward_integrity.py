@@ -265,12 +265,19 @@ def test_proposed_shares_load_back(tmp_path: Path) -> None:
 @pytest.mark.scenario("An ablation proposal says the arm is a label")
 def test_an_ablation_proposal_never_claims_a_component_was_switched_off() -> None:
     """Row 5: graph.build(arm=...) records the arm and switches nothing off, so the
-    proposal must not say a component was switched off."""
+    proposal must not say a component was switched off. The proposal is written and read
+    whole (codex, PR 4 row 8: the first version searched the source for "switched off",
+    found none, and passed on nothing)."""
     from experiment_graph import ablate
 
-    source = Path(ablate.__file__).read_text(encoding="utf-8")
-    texts = re.findall(r'"([^"]*switched off[^"]*)"', source)
-    assert not [t for t in texts if "nothing" not in t], texts
+    stratum = ablate.Stratum("no-reflect", ("A", "a1"), 3, 3, 1, 2, -0.1, 3)
+    text = ablate._proposal(ablate.Comparison((stratum,), {}, ()), "2026-12-11")
+    flat = " ".join(text.split())
+    assert "Each ablation arm is a label" in flat, text
+    assert "switches nothing off yet" in flat, text
+    said = re.findall(r"[^.]*\bswitch(?:ed|es)?\b[^.]*", flat)
+    assert said, text  # it says what switching does, so the next line checks something
+    assert all("nothing" in s for s in said), said
 
 
 @pytest.mark.not_isolated

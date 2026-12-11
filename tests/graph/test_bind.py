@@ -112,7 +112,7 @@ def test_bind_reports_on_a_console_that_cannot_show_check_marks(tmp_path: Path) 
 
 def test_children_of_the_graph_write_utf8(tmp_path: Path) -> None:
     _, env = gates.trusted_python(sys.executable, REPO_ROOT, "experiment_graph.bind")
-    assert env["PYTHONIOENCODING"] == "utf-8"
+    assert env.get("PYTHONIOENCODING") == "utf-8", env
     res = _run_bind(tmp_path, env)
     assert "✗ the evidence is not a JSON object" in res.stdout.decode("utf-8"), res
 

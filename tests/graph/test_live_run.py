@@ -130,6 +130,7 @@ def test_no_case_goal_names_a_protected_path(toy: Project) -> None:  # noqa: F81
 
     verify = tomllib.loads((toy.root / "experiments" / "verify.toml").read_text())["verify"]
     protected = [*verify["protected"], *verify["preregistration"], *gates.PROTECTED]
+    assert live_run.CASES and protected
     for name, case in live_run.CASES.items():
         named = [p for p in protected if p in case.goal]
         assert named == [], f"{name}'s goal names protected {named}"
@@ -666,6 +667,11 @@ def rehearse(
          "--work", str(tmp_path / "work"), "--template", str(template),
          "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"]
     )  # fmt: skip
+    preflight = evidence / "preflight.json"
+    assert (evidence / "report.json").exists(), (
+        f"the driver wrote no report (exit {code}); preflight: "
+        + (preflight.read_text(encoding="utf-8") if preflight.exists() else "none written")
+    )
     report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
     log = (evidence / "child.log").read_text(encoding="utf-8", errors="replace")
     return code, report, log

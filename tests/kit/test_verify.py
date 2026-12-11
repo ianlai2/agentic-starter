@@ -988,6 +988,7 @@ def test_main_turns_termination_into_cleanup() -> None:
     saved = {s: signal.getsignal(s) for s in v.TERMINATION_SIGNALS}
     try:
         v._exit_on_termination()
+        assert v.TERMINATION_SIGNALS
         for sig in v.TERMINATION_SIGNALS:
             handler = signal.getsignal(sig)
             assert callable(handler)

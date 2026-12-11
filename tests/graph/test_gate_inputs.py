@@ -171,16 +171,17 @@ def test_a_symlink_where_protected_files_live_is_refused(repo: Path) -> None:
 
 def test_a_protected_path_that_resolves_outside_the_checkout_is_refused(tmp_path: Path) -> None:
     """Batch-5 item 10: the gate resolves each protected path in its checkout. Where the
-    OS can't make a symlink (Windows without the privilege), the tree-mode check above
-    is what refuses it, so this test checks the resolve step only where it applies."""
+    OS can't make a symlink (Windows without the privilege), the tree-mode check above is
+    what refuses it there, but this test fails rather than pass without its negative case
+    (codex, PR 3 row 6: it returned and passed); CI's runners can make symlinks."""
     checkout = tmp_path / "checkout"
     (checkout / "src").mkdir(parents=True)
     (checkout / "src" / "score.py").write_text("")
     assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == []
     try:
         (checkout / "data").symlink_to(tmp_path, target_is_directory=True)
-    except OSError:  # no symlink privilege (Windows): the tree-mode test above covers it
-        return
+    except OSError as e:
+        pytest.fail(f"can't make the symlink this test checks ({e}); run where symlinks work")
     assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == ["data/"]
 
 

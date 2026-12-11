@@ -183,8 +183,10 @@ def test_a_forged_row_refuses_the_comparison(tmp_path: Path) -> None:
 def test_a_run_planned_twice_is_refused(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     (run_id,) = write_planned(db, _runs(1, 0))
-    with pytest.raises(routing.RoutingError, match="already has a routing plan"):
+    with pytest.raises(Exception) as second:  # the refusal names the fix, not the index
         record_plan(db, run_id, A, "no-skill-x")
+    assert isinstance(second.value, routing.RoutingError), repr(second.value)
+    assert "already has a routing plan" in str(second.value), second.value
     hand = (
         "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
         " config_digest, ts) VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand',"

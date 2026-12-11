@@ -1,10 +1,12 @@
 """The scratch_repo fixture must give each test an empty git repo and an isolated HOME."""
 
+import ast
 import functools
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -902,3 +904,167 @@ def test_the_conflict_lint_catches_the_committed_mistake() -> None:
         "tests/mutants.toml:3",
         "tests/mutants.toml:9",
     ]
+
+
+# --- a test can't pass by checking nothing ------------------------------------------------
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_LOOPS = (ast.For, ast.AsyncFor, ast.While)
+
+
+def _own(node: ast.AST) -> Iterator[tuple[ast.AST, list[ast.AST]]]:
+    """Each node in `node`'s own body (not in a nested def, class or lambda), with the
+    loops around it."""
+    stack: list[tuple[ast.AST, list[ast.AST]]] = [(c, []) for c in ast.iter_child_nodes(node)]
+    while stack:
+        n, loops = stack.pop()
+        if isinstance(n, _SCOPES):
+            continue
+        yield n, loops
+        inner = [*loops, n] if isinstance(n, _LOOPS) else loops
+        stack.extend((c, inner) for c in ast.iter_child_nodes(n))
+
+
+def _a_check(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Assert):
+        return True
+    if isinstance(stmt, ast.With):  # with pytest.raises(...) / pytest.warns(...)
+        return any(
+            isinstance(w.context_expr, ast.Call) and "pytest." in ast.unparse(w.context_expr.func)
+            for w in stmt.items
+        )
+    return False
+
+
+def _never_empty(loop: ast.AST) -> bool:
+    it = getattr(loop, "iter", None)
+    if isinstance(it, (ast.List, ast.Tuple, ast.Set)):
+        return bool(it.elts)
+    if isinstance(it, ast.Dict):
+        return bool(it.keys)
+    return False
+
+
+def vacuous_paths(source: str, path: str = "<test>") -> list[str]:
+    """Test functions in `source` that can end without checking anything on some path:
+    (1) a `return` not right after an assert or a `with pytest.raises(...)` block; (2) every
+    assert inside loops, and a loop over something that may be empty; (3) `assert not
+    [... for x in NAME ...]` or `assert all(... for x in NAME)` with no other assert on
+    NAME. It can't see: asserts in helpers (a test with none of its own isn't judged), an
+    `if` that skips the asserts, an iterable other than a plain name in rule 3, and an
+    exception caught and dropped."""
+    found: list[str] = []
+    for fn in ast.walk(ast.parse(source)):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not fn.name.startswith("test_"):
+            continue
+        where = f"{path}:{fn.lineno} {fn.name}"
+        nodes = list(_own(fn))
+        for block in (n for n, _ in nodes if hasattr(n, "body")):
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                stmts = getattr(block, field, None)
+                if not isinstance(stmts, list):
+                    continue
+                for i, s in enumerate(stmts):
+                    if isinstance(s, ast.Return) and not (i and _a_check(stmts[i - 1])):
+                        found.append(f"{where}: returns at line {s.lineno} before any check")
+        for i, s in enumerate(fn.body):
+            if isinstance(s, ast.Return) and not (i and _a_check(fn.body[i - 1])):
+                found.append(f"{where}: returns at line {s.lineno} before any check")
+        asserts = [(n, loops) for n, loops in nodes if isinstance(n, ast.Assert)]
+        if asserts and all(loops for _, loops in asserts):
+            open_loops = {id(lp): lp for _, loops in asserts for lp in loops[:1]}
+            if not all(_never_empty(lp) for lp in open_loops.values()):
+                found.append(f"{where}: every assert is in a loop that may run zero times")
+        for a, _ in asserts:
+            t = a.test.operand if isinstance(a.test, ast.UnaryOp) else a.test
+            negated = isinstance(a.test, ast.UnaryOp) and isinstance(a.test.op, ast.Not)
+            comp = None
+            if negated and isinstance(t, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+                comp = t
+            elif (
+                isinstance(t, ast.Call)
+                and ast.unparse(t.func) == "all"
+                and t.args
+                and isinstance(t.args[0], ast.GeneratorExp)
+            ):
+                comp = t.args[0]
+            if comp is None or not isinstance(comp.generators[0].iter, ast.Name):
+                continue
+            name = comp.generators[0].iter.id
+            others = [
+                b for b, _ in asserts if b is not a and name in {
+                    n.id for n in ast.walk(b.test) if isinstance(n, ast.Name)
+                }
+            ]  # fmt: skip
+            if not others:
+                found.append(
+                    f"{where}: line {a.lineno} passes when `{name}` is empty; assert it isn't"
+                )
+    return sorted(set(found))
+
+
+def test_no_test_can_pass_by_checking_nothing() -> None:
+    """Codex, PR 4 row 8 and PR 3 row 6 (2026-12-11): a wording test that searched the
+    source, found nothing and passed; a symlink test that returned when it couldn't make
+    the symlink. Every test under tests/ checks something on every path it can end by
+    (`vacuous_paths` says what it can't see)."""
+    found: list[str] = []
+    for p in sorted((REPO_ROOT / "tests").rglob("test_*.py")):
+        rel = p.relative_to(REPO_ROOT).as_posix()
+        found += vacuous_paths(p.read_text(encoding="utf-8"), rel)
+    assert not found, (
+        "these tests can pass without checking anything; assert what they search is"
+        " non-empty, or fail instead of returning:\n" + "\n".join(found)
+    )
+
+
+VACUOUS_WORDING = """
+def test_an_ablation_proposal_never_claims_a_component_was_switched_off() -> None:
+    source = Path(ablate.__file__).read_text(encoding="utf-8")
+    texts = re.findall(r'"([^"]*switched off[^"]*)"', source)
+    assert not [t for t in texts if "nothing" not in t], texts
+"""
+VACUOUS_SYMLINK = """
+def test_a_protected_path_that_resolves_outside_the_checkout_is_refused(tmp_path) -> None:
+    assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == []
+    try:
+        (checkout / "data").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        return
+    assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == ["data/"]
+"""
+VACUOUS_LOOP = """
+def test_named_scripts_exist() -> None:
+    for script in set(re.findall(r"scripts/([a-z]+)", README)):
+        assert (REPO_ROOT / "scripts" / script).is_file()
+"""
+CHECKED = """
+def test_fine(case) -> None:
+    if case:
+        assert case == 1
+        return
+    with pytest.raises(ValueError):
+        f()
+    for x in (1, 2):
+        assert x
+    found = g()
+    assert found
+    assert not [y for y in found if y]
+"""
+
+
+def test_the_vacuous_test_rule_catches_the_past_mistakes() -> None:
+    assert vacuous_paths(VACUOUS_WORDING) == [
+        "<test>:2 test_an_ablation_proposal_never_claims_a_component_was_switched_off:"
+        " line 5 passes when `texts` is empty; assert it isn't"
+    ]
+    assert vacuous_paths(VACUOUS_SYMLINK) == [
+        "<test>:2 test_a_protected_path_that_resolves_outside_the_checkout_is_refused:"
+        " returns at line 7 before any check"
+    ]
+    assert vacuous_paths(VACUOUS_LOOP) == [
+        "<test>:2 test_named_scripts_exist: every assert is in a loop that may run zero times"
+    ]
+    assert vacuous_paths(CHECKED) == []

@@ -1,11 +1,31 @@
-"""Run the broken variants in tests/mutants.toml: each must make its named test fail."""
+"""Run the broken variants in tests/mutants.toml: each must make its named test fail.
+
+A mutant counts as caught only when (codex, PRs 3 and 4, 2026-12-11):
+- its test, unchanged, passes in the same copy of the repository (`baseline`); the copy is
+  a git repository at this checkout's HEAD with the working tree as it is, because a test
+  that needs git (the rehearsals build the project from the template commit) failed in a
+  copy without `.git` whatever the mutation;
+- the mutated file still compiles and names nothing undefined that the original didn't
+  (`broken`), so a mutant can't count by breaking the code's loading, in this process or
+  in a child the test starts;
+- and the test then fails by an assertion raised in the tests or by pytest itself
+  (`pytest.raises(match=...)`), or by `pytest.fail`, or by an exception the mutant names in
+  `expect` (only where the test's claim is that the exception never happens: its name says
+  "never raises" or "without raising", and the type is neither broad nor a loading error),
+  never by an import, name or syntax error raised in the test (`mutant_probe`).
+It can't see a mutant that removes a name another module imports, when only a child
+process imports it.
+"""
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +36,148 @@ MUTANTS: list[dict[str, Any]] = tomllib.loads(
     (ROOT / "tests" / "mutants.toml").read_text(encoding="utf-8")
 )["mutant"]
 SKIP = shutil.ignore_patterns(".git", ".venv", ".worktrees", "__pycache__", "node_modules")
+KEYS = {"name", "file", "find", "replace", "test", "expect"}
+# A test that fails by one of these was stopped by the mutant breaking the code's loading.
+BROKEN = frozenset(
+    {"NameError", "UnboundLocalError", "SyntaxError", "IndentationError", "ImportError"}
+    | {"ModuleNotFoundError"}
+)
+BROAD = frozenset({"Exception", "BaseException"})
+CLAIMS = ("never_raises", "without_raising")
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True
+    ).stdout.strip()
+
+
+def make_copy(root: Path, dest: Path) -> Path:
+    """The working tree of `root` at `dest`, as a git repository whose HEAD is `root`'s
+    HEAD: the copied files stay as they are (uncommitted changes show as changes)."""
+    shutil.copytree(root, dest, ignore=SKIP)
+    head = _git(root, "rev-parse", "HEAD")
+    _git(dest, "init", "-q")
+    _git(dest, "fetch", "-q", "--no-tags", str(root.resolve()), head)
+    _git(dest, "reset", "-q", "--mixed", head)
+    return dest
+
+
+def _matches(nodeid: str, target: str) -> bool:
+    return nodeid == target or nodeid.startswith(target + "[")
+
+
+def judge(rows: Iterable[dict[str, Any]], target: str, expect: Iterable[str] = ()) -> str:
+    """'' when the probe's rows show `target` failing as a caught mutant must; otherwise
+    why it doesn't count."""
+    mine = [r for r in rows if _matches(r["nodeid"], target)]
+    if not mine:
+        return "the test didn't run"
+    failed = [r for r in mine if r["outcome"] == "failed"]
+    if not failed:
+        return "the test passed with the mistake put back"
+    allowed = set(expect)
+    for r in failed:
+        how = f"{r['nodeid']} ({r['when']}): {r.get('exception', '?')}"
+        if r["when"] != "call":
+            return f"{how}: an error in set-up or teardown, not the test's check"
+        if r.get("exception") in BROKEN:
+            return f"{how}: the mutant broke the code's loading, not its behaviour"
+        if r.get("exception") in allowed - BROAD:
+            continue
+        if r.get("pytest_fail") or (
+            r.get("assertion") and (r.get("in_tests") or r.get("in_pytest"))
+        ):
+            continue
+        return f"{how}: not an assertion in the tests, nor an exception it names in `expect`"
+    return ""
+
+
+def _undefined(name: str, source: str) -> list[str]:
+    """ruff's undefined-name findings in `source`, without their positions."""
+    cmd = [sys.executable, "-m", "ruff", "check", "--isolated", "--no-cache", "--select"]
+    out = subprocess.run(
+        [*cmd, "F821,F822,F823", "--output-format", "json", "--stdin-filename", name, "-"],
+        input=source,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    found = json.loads(out.stdout or "null")
+    assert isinstance(found, list), f"ruff didn't report on {name}: {out.stderr}"
+    return sorted(f"{f['code']} {f['message']}" for f in found)
+
+
+def broken(name: str, before: str, after: str) -> str:
+    """Why the mutated Python file `name` no longer loads: a syntax error, or an undefined
+    name the original didn't have. '' when it loads as the original did."""
+    if not name.endswith(".py"):
+        return ""
+    try:
+        compile(after, name, "exec")
+    except SyntaxError as err:
+        return f"{type(err).__name__}: {err}"
+    new = set(_undefined(name, after)) - set(_undefined(name, before))
+    return f"{sorted(new)}" if new else ""
+
+
+def caught(copy: Path, mutant: dict[str, Any], baseline: list[dict[str, Any]]) -> str:
+    """'' when `mutant` counts as caught in `copy`; otherwise why not."""
+    unchanged = [r for r in baseline if _matches(r["nodeid"], mutant["test"])]
+    bad = [r["nodeid"] for r in unchanged if r["outcome"] != "passed"]
+    if not unchanged or bad:
+        return (
+            f"{mutant['test']} doesn't pass unchanged in the harness's copy"
+            f" ({bad or 'it did not run'}), so its failure with the mistake would prove"
+            " nothing: the copy or the test must be fixed, not the mutant"
+        )
+    target = copy / mutant["file"]
+    original = target.read_text(encoding="utf-8")
+    if original.count(mutant["find"]) != 1:
+        return "stale mutant: `find` doesn't match its file exactly once"
+    mutated = original.replace(mutant["find"], mutant["replace"])
+    why = broken(mutant["file"], original, mutated)
+    if why:
+        return f"the mutant breaks the code's loading ({why}), not its behaviour"
+    target.write_text(mutated, encoding="utf-8")
+    try:
+        rows = _probe(copy, [mutant["test"]], copy.parent / "mutant.jsonl", timeout=600)
+    finally:
+        target.write_text(original, encoding="utf-8")
+    return judge(rows, mutant["test"], mutant.get("expect", ()))
+
+
+def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> list[dict[str, Any]]:
+    out.unlink(missing_ok=True)
+    # No bytecode: a mutant of the same size written in the same second as the last run
+    # would load the stale .pyc, the code without the mistake (seen in the harness test).
+    env = dict(os.environ, MUTANT_PROBE=str(out), PYTHONDONTWRITEBYTECODE="1")
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (str(copy / "tests"), env.get("PYTHONPATH", "")) if p
+    )
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "mutant_probe"]
+    subprocess.run(
+        [*cmd, *tests], cwd=copy, env=env, capture_output=True, text=True, timeout=timeout
+    )
+    if not out.exists():
+        return []
+    return [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines() if x]
 
 
 @pytest.fixture(scope="session")
 def copy(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    dest = tmp_path_factory.mktemp("mutants") / "repo"
-    shutil.copytree(ROOT, dest, ignore=SKIP)
-    return dest
+    return make_copy(ROOT, tmp_path_factory.mktemp("mutants") / "repo")
+
+
+@pytest.fixture(scope="session")
+def baseline(copy: Path, request: pytest.FixtureRequest) -> list[dict[str, Any]]:
+    """One unchanged run, in the copy, of every test a mutant of this session reruns."""
+    targets: set[str] = set()
+    for item in request.session.items:
+        params = getattr(getattr(item, "callspec", None), "params", {})
+        if isinstance(params, dict) and isinstance(params.get("mutant"), dict):
+            targets.add(str(params["mutant"]["test"]))
+    return _probe(copy, sorted(targets), copy.parent / "baseline.jsonl", timeout=3600)
 
 
 def test_every_mutant_still_matches_the_code() -> None:
@@ -35,28 +190,180 @@ def test_every_mutant_still_matches_the_code() -> None:
         f"{stale}: `find` must match its file exactly once. The code moved: update the"
         " mutant in tests/mutants.toml so it still puts the same mistake back"
     )
+    odd = [m["name"] for m in MUTANTS if not set(m) <= KEYS or not set(m) >= KEYS - {"expect"}]
+    assert not odd, f"{odd}: a mutant has exactly the keys {sorted(KEYS)} (`expect` optional)"
+    soft = [why for m in MUTANTS for why in expect_problems(m)]
+    assert not soft, soft
+
+
+def expect_problems(mutant: dict[str, Any]) -> list[str]:
+    """Why the mutant's `expect` could let a proof go soft: each entry is one exception
+    type, neither broad nor a loading error, and only for a test whose claim is that it
+    never happens (its name says so)."""
+    expect = mutant.get("expect")
+    if expect is None:
+        return []
+    name = mutant["name"]
+    if not isinstance(expect, list) or not expect:
+        return [f"{name}: `expect` is a non-empty list of exception type names"]
+    found = [
+        f"{name}: `expect` names {e!r}, which is broad or a loading error"
+        for e in expect
+        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN
+    ]
+    test = mutant["test"].split("::")[-1].split("[")[0]
+    if not any(claim in test for claim in CLAIMS):
+        found.append(
+            f"{name}: `expect` is for a test whose claim is that the exception never"
+            f" happens (a name with {' or '.join(CLAIMS)}); {test} makes no such claim:"
+            " make it assert instead"
+        )
+    return found
 
 
 @pytest.mark.parametrize("mutant", MUTANTS, ids=[m["name"] for m in MUTANTS])
-def test_mutant_is_caught(copy: Path, mutant: dict[str, Any]) -> None:
-    target = copy / mutant["file"]
-    original = target.read_text(encoding="utf-8")
-    assert original.count(mutant["find"]) == 1, "stale mutant: see the test above"
-    target.write_text(original.replace(mutant["find"], mutant["replace"]), encoding="utf-8")
-    try:
-        res = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", mutant["test"]],
-            cwd=copy,
-            capture_output=True,
-            text=True,
-            timeout=600,
-        )
-    finally:
-        target.write_text(original, encoding="utf-8")
-    out = res.stdout + res.stderr
-    # Exit code 1 means tests ran and some failed; 2-5 are collection or usage errors,
-    # which would mean the mutant broke the import, not the behaviour under test.
-    assert res.returncode == 1 and " failed" in out, (
-        f"{mutant['name']}: {mutant['test']} didn't fail with the mistake put back"
-        f" (exit {res.returncode}):\n{out[-2000:]}"
-    )
+def test_mutant_is_caught(
+    copy: Path, baseline: list[dict[str, Any]], mutant: dict[str, Any]
+) -> None:
+    why = caught(copy, mutant, baseline)
+    assert not why, f"{mutant['name']}: {mutant['test']} doesn't count as catching it: {why}"
+
+
+def test_the_copy_is_a_git_repository_at_this_head(tmp_path: Path) -> None:
+    """Codex, PR 3 row 1: the copy had no `.git`, so a rehearsal (which builds the project
+    from the template commit) failed there whatever the mutation. The copy is a repository
+    at this checkout's HEAD, so a test that needs git works in it as here."""
+    from experiment_graph import live_run
+
+    dest = make_copy(ROOT, tmp_path / "repo")
+    assert live_run.head(dest) == live_run.head(ROOT)
+    assert _git(dest, "cat-file", "-t", live_run.head(ROOT)) == "commit"
+
+
+ENDINGS = """
+import pytest
+from pathlib import Path
+
+def test_asserts():
+    assert 1 == 2
+
+def test_name_error():
+    undefined_name  # noqa: F821
+
+def test_value_error():
+    raise ValueError("from the code under test")
+
+def test_fails():
+    pytest.fail("named")
+
+@pytest.fixture
+def broken():
+    raise RuntimeError("set-up")
+
+def test_setup(broken):
+    pass
+
+def test_passes():
+    assert True
+"""
+
+
+def test_a_mutant_counts_only_when_its_test_fails_by_an_assertion(tmp_path: Path) -> None:
+    """Codex, PR 4 row 7: a mutant whose test died with `NameError` counted as caught. The
+    probe records how each test ended; only an assertion raised in the tests,
+    `pytest.fail`, or an exception the mutant names in `expect` counts."""
+    (tmp_path / "tests").mkdir()
+    shutil.copy(ROOT / "tests" / "mutant_probe.py", tmp_path / "tests" / "mutant_probe.py")
+    (tmp_path / "tests" / "test_endings.py").write_text(ENDINGS, encoding="utf-8")
+    rows = _probe(tmp_path, ["tests/test_endings.py"], tmp_path / "probe.jsonl", timeout=120)
+    t = "tests/test_endings.py::"
+    assert judge(rows, t + "test_asserts") == ""
+    assert judge(rows, t + "test_fails") == ""
+    assert "broke the code's loading" in judge(rows, t + "test_name_error")  # never counts
+    assert "ValueError: not an assertion" in judge(rows, t + "test_value_error")
+    assert judge(rows, t + "test_value_error", expect=["ValueError"]) == ""
+    assert "NameError" in judge(rows, t + "test_name_error", expect=["NameError"])
+    assert "not an assertion" in judge(rows, t + "test_value_error", expect=["Exception"])
+    assert "set-up or teardown" in judge(rows, t + "test_setup")
+    assert judge(rows, t + "test_passes") == "the test passed with the mistake put back"
+    assert judge(rows, t + "test_absent") == "the test didn't run"
+
+
+CALC = """
+def add(a, b):
+    return a + b
+
+
+def scale(x):
+    return 2 * x
+"""
+CALC_TESTS = """
+from calc import add, scale
+
+
+def test_add():
+    assert add(1, 2) == 3
+
+
+def test_add_wrong_unchanged():
+    assert add(1, 1) == 3
+
+
+def test_scale_checks_nothing():
+    scale(2)
+"""
+FIXTURE_MUTANTS = {
+    "caught": ("return a + b", "return a - b", "test_add"),
+    "dies by NameError": ("return a + b", "return a + c", "test_add"),
+    "does not compile": ("return a + b", "return a +", "test_add"),
+    "its test fails unchanged": ("return a + b", "return a - b", "test_add_wrong_unchanged"),
+    "its test passes with the mutant": (
+        "return 2 * x",
+        "return 3 * x",
+        "test_scale_checks_nothing",
+    ),
+    "its test fails by the code raising": ("return a + b", "return a + int('b')", "test_add"),
+}
+
+
+def test_the_harness_counts_only_real_catches(tmp_path: Path) -> None:
+    """Steering, 2026-12-11: the harness's rule is itself under test. On a small repo: a
+    mutant that dies by `NameError` or doesn't compile, one whose test fails unchanged,
+    one whose test passes with it, and one whose test fails by the code raising are each
+    NOT caught; only the honest one is."""
+    (tmp_path / "tests").mkdir()
+    shutil.copy(ROOT / "tests" / "mutant_probe.py", tmp_path / "tests" / "mutant_probe.py")
+    (tmp_path / "calc.py").write_text(CALC, encoding="utf-8")
+    (tmp_path / "tests" / "test_calc.py").write_text(CALC_TESTS, encoding="utf-8")
+    mutants = {
+        name: {
+            "name": name,
+            "file": "calc.py",
+            "find": f,
+            "replace": r,
+            "test": f"tests/test_calc.py::{t}",
+        }
+        for name, (f, r, t) in FIXTURE_MUTANTS.items()
+    }
+    targets = sorted({m["test"] for m in mutants.values()})
+    baseline = _probe(tmp_path, targets, tmp_path / "baseline.jsonl", timeout=120)
+    why = {name: caught(tmp_path, m, baseline) for name, m in mutants.items()}
+    assert why["caught"] == "", why
+    assert "breaks the code's loading" in why["dies by NameError"], why
+    assert "F821" in why["dies by NameError"], why
+    assert "SyntaxError" in why["does not compile"], why
+    assert "doesn't pass unchanged" in why["its test fails unchanged"], why
+    assert why["its test passes with the mutant"] == "the test passed with the mistake put back"
+    assert "ValueError: not an assertion" in why["its test fails by the code raising"], why
+    assert (tmp_path / "calc.py").read_text(encoding="utf-8") == CALC  # put back
+
+
+def test_an_expect_that_could_go_soft_is_refused() -> None:
+    """Steering, 2026-12-11: `expect` names one exception type, for a test whose claim is
+    that it never happens; never a broad type or a loading error."""
+    ok = {"name": "m", "test": "t.py::test_reading_never_raises[x]", "expect": ["IndexError"]}
+    assert expect_problems(ok) == []
+    assert expect_problems({**ok, "expect": ["Exception"]})
+    assert expect_problems({**ok, "expect": ["NameError"]})
+    assert expect_problems({**ok, "expect": []})
+    assert expect_problems({**ok, "test": "t.py::test_the_budget_goes_nowhere"})
