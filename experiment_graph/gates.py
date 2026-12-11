@@ -415,6 +415,56 @@ def _used(used: tuple[int, ...] | None) -> str:
     return "no list, so every seed counts as used" if used is None else repr(list(used))
 
 
+def proposer_brief(repo: Path, base: str, max_calls: int | None) -> str:
+    """What the proposer must pre-register, read by code at `base` with the reader the
+    proposer gate checks against (`registered_terms`), for the proposer's input: the terms
+    each registered file states, the seeds the job runs, the used and fresh seeds, the
+    run's call bound, and a pre-registration that passes the gate. The proposer could read
+    the files itself, but nothing told it which ones count or that the gate refuses any
+    other value, and each refusal costs one of the run's calls (steering, before the
+    fourth live attempt). Terms the reader can't read are said, never guessed."""
+    try:
+        reg = registered_terms(repo, base)
+    except ValueError as e:
+        return (
+            f"\n\nCode could not read the registered terms at the base {base[:12]}: {e}. The"
+            " gate refuses every pre-registration until the project fixes them; tell the"
+            " finisher."
+        )
+    lines = [
+        f"\n\nRegistered at the base {base[:12]}, read by code (the gate refuses any other value):"
+    ]
+    for k in TERMS:
+        lines.append(f"- {k}: " + "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files))
+    lines.append(f"- seeds the job runs ({SETTINGS} seeds): {list(reg.seeds)}")
+    used = set(reg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
+    fresh = [s for s in reg.seeds if s not in used]
+    lines.append(
+        f"- used seeds ({SETTINGS} used_seeds): {_used(reg.used_seeds)}; fresh: "
+        + (
+            f"{fresh}; confirmatory = true is allowed only if every seed is fresh"
+            if fresh
+            else "none, so leave confirmatory out: the result is exploratory"
+        )
+    )
+    values = {k: {repr(t[k]) for _, t in reg.files} for k in TERMS}
+    if any(len(v) > 1 for v in values.values()):
+        lines.append(
+            "The registered files disagree, so the gate refuses every pre-registration until"
+            " the project fixes them; tell the finisher."
+        )
+        return "\n".join(lines)
+    terms = reg.files[0][1]
+    block = [f"{k} = {_toml(terms[k])}" for k in TERMS] + [f"seeds = {list(reg.seeds)}"]
+    if max_calls is not None:
+        lines.append(f"- this run's bound: at most {max_calls} agent calls")
+        block += ["", "[budget]", f"max_calls = {max_calls}"]
+    else:
+        lines.append("- add a [budget] table: max_calls and/or gpu_hours")
+    lines += ["A pre-registration the gate accepts:", "```toml", *block, "```"]
+    return "\n".join(lines)
+
+
 def declared_protected(repo: Path, base: str) -> tuple[str, ...]:
     """What the project's experiments/verify.toml protects, as committed at the approved
     base (never the implementer's copy): its `protected` list, which must be non-empty,
@@ -703,13 +753,17 @@ class Gate:
         refused = self.spend(inp, ctx)
         if refused is not None:  # over budget: the agent is not invoked
             return RunResult(refused, {"vendor": self.vendor})
-        res = self.inner.run(inp, ctx)
+        res = self.inner.run(self.brief(inp), ctx)
         action = self.clean(dict(res.action) if isinstance(res.action, dict) else {})
         action, meta = self.after(inp, ctx, action, dict(res.meta or {}))
         return RunResult(action, meta)
 
     def before(self, inp: AgentInput, ctx: RunContext) -> None:
         """Receiving-side backstop: raise InvalidAction to refuse without invoking the agent."""
+
+    def brief(self, inp: AgentInput) -> AgentInput:
+        """The agent's input, with what code read for it added to its instructions."""
+        return inp
 
     def spend(self, inp: AgentInput, ctx: RunContext) -> dict[str, Any] | None:
         """Charge this call to the approved budget; an action to return instead of
@@ -775,6 +829,12 @@ class ProposerGate(Gate):
         super().__init__(inner, edges)
         self.repo, self.max_calls = repo, max_calls
 
+    def brief(self, inp: AgentInput) -> AgentInput:
+        base = _git(self.repo, "rev-parse", "HEAD")
+        return dataclasses.replace(
+            inp, system=inp.system + proposer_brief(self.repo, base, self.max_calls)
+        )
+
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
         board = dict(inp.artifacts)
         written = next((a["content"] for a in action["artifacts"] if a["key"] == PREREG), None)
@@ -783,13 +843,15 @@ class ProposerGate(Gate):
                 calls = parse_preregistration(written).budget.max_calls
             except ValueError as err:
                 raise InvalidAction(str(err)) from None
+            over, fix = [], []
             if self.max_calls is not None and (calls is None or calls > self.max_calls):
                 said = "sets no max_calls" if calls is None else f"max_calls = {calls}"
-                raise InvalidAction(
+                over.append(
                     f"[budget] {said}, above the run's bound of {self.max_calls} agent calls:"
                     f" set max_calls to at most {self.max_calls}"
                 )
-            self._registered(parse_preregistration(written))
+                fix.append(f"max_calls at most {self.max_calls}")
+            self._registered(parse_preregistration(written), over, fix)
         replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]
         codes = [m.group(1).lower() for m in map(APPROVE.match, replies) if m]
         current = board.get(PREREG)
@@ -828,32 +890,48 @@ class ProposerGate(Gate):
             _drop_sends(action, "implementer", "no human approval for the current pre-registration")
         return action, meta
 
-    def _registered(self, prereg: Preregistration) -> str:
+    def _registered(
+        self,
+        prereg: Preregistration,
+        problems: list[str] | None = None,
+        fixes: list[str] | None = None,
+    ) -> str:
         """Refuse terms other than the ones the project registers at HEAD (bind would refuse
         them after the job: the third live attempt approved 0.01 against a registered 0.15),
         and a confirmatory pre-registration on a seed marked used; otherwise the block,
         written by the gate, that shows the human the proposal beside what is registered.
-        Unreadable terms are refused too (fail closed)."""
+        Unreadable terms are refused too (fail closed). Every difference, with any
+        `problems` the caller found (the budget), comes in one refusal, so one retry can fix
+        them all: each refusal costs one of the run's calls. It starts with every fix
+        (`write ...; why: ...`), because agentgraph keeps only the first 500 characters of
+        a refusal for the retry."""
         base = _git(self.repo, "rev-parse", "HEAD")
         try:
             reg = registered_terms(self.repo, base)
         except ValueError as err:
-            raise InvalidAction(f"[pre-registration] {err}") from None
+            raise InvalidAction(
+                "; ".join([*(problems or []), f"[pre-registration] {err}"])
+            ) from None
         mine = {"metric": prereg.metric, "min_improvement": prereg.min_improvement}
         mine["higher_is_better"] = prereg.higher_is_better
-        differ = [
+        differ = [*(problems or [])]
+        fix = [
+            f"{k} = {value}"
+            for k in TERMS
+            for value in dict.fromkeys(_toml(t[k]) for _, t in reg.files if t[k] != mine[k])
+        ]
+        differ += [
             f"[pre-registration] {rel} at the base registers {k} {terms[k]!r}, the proposal"
             f" {mine[k]!r}: write {k} = {_toml(terms[k])}"
             for rel, terms in reg.files
             for k in TERMS
             if terms[k] != mine[k]
         ]
-        if differ:
-            raise InvalidAction("; ".join(differ))
         # Finding (c): the job runs the project's seeds, and the judge compares them as a
         # set with the approved ones; any other set could never be judged.
         if sorted(prereg.seeds) != sorted(reg.seeds):
-            raise InvalidAction(
+            fix.append(f"seeds = {list(reg.seeds)}")
+            differ.append(
                 f"[pre-registration] {SETTINGS} at the base lists seeds {list(reg.seeds)}, the"
                 f" seeds the job runs; the proposal {list(prereg.seeds)}: write seeds ="
                 f" {list(reg.seeds)}"
@@ -862,13 +940,17 @@ class ProposerGate(Gate):
         used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)
         stale = sorted(s for s in prereg.seeds if s in used)
         fresh = [s for s in prereg.seeds if s not in used]
+        fix += fixes or []
         if prereg.confirmatory and stale:
-            raise InvalidAction(
+            fix.append("no confirmatory")
+            differ.append(
                 f"[pre-registration] confirmatory = true, but seeds {stale} are marked used"
                 f" ({SETTINGS} at the base: {_used(reg.used_seeds)}): a result on them confirms"
                 " nothing. Drop `confirmatory` (the run is then exploratory), or the project"
                 " lists fresh seeds first"
             )
+        if differ:
+            raise InvalidAction(f"write {', '.join(fix)}; why: " + "; ".join(differ))
         lines = [f"The proposal beside what the base {base[:12]} registers:"]
         for k in TERMS:
             side = "; ".join(f"{rel} {_shown(t[k])}" for rel, t in reg.files)

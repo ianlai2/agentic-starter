@@ -574,6 +574,7 @@ def inspect_args(fn: Callable[..., Any]) -> list[str]:
 
 # --- the rehearsal: the driver's real path, with only the model stood in ------------------
 
+FROM_BRIEF = "FROM_BRIEF"  # the stand-in copies the pre-registration the gate's brief offers
 REHEARSAL_PREREG = (
     f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
     "[budget]\nmax_calls = 12\n"
@@ -584,8 +585,9 @@ def fake_cli(
     bin_dir: Path,
     case: live_run.Case,
     version: str = "2.1.340",
-    prereg: str = REHEARSAL_PREREG,
+    prereg: str | list[str] = FROM_BRIEF,
     verdict: str = "pass: scripted",
+    rework: bool = False,
 ) -> None:
     """A `claude` on PATH that is `fake_claude.py`: the model's replies, nothing else."""
     bin_dir.mkdir()
@@ -596,6 +598,7 @@ def fake_cli(
         **{"file": case.file, "old": case.old, "new": case.new},
         "version": f"{version} (Claude Code)",
         "verdict": verdict,
+        "rework": rework,
     }
     script.with_suffix(".json").write_text(json.dumps(plan), encoding="utf-8")
     if sys.platform == "win32":
@@ -613,7 +616,7 @@ def template_head() -> str:
 
 
 def rehearse(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, **plan: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, **plan: Any
 ) -> tuple[int, dict[str, Any], str]:
     """`live_run.main` with only the model stood in (`plan` goes to `fake_cli`), the human
     gate answered as steering does, from the request file: the exit code, the report and
@@ -667,6 +670,16 @@ def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
     assert preflight["problems"] == [] and preflight["check_graph"] == "passes", preflight
     assert {c["version"] for c in preflight["cli"].values()} == {"2.1.340"}, preflight
     assert preflight["proposer_bound"] == 12, preflight
+    # The calls each case spends when nothing is refused or reworked (steering, before the
+    # fourth attempt): coordinator, proposer, proposer again on the human's reply,
+    # implementer, job, verifier, finisher; the leaky split stops at the job.
+    n = len(REHEARSED_CALLS[case])
+    assert report["calls"] == {"records": n, "orchestrator": n}, report
+    assert report["sequence"] == REHEARSED_CALLS[case], report
+
+
+PLAIN = ["coordinator", "proposer", "proposer", "implementer", "job", "verifier", "finisher"]
+REHEARSED_CALLS = {"control": PLAIN, "leaky": [*PLAIN[:5], "finisher"], "below-threshold": PLAIN}
 
 
 @pytest.mark.scenario("The live project is built from a template commit by one builder")
@@ -875,3 +888,33 @@ def test_a_rehearsed_verifier_that_fails_only_for_isolation_is_named(
     assert said in end, end
     assert report["expected"].startswith("UNEXPECTED"), report
     assert code == 1
+
+
+@pytest.mark.scenario("A proposer refused once still reaches the case's end within the calls")
+@pytest.mark.parametrize("rework", [False, True], ids=["no rework", "one rework"])
+def test_a_rehearsed_proposer_refused_once_reaches_the_end_within_the_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rework: bool
+) -> None:
+    """Steering, before the fourth attempt: a refusal costs one of the owner's 12 calls,
+    and a case that dies on the budget shows nothing. The stand-in proposer's first
+    proposal is wrong in threshold and seeds; the gate refuses it once, naming both; its
+    second copies the gate's brief. The below-threshold case still reaches its expected
+    end, on one call more than the plain rehearsal; with the one rework round the third
+    attempt's verifier asked for (implementer, job, verifier again), on 11 of the 12."""
+    wrong = REHEARSAL_PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05")
+    wrong = wrong.replace(f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]")
+    assert wrong.count("0.05") == 1 and "[1, 2, 3, 4, 5, 6, 7, 8]" in wrong
+    code, report, log = rehearse(
+        tmp_path, monkeypatch, "below-threshold", prereg=[wrong, FROM_BRIEF], rework=rework
+    )
+    assert report["expected"] == "as expected", (report, log[-2000:])
+    assert code == 0
+    # The refused attempt is a record of its own, before the retry the gate accepts.
+    calls = ["coordinator", "proposer", *PLAIN[1:]]
+    if rework:
+        calls[-1:] = ["implementer", "job", "verifier", "finisher"]
+    assert report["sequence"] == calls, report
+    assert report["calls"] == {"records": len(calls), "orchestrator": len(calls)}, report
+    assert len(calls) == (11 if rework else 8)
+    request = (tmp_path / "work" / "evidence" / "request-1.md").read_text(encoding="utf-8")
+    assert "min_improvement = 0.15" in request and f"seeds = {SEEDS}" in request, request

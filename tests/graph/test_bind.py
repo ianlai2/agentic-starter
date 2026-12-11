@@ -266,6 +266,16 @@ def test_a_confirmatory_preregistration_on_used_seeds_is_refused(
     assert "an exploratory pre-registration" in shown, shown
 
 
+@pytest.mark.scenario("Code hands the proposer the registered terms")
+def test_the_brief_says_when_the_registered_terms_cant_be_read(tmp_path: Path) -> None:
+    """The brief reads with the gate's reader; terms it can't read are said, not guessed."""
+    settings = SETTINGS.format(files='["threshold.toml"]')
+    repo, head = _committed(tmp_path, {"experiments/verify.toml": settings})
+    brief = gates.proposer_brief(repo, head, 12)
+    assert f"Code could not read the registered terms at the base {head[:12]}" in brief, brief
+    assert "```toml" not in brief, brief
+
+
 @pytest.mark.scenario("Seeds other than the project's list")
 @pytest.mark.parametrize(
     ("seeds", "refused"),

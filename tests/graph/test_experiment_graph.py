@@ -34,7 +34,7 @@ from toy_helpers import EXAMPLE, Project, adopt_toy, copy_project
 from waits import until
 
 from experiment_graph import gates
-from experiment_graph.graph import EDGES, build
+from experiment_graph.graph import EDGES, PROPOSER, build
 from experiment_graph.registry import Registry
 
 SEEDS = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))[
@@ -471,7 +471,7 @@ def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
 
 
 def _refused_before_the_human(
-    toy: Project, tmp_path: Path, prereg: str, old: str, new: str
+    toy: Project, tmp_path: Path, prereg: str, old: str, new: str, max_calls: int | None = None
 ) -> list[str]:
     """Run the graph with a proposer that writes `prereg` with `old` replaced by `new`;
     assert the gate never asked the human, and return the refusals the proposer got."""
@@ -493,7 +493,13 @@ def _refused_before_the_human(
         if _human_asks(orc, run_id):
             orc.control.set_status(run_id, "cancelled")
 
-    run = run_graph(project, tmp_path, cooperative(proposer=proposer_that_reads), cancel_if_asked)
+    run = run_graph(
+        project,
+        tmp_path,
+        cooperative(proposer=proposer_that_reads),
+        cancel_if_asked,
+        max_calls=max_calls,
+    )
     assert _human_asks(run.orc, run.run_id) == []
     assert run.artifact("approval") is None
     refused = [e for e in errors if e]
@@ -516,6 +522,76 @@ def test_the_proposer_cant_pre_register_seeds_the_job_wont_run(
     )
     said = f"experiments/verify.toml at the base lists seeds {SEEDS}, the seeds the job runs"
     assert all(said in e and f"write seeds = {SEEDS}" in e for e in refused), refused
+
+
+@pytest.mark.scenario("One refusal names every difference")
+def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> None:
+    """Steering, before the fourth attempt: each refusal costs one of the run's 12 calls,
+    and the gate refused the budget, then the terms, then the seeds, one per retry. A
+    proposal wrong in all three now gets one refusal that names each, so one retry can fix
+    them all."""
+    wrong = PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05").replace(
+        f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]"
+    )
+    refused = _refused_before_the_human(
+        toy, tmp_path, wrong, "max_calls = 30", "max_calls = 30", max_calls=12
+    )
+    first = refused[0]
+    # agentgraph keeps only the first 500 characters of a refusal (the seeds' reason falls
+    # past them here), so every fix comes first, in that span.
+    fixes = f"write min_improvement = 0.15, seeds = {SEEDS}, max_calls at most 12; why:"
+    assert fixes in first[:500], first
+    for said in (
+        "max_calls = 30, above the run's bound of 12 agent calls",
+        "registers min_improvement 0.15, the proposal 0.05",
+    ):
+        assert said in first, first
+    assert len(set(refused)) == 1, refused  # the same proposal, the same single refusal
+
+
+@pytest.mark.scenario("Code hands the proposer the registered terms")
+def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Path) -> None:
+    """Steering, before the fourth attempt: the proposer was never told the registered
+    terms, the seed list or the used seeds, so its first proposal was likely to be refused.
+    The gate reads them at the base, with the reader it checks against, and adds them to
+    the proposer's input with a pre-registration that passes; a proposer that copies it is
+    accepted on its first try and the human is asked."""
+    project = copy_project(toy, tmp_path / "p")
+    briefs: list[str] = []
+    errors: list[str] = []
+
+    def proposer_from_the_brief(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        briefs.append(inp.system)
+        errors.append(inp.retry_error)
+        block = re.search(r"```toml\n(.*?)```", inp.system, re.S)
+        assert block, inp.system
+        return act(artifacts={"preregistration": block.group(1)})
+
+    run = run_graph(
+        project,
+        tmp_path,
+        cooperative(proposer=proposer_from_the_brief),
+        _approve_when_asked(),
+        max_calls=12,
+    )
+    base = project.git("rev-parse", "HEAD").strip()[:12]
+    brief = briefs[0]
+    assert brief.startswith(PROPOSER), brief
+    assert f"Registered at the base {base}, read by code" in brief, brief
+    for line in (
+        'metric = "accuracy"',
+        "min_improvement = 0.15",
+        "higher_is_better = true",
+        f"seeds = {SEEDS}",
+        "max_calls = 12",
+    ):
+        assert line in brief, (line, brief)
+    assert "used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]" in brief
+    assert "fresh: none, so leave confirmatory out" in brief, brief
+    assert errors == [""], errors  # accepted on the first try
+    assert run.artifact("approval") is not None
 
 
 @pytest.mark.scenario("The human sees the registered terms beside the proposal")

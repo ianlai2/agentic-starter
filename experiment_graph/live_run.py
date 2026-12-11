@@ -483,6 +483,8 @@ def report(case: str, snap: Snapshot, end: End, stop: Stop, clone_sha: str) -> d
         "clone_sha": clone_sha,
         "run_id": snap.run_id,
         "calls": calls,
+        # Which node each call was, in order: a refused attempt and its retry are two.
+        "sequence": [str(r.get("agent", "")) for r in snap.records],
         "seconds": {
             "driver": stop.seconds,
             "records": sum(float(r.get("wall_seconds") or 0) for r in snap.records),

@@ -34,6 +34,25 @@ def act(
     }
 
 
+REJECTED = "Your previous attempt at these messages was rejected"
+FROM_BRIEF = "FROM_BRIEF"
+REWORKED = "- `rework` ("  # the board's index lists the gate's rework marker once it is set
+
+
+def proposal(prompt: str, planned: str | list[str]) -> str:
+    """The pre-registration to write: the plan's first, or its next once the gate refused
+    the last one (agentgraph puts the refusal in the retry's prompt). `FROM_BRIEF` copies
+    the pre-registration the gate's brief in the prompt offers, as a model told to would."""
+    texts = [planned] if isinstance(planned, str) else planned
+    text = texts[min(prompt.count(REJECTED), len(texts) - 1)]
+    if text != FROM_BRIEF:
+        return text
+    block = re.search(r"```toml\n(.*?)```", prompt, re.S)
+    if block is None:
+        raise SystemExit("the prompt carries no pre-registration from the gate's brief")
+    return block.group(1)
+
+
 def reply(prompt: str, plan: dict[str, Any]) -> dict[str, Any]:
     agent = re.search(r"You are agent `([^`]+)`", prompt)
     name = agent.group(1) if agent else ""
@@ -42,16 +61,23 @@ def reply(prompt: str, plan: dict[str, Any]) -> dict[str, Any]:
     if name == "proposer":
         if "[from human]" in prompt:
             return act()  # the gate forwards the approval; nothing more to say
-        return act(artifacts={"preregistration": plan["preregistration"]})
+        return act(artifacts={"preregistration": proposal(prompt, plan["preregistration"])})
     if name == "implementer":
         path = Path.cwd() / plan["file"]
         text = path.read_text(encoding="utf-8")
+        if REWORKED in prompt and plan["new"] in text:  # the verifier's findings: no change
+            return act(send=[("job", "rechecked; please run the experiment again")])
         if text.count(plan["old"]) != 1:
             raise SystemExit(f"{plan['file']} has no single `{plan['old']}` in {Path.cwd()}")
         path.write_text(text.replace(plan["old"], plan["new"]), encoding="utf-8")
         return act(send=[("job", "implemented; please run the experiment")])
     if name == "verifier":
         said = str(plan.get("verdict", "pass: scripted"))
+        if plan.get("rework") and REWORKED not in prompt:  # once, as the third attempt's did
+            return act(
+                send=[("implementer", "findings: recheck the change")],
+                artifacts={"verdict": "fail: rework asked"},
+            )
         return act(send=[("finisher", said.split(":")[0])], artifacts={"verdict": said})
     if name == "finisher":
         return act(final="experiment finished")

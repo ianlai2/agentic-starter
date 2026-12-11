@@ -510,6 +510,27 @@ replace = "        if False:\n            raise InvalidAction"
 test = "tests/graph/test_experiment_graph.py::test_the_proposer_cant_pre_register_other_terms_than_the_projects"
 
 [[mutant]]
+name = "the proposer is not handed the registered terms"
+file = "experiment_graph/gates.py"
+find = "            inp, system=inp.system + proposer_brief(self.repo, base, self.max_calls)"
+replace = "            inp, system=inp.system"
+test = "tests/graph/test_experiment_graph.py::test_code_hands_the_proposer_the_registered_terms"
+
+[[mutant]]
+name = "the proposer gate refuses the budget before the terms and seeds, one per retry"
+file = "experiment_graph/gates.py"
+find = "            self._registered(parse_preregistration(written), over, fix)"
+replace = "            if over:\n                raise InvalidAction(over[0])\n            self._registered(parse_preregistration(written))"
+test = "tests/graph/test_experiment_graph.py::test_one_refusal_names_every_difference"
+
+[[mutant]]
+name = "the proposer gate's refusal leaves out the summary of fixes, past agentgraph's 500 characters"
+file = "experiment_graph/gates.py"
+find = """            raise InvalidAction(f"write {', '.join(fix)}; why: " + "; ".join(differ))"""
+replace = """            raise InvalidAction("; ".join(differ))"""
+test = "tests/graph/test_experiment_graph.py::test_one_refusal_names_every_difference"
+
+[[mutant]]
 name = "the human's question leaves out the registered terms"
 file = "experiment_graph/gates.py"
 find = "                + self._registered(prereg),"
