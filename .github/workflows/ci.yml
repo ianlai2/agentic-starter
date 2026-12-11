@@ -101,6 +101,37 @@ jobs:
       - name: governance (rule → enforcement table, corrections)
         run: python scripts/governance.py
 
+  graph:
+    # graph/ is vendored from ianlai2/agentgraph (vendor/graph.json) with its own lint, types and
+    # tests; run them as upstream's `vendored` job does, in a copy with its own git.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    # Measured: 10.5 min at most (runs 48762984735, 48767720915, 48767725175). Twice that, and
+    # tests/test_tooling.py fails when a limit is under twice its measured time.
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: graph/uv.lock
+      - name: graph/'s own checks, in a copy
+        run: |
+          dest="$RUNNER_TEMP/vendored"
+          mkdir -p "$dest"
+          cp -r graph "$dest/graph"
+          cd "$dest/graph"
+          git init -q .
+          uv sync --locked
+          bash scripts/check.sh  # graph/scripts/check.sh
+      - name: vendor/graph.json still holds against upstream (commit, tree, verdict field)
+        run: |
+          up="$RUNNER_TEMP/agentgraph"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/ianlai2/agentgraph "$up"
+          python3 scripts/vendor_graph.py check --upstream "$up"
+
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -109,9 +140,15 @@ jobs:
       matrix:
         # scenario: Adopt on Windows in CI
         os: [ubuntu-latest, windows-latest]
+        # tests/shards.py says which shard runs each test; on each system the shards together
+        # are the whole suite (tests/test_tooling.py lists them and checks it)
+        shard: [graph, live, rest, mutants-1, mutants-2]
     runs-on: ${{ matrix.os }}
-    # Measured on the stack's top: windows-latest 17.3 min (run 48395131090), ubuntu-latest
-    # 9.5 min. About twice the slowest leg, since the suite grows with each change.
+    # Run whole, windows-latest took 50 min 43 s of 52 (run 48762984735), then ran into the 52 on
+    # PRs 4 and 5 (runs 48767720915, 48767725175). In shards, the slowest took 16.5 min on
+    # Windows and 9.2 on Linux (runs 48781300640, 48783284709, 48785210651); the limit is
+    # twice the slowest, rounded up, and tests/test_tooling.py fails when a limit is under
+    # twice the measured time (MEASURED).
     timeout-minutes: 35
     defaults:
       run:
@@ -128,7 +165,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: npm install -g "@fission-ai/openspec@${OPENSPEC_VERSION}"
       - run: pip install -e ".[dev]"
-      - name: pytest (full suite on both; a skipped test fails the run)
+      - name: pytest (one shard on each system; a skipped test fails the run)
         env:
           FAIL_ON_SKIP: "1"
-        run: pytest -rs
+          TEST_SHARD: ${{ matrix.shard }}
+        run: pytest -rs --durations=30  # the 30 slowest, to see where the time goes

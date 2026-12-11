@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import pandera.pandas as pa
 import pytest
+import vendor_graph
 from sklearn.preprocessing import StandardScaler
 
 import corrections
@@ -61,6 +62,7 @@ PARSER_MODULES = {
     "corrections": corrections,
     "public_text": public_text,
     "notes_evidence": notes_evidence,
+    "vendor_graph": vendor_graph,
 }
 
 
@@ -104,6 +106,8 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("public_text.added_lines", "empty"): "an empty diff adds no lines; check_diff refuses it",
     ("public_text.added_lines", "unparseable"): "splits a diff check_diff then checks",
     ("public_text.problems", "unparseable"): "any text is text: it reports what it finds",
+    ("vendor_graph.main", "empty"): CLI,
+    ("vendor_graph.main", "unparseable"): CLI,
     ("notes_evidence.main", "empty"): CLI,
     ("notes_evidence.main", "unparseable"): CLI,
     ("notes_evidence.check_notes", "empty"): (
@@ -154,6 +158,12 @@ def _repo_notes(tmp: Path, text: str) -> list[str]:
     notes.parent.mkdir(parents=True)
     notes.write_text(text, encoding="utf-8")
     return notes_evidence.check_repo(tmp)[0]
+
+
+def _vendor_record(tmp: Path, text: str) -> Path:
+    (tmp / "vendor").mkdir(parents=True, exist_ok=True)
+    (tmp / "vendor" / "graph.json").write_text(text, encoding="utf-8")
+    return tmp
 
 
 FRAME = pd.DataFrame({"g": [1, 2, 3], "x": [0.1, 0.2, 0.3]})
@@ -446,6 +456,38 @@ CASES: dict[str, dict[str, Case]] = {
     },
     "notes_evidence.check_notes": {
         "unparseable": reports(lambda t: notes_evidence.check_notes("## A run\n\x00 |\n", t)[0]),
+    },
+    "vendor_graph.record_problems": {
+        "empty": reports(lambda t: vendor_graph.record_problems({})),
+        "unparseable": reports(lambda t: vendor_graph.record_problems("not a record")),
+    },
+    "vendor_graph.read_record": {
+        "empty": raises(
+            vendor_graph.VendorError,
+            "is empty",
+            lambda t: vendor_graph.read_record(_vendor_record(t, "")),
+        ),
+        "unparseable": raises(
+            vendor_graph.VendorError,
+            "not valid JSON",
+            lambda t: vendor_graph.read_record(_vendor_record(t, "{")),
+        ),
+    },
+    "vendor_graph.check": {
+        "empty": reports(lambda t: vendor_graph.check(_vendor_record(t, ""), t)[0]),
+        "unparseable": reports(lambda t: vendor_graph.check(_vendor_record(t, "[1"), t)[0]),
+    },
+    "vendor_graph.vendor": {
+        "empty": raises(
+            vendor_graph.VendorError,
+            "full 40-character commit",
+            lambda t: vendor_graph.vendor(t, t, "", {}, "", ""),
+        ),
+        "unparseable": raises(
+            vendor_graph.VendorError,
+            "not valid JSON",
+            lambda t: vendor_graph.vendor(_vendor_record(t, "{"), t, "a" * 40, {}, "", ""),
+        ),
     },
     "notes_evidence.check_repo": {
         "empty": reports(lambda t: notes_evidence.check_repo(t)[0]),

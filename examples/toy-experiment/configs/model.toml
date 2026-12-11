@@ -1,3 +1,9 @@
 [model]
 C = 1.0
 max_iter = 200
+
+[inputs]
+# How rows are split into train and test ("patients" or "rows"), and which columns the
+# model sees ("signal" or "noise").
+split = "patients"
+features = "signal"

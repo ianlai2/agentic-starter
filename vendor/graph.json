@@ -1,0 +1,21 @@
+{
+  "repo": "ianlai2/agentgraph",
+  "branch": "runner-hardening",
+  "commit": "56005bb89b036e97fb3b6d6a777ff5914ec7d0e4",
+  "tree": "256e32c27a762114ecfea407596423fb512c8fdb",
+  "review": {
+    "commit": "56005bb89b036e97fb3b6d6a777ff5914ec7d0e4",
+    "verdict": "FAIL (codex round 8)",
+    "reviewer_vendor": "openai",
+    "implementer_vendor": "anthropic",
+    "posted": "https://github.com/ianlai2/agentgraph/pull/5#issuecomment-7592869472"
+  },
+  "owner_decision": "owner's word: given 2026-12-10",
+  "status": "yes, with open findings",
+  "how": "python scripts/vendor_graph.py vendor (git archive of the commit's graph/)",
+  "previous": [
+    "c2d1bbc8e2e10514f7d28df33179d83b67c291c3",
+    "aa0732e31294d4e9f90af671ec5a2c11a6e8c2e2",
+    "f018e56a45a404f5a29abf0a63d18b76b0a697db"
+  ]
+}

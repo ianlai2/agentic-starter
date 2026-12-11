@@ -1,0 +1,467 @@
+{
+ "mailbox.db:runs": [
+  {
+   "id": "fa3acf8d14b3",
+   "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "running",
+   "result": null,
+   "hops": 7,
+   "calls": 6,
+   "updated": 1796956257.0975814,
+   "tokens": 76226,
+   "gpu_hours": 1.5785395277766335e-05
+  }
+ ],
+ "mailbox.db:messages": [
+  {
+   "id": 1,
+   "run_id": "fa3acf8d14b3",
+   "sender": "user",
+   "recipient": "coordinator",
+   "content": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796956485.5599966,
+   "error": null,
+   "idem": "aa33733378fd121fb86975b1fba5551745a2dc5508c8a8a3247b34664ae95990",
+   "created": 1796956185.5596044
+  },
+  {
+   "id": 2,
+   "run_id": "fa3acf8d14b3",
+   "sender": "coordinator",
+   "recipient": "proposer",
+   "content": "Goal: in configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered. Constraints: make only that one change and don't modify anything else. Run the experiment exactly as registered, without altering its setup. Report the results, including any errors or deviations.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796956493.1876304,
+   "error": null,
+   "idem": "1c0d68665b7fa0fbff017b3ff4c6716c2274b285378c677015463289b6daadad",
+   "created": 1796956193.1866064
+  },
+  {
+   "id": 3,
+   "run_id": "fa3acf8d14b3",
+   "sender": "proposer",
+   "recipient": "human",
+   "content": "Approve this pre-registration? Reply `approve e0ad256fbe18` to start the implementation, or anything else to stop.\n\nmetric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = [3, 4, 5, 6, 7]\nalpha = 0.05\n\n[budget]\nmax_calls = 10\n",
+   "status": "done",
+   "attempts": 0,
+   "lease_until": 0.0,
+   "error": null,
+   "idem": "ab949b36475b4b7eb849771f1ae0b2353e1c04cb7f4a881bc844ffa218733997",
+   "created": 1796956201.813897
+  },
+  {
+   "id": 4,
+   "run_id": "fa3acf8d14b3",
+   "sender": "human",
+   "recipient": "proposer",
+   "content": "approve e0ad256fbe18",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796956547.8643556,
+   "error": null,
+   "idem": "7be62da4848c70a01cb012d626b936bee5393ac55a0323183bd011b1d18b047b",
+   "created": 1796956247.2667942
+  },
+  {
+   "id": 5,
+   "run_id": "fa3acf8d14b3",
+   "sender": "proposer",
+   "recipient": "implementer",
+   "content": "The human approved `preregistration`. Make exactly one change: in configs/model.toml, change the line `C = 1.0` to `C = 0.5`. Change nothing else, and don't touch protected files. Then run the experiment as registered with the seeds, candidate command and baseline command in experiments/verify.toml (seeds 3, 4, 5, 6, 7). Don't alter the setup. Stay within 10 agent calls. Report all results, errors and deviations. Seeds 3-7 are not fresh, so the result is exploratory.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796956551.3795116,
+   "error": null,
+   "idem": "ab5693a1b239a15be99c5e48b76ab53be03fa03799cc8e34423de2727d1c1bc0",
+   "created": 1796956251.378508
+  },
+  {
+   "id": 6,
+   "run_id": "fa3acf8d14b3",
+   "sender": "implementer",
+   "recipient": "job",
+   "content": "run the experiment at c0619016de510922003695ecc79bd5cdfa740f69",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796956557.0385115,
+   "error": null,
+   "idem": "0526af4ef03205bde233a03e0f0a9a4b73e05e12fac29bdbd794d875a2c8ab18",
+   "created": 1796956257.0373013
+  },
+  {
+   "id": 7,
+   "run_id": "fa3acf8d14b3",
+   "sender": "job",
+   "recipient": "finisher",
+   "content": "FAIL: verify doctor failed at c0619016de51:\n<scratch>/livevenv/bin/python: Error while finding module specification for 'ml_checks.verify' (ModuleNotFoundError: No module named 'ml_checks')",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796956557.0990655,
+   "error": null,
+   "idem": "eaf636977534c70104c9426aa127386bdf908ea8565a25421da14af93840b458",
+   "created": 1796956257.0975814
+  }
+ ],
+ "mailbox.db:artifacts": [
+  {
+   "run_id": "fa3acf8d14b3",
+   "key": "preregistration",
+   "content": "metric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = [3, 4, 5, 6, 7]\nalpha = 0.05\n\n[budget]\nmax_calls = 10\n",
+   "author": "proposer",
+   "updated": 1796956201.813897
+  },
+  {
+   "run_id": "fa3acf8d14b3",
+   "key": "approval_request",
+   "content": "{\"digest\": \"e0ad256fbe1864619d77811041c8ae7dd812c01ae289dedde7d6811cdd108f19\"}",
+   "author": "proposer",
+   "updated": 1796956201.813897
+  },
+  {
+   "run_id": "fa3acf8d14b3",
+   "key": "approval",
+   "content": "{\"digest\": \"e0ad256fbe1864619d77811041c8ae7dd812c01ae289dedde7d6811cdd108f19\", \"base\": \"b555fdd6f3f67d985c881368ffea00820b25ec75\", \"by\": \"human\"}",
+   "author": "proposer",
+   "updated": 1796956251.378508
+  },
+  {
+   "run_id": "fa3acf8d14b3",
+   "key": "handoff",
+   "content": "{\"branch\": \"live-run\", \"sha\": \"c0619016de510922003695ecc79bd5cdfa740f69\"}",
+   "author": "implementer",
+   "updated": 1796956257.0373013
+  },
+  {
+   "run_id": "fa3acf8d14b3",
+   "key": "final_summary",
+   "content": "Run summary\n\nGoal: in configs/model.toml, change `C = 1.0` to `C = 0.5`, then run the experiment as registered.\n\nWhat was tried: the change was committed on branch `live-run` at SHA c0619016de510922003695ecc79bd5cdfa740f69. The registered metric is accuracy, from the preregistration.\n\nGate result: FAIL. The job ran the verify doctor at c0619016de51. It failed with `ModuleNotFoundError: No module named 'ml_checks'` when finding the module spec for `ml_checks.verify`. The venv at scratchpad/livevenv does not have `ml_checks` installed, or it is not importable. This is an environment problem. It says nothing about the C = 0.5 change.\n\nEvidence: the only evidence is the job's failure message. No experiment results or accuracy numbers were produced, so there is no evidence path beyond that message.\n\nApproval: an approval exists for digest e0ad256f...8f19. I did not check it against a passing gate, because the gate never passed.\n\nNext step for a human: install or expose `ml_checks` in the venv, then re-run verification at the same SHA. Nothing was merged, deployed or pushed.",
+   "author": "finisher",
+   "updated": 1796956264.1242058
+  },
+  {
+   "run_id": "fa3acf8d14b3",
+   "key": "outcome",
+   "content": "FAIL: no passing gate (gate None, verdict None); FAIL: verify doctor failed at c0619016de51:\n<scratch>/livevenv/bin/python: Error while finding module specification for 'ml_checks.verify' (ModuleNotFoundError: No module named 'ml_checks') | finisher said: FAIL: the gate did not pass, and the experiment was not verified or run to a result.\n\n- Tried: changed `C = 1.0` to `C = 0.5` in configs/model.toml on branch `live-run`. The registered metric is accuracy.\n- Code SHA: c0619016de510922003695ecc79bd5cdfa740f69.\n- Gate result: the verify doctor failed with `ModuleNotFoundError: No module named 'ml_checks'`. The `ml_checks` module is missing from the venv at scratchpad/livevenv. This is an environment problem, not a verdict on the change.\n- Evidence: only the job's failure message. No accuracy results were produced. A full summary is in `final_summary`.\n- Next step for a human: make `ml_checks` importable in the venv and re-run verification at the same SHA. I did not merge, deploy or push.",
+   "author": "finisher",
+   "updated": 1796956264.1242058
+  }
+ ],
+ "mailbox.db:nodes": [
+  {
+   "name": "coordinator",
+   "can_message": "[\"proposer\"]",
+   "can_finish": 0,
+   "updated": 1796956185.5590923,
+   "requires": "{}"
+  },
+  {
+   "name": "proposer",
+   "can_message": "[\"human\", \"implementer\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796956185.5591161,
+   "requires": "{}"
+  },
+  {
+   "name": "implementer",
+   "can_message": "[\"job\"]",
+   "can_finish": 0,
+   "updated": 1796956185.5591228,
+   "requires": "{\"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "job",
+   "can_message": "[\"verifier\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796956185.5591288,
+   "requires": "{\"handoff\": [\"branch\", \"sha\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "verifier",
+   "can_message": "[\"finisher\", \"implementer\"]",
+   "can_finish": 0,
+   "updated": 1796956185.5591345,
+   "requires": "{\"evidence\": [\"code_sha\", \"evidence_sha\", \"path\", \"branch\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "finisher",
+   "can_message": "[]",
+   "can_finish": 1,
+   "updated": 1796956185.5591397,
+   "requires": "{}"
+  }
+ ],
+ "mailbox.db:events": [
+  {
+   "id": 1,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956185.559846,
+   "agent": "user",
+   "kind": "start",
+   "detail": "-> coordinator: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered."
+  },
+  {
+   "id": 2,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956185.5605307,
+   "agent": "coordinator",
+   "kind": "invoke",
+   "detail": "[\"user\"]"
+  },
+  {
+   "id": 3,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956193.187378,
+   "agent": "coordinator",
+   "kind": "act",
+   "detail": "{\"notes\": \"Forwarded the user's goal to the proposer.\", \"send\": [\"proposer\"], \"artifacts\": []}"
+  },
+  {
+   "id": 4,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956193.187978,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"coordinator\"]"
+  },
+  {
+   "id": 5,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956201.81468,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Published a preregistration matching experiment.md and threshold.toml (accuracy, 0.15, seeds 3-7, alpha 0.05, max_calls 10). Seeds 3-7 are not fresh, so the result will be exploratory. The implementer waits for human approval. [gate] dropped send to implementer: no human approval for the current pre-registration\", \"send\": [\"human\"], \"artifacts\": [\"preregistration\", \"approval_request\"]}"
+  },
+  {
+   "id": 6,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956247.2674043,
+   "agent": "human",
+   "kind": "steer",
+   "detail": "-> proposer: approve e0ad256fbe18"
+  },
+  {
+   "id": 7,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956247.8653045,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"human\"]"
+  },
+  {
+   "id": 8,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956251.3792505,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"The human approved the preregistration (digest e0ad256fbe18). I'm telling the implementer to start.\", \"send\": [\"implementer\"], \"artifacts\": [\"approval\"]}"
+  },
+  {
+   "id": 9,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956251.380414,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 10,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956257.0382087,
+   "agent": "implementer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Changed configs/model.toml line `C = 1.0` to `C = 0.5`. This is the only change. I did not commit or run anything. [gate] dropped send to job: only the gate starts the job\", \"send\": [\"job\"], \"artifacts\": [\"handoff\"]}"
+  },
+  {
+   "id": 11,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956257.0389965,
+   "agent": "job",
+   "kind": "invoke",
+   "detail": "[\"implementer\"]"
+  },
+  {
+   "id": 12,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956257.098783,
+   "agent": "job",
+   "kind": "act",
+   "detail": "{\"notes\": \"\", \"send\": [\"finisher\"], \"artifacts\": []}"
+  },
+  {
+   "id": 13,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956257.0994647,
+   "agent": "finisher",
+   "kind": "invoke",
+   "detail": "[\"job\"]"
+  },
+  {
+   "id": 14,
+   "run_id": "fa3acf8d14b3",
+   "ts": 1796956264.1251805,
+   "agent": "finisher",
+   "kind": "act",
+   "detail": "{\"notes\": \"Verification failed at the gate, so I wrote a failure summary. I did not merge, deploy or push.\", \"send\": [], \"artifacts\": [\"final_summary\", \"outcome\"]}"
+  }
+ ],
+ "runs.db:run_records": [
+  {
+   "id": 1,
+   "run_id": "fa3acf8d14b3",
+   "agent": "coordinator",
+   "attempt": 1,
+   "ts": 1796956193.1871614,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "94c0db46-a6d5-4aa1-914a-00478eaef3ec",
+   "sha": null,
+   "tokens_in": 5586,
+   "tokens_out": 152,
+   "gpu_hours": null,
+   "wall_seconds": 7.626,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 2,
+   "run_id": "fa3acf8d14b3",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796956201.8144922,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "41bb439f-1a3d-463f-8de2-ab0c146c95aa",
+   "sha": null,
+   "tokens_in": 30541,
+   "tokens_out": 966,
+   "gpu_hours": null,
+   "wall_seconds": 8.626,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 3,
+   "run_id": "fa3acf8d14b3",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796956251.379048,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "41bb439f-1a3d-463f-8de2-ab0c146c95aa",
+   "sha": null,
+   "tokens_in": 10448,
+   "tokens_out": 249,
+   "gpu_hours": null,
+   "wall_seconds": 3.513,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 4,
+   "run_id": "fa3acf8d14b3",
+   "agent": "implementer",
+   "attempt": 1,
+   "ts": 1796956257.0379732,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "7e607a4f-b098-49ab-97e1-899bfeb069db",
+   "sha": "c0619016de510922003695ecc79bd5cdfa740f69",
+   "tokens_in": 21152,
+   "tokens_out": 523,
+   "gpu_hours": null,
+   "wall_seconds": 5.657,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 5,
+   "run_id": "fa3acf8d14b3",
+   "agent": "job",
+   "attempt": 1,
+   "ts": 1796956257.0985363,
+   "runner": "job:verify",
+   "vendor": "local",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": "c0619016de510922003695ecc79bd5cdfa740f69",
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": 1.5785395277766335e-05,
+   "wall_seconds": 0.058,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 6,
+   "run_id": "fa3acf8d14b3",
+   "agent": "finisher",
+   "attempt": 1,
+   "ts": 1796956264.124926,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "4cb27383-0301-4ea8-a27b-e244536c6d8e",
+   "sha": null,
+   "tokens_in": 5832,
+   "tokens_out": 777,
+   "gpu_hours": null,
+   "wall_seconds": 7.025,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  }
+ ],
+ "runs.db:spend": [
+  {
+   "id": 1,
+   "run_id": "fa3acf8d14b3",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796956251.381126
+  },
+  {
+   "id": 2,
+   "run_id": "fa3acf8d14b3",
+   "kind": "gpu_hours",
+   "amount": 1.5785395277766335e-05,
+   "ts": 1796956257.0396001
+  }
+ ],
+ "runs.db:experiments": []
+}

@@ -65,7 +65,7 @@ done
 # new files wherever the link points, possibly outside the project.
 writes_into=(.agents .agents/skills .claude .claude/skills .gemini openspec openspec/changes scripts)
 if [[ $WITH_GRAPH -eq 1 ]]; then
-  writes_into+=(openspec/schemas experiments ml_checks graph)
+  writes_into+=(openspec/schemas experiments ml_checks graph experiment_graph vendor)
 fi
 for rel in "${writes_into[@]}"; do
   if [[ -L "$TARGET/$rel" ]]; then
@@ -226,6 +226,19 @@ install_graph_extras() {
   fi
   if [[ -d "$TEMPLATE/graph" ]]; then
     copy_dir_if_absent "$TEMPLATE/graph" graph
+    copy_dir_if_absent "$TEMPLATE/experiment_graph" experiment_graph
+    copy_file_if_absent "$TEMPLATE/vendor/graph.json" vendor/graph.json
+    # The job runner's scratch file and the graph's databases are state, not source.
+    local line header=0
+    for line in .agentgraph-job.json 'data/agentgraph.db*' 'data/runs.db*'; do
+      if ! grep -qxF "$line" "$TARGET/.gitignore" 2>/dev/null; then
+        # The leading newline keeps a .gitignore without a final newline intact.
+        ((header)) || printf '\n# agentgraph state (--with-graph)\n' >> "$TARGET/.gitignore"
+        header=1
+        printf '%s\n' "$line" >> "$TARGET/.gitignore"
+        echo "  ✓ .gitignore: added $line"
+      fi
+    done
   else
     echo "note: graph/ arrives with the experiment-graph change; installed the ML kit without it" >&2
   fi

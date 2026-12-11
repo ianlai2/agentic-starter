@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from adopt_helpers import GRAPH_ONLY_PATHS, PYTHON_SUFFIXES, run_adopt, tracked_files
+from paths import REPO_ROOT
 
 
 @pytest.mark.scenario("Adopt without the flag")
@@ -92,7 +93,6 @@ def test_copies_when_symlinks_unsupported(scratch_repo: Path) -> None:
 @pytest.mark.scenario("Fresh project table")
 def test_adopted_agents_md_has_empty_enforcement_table(scratch_repo: Path) -> None:
     import governance
-    from paths import REPO_ROOT
 
     result = run_adopt(scratch_repo)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -181,11 +181,50 @@ def test_with_graph_project_validates(scratch_repo: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _template_without_graph(dest: Path) -> Path:
+    """A copy of this template as it was before experiment-graph (no graph/, experiment_graph/)."""
+    import shutil
+
+    skip = {".git", ".venv", "graph", "experiment_graph", ".worktrees", "node_modules"}
+    caches = {"__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+    shutil.copytree(
+        REPO_ROOT,
+        dest,
+        ignore=lambda d, names: [
+            n for n in names if n in caches or (Path(d) == REPO_ROOT and n in skip)
+        ],
+    )
+    return dest
+
+
 @pytest.mark.scenario("Graph not yet available")
-def test_with_graph_notice_without_graph(scratch_repo: Path) -> None:
-    result = run_adopt(scratch_repo, "--with-graph")
-    assert result.returncode == 0
+def test_with_graph_notice_without_graph(scratch_repo: Path, tmp_path: Path) -> None:
+    template = _template_without_graph(tmp_path / "template")
+    result = run_adopt(scratch_repo, "--with-graph", template=template)
+    assert result.returncode == 0, result.stderr
     assert "graph/ arrives with the experiment-graph change" in result.stderr
+    assert (scratch_repo / "ml_checks").is_dir()
+    assert not (scratch_repo / "graph").exists()
+
+
+@pytest.mark.scenario("Adopting with the graph")
+def test_with_graph_installs_the_graph(scratch_repo: Path) -> None:
+    result = run_adopt(scratch_repo, "--with-graph")
+    assert result.returncode == 0, result.stderr
+    assert "arrives with the experiment-graph change" not in result.stderr
+    assert (scratch_repo / "graph" / "agentgraph" / "core").is_dir()
+    assert (scratch_repo / "experiment_graph" / "gates.py").is_file()
+    assert (scratch_repo / "vendor" / "graph.json").is_file()
+    ignored = (scratch_repo / ".gitignore").read_text(encoding="utf-8").splitlines()
+    for line in (".agentgraph-job.json", "data/agentgraph.db*", "data/runs.db*"):
+        assert line in ignored, f"{line} missing from .gitignore"
+
+
+def test_with_graph_keeps_a_gitignore_without_final_newline(scratch_repo: Path) -> None:
+    (scratch_repo / ".gitignore").write_text("secrets.env", encoding="utf-8")
+    assert run_adopt(scratch_repo, "--with-graph").returncode == 0
+    ignored = (scratch_repo / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "secrets.env" in ignored and ".agentgraph-job.json" in ignored
 
 
 def test_unknown_flag_is_rejected(scratch_repo: Path) -> None:

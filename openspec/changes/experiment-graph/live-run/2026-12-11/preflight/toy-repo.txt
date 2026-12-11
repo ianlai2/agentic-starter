@@ -1,0 +1,13 @@
+toy repo commit: b555fdd6f3f67d985c881368ffea00820b25ec75
+toy repo tree:   325ef6613498a8462b41e522e5ce87a337a4a0a5
+stats 346bb26 examples/toy-experiment tree: 325ef6613498a8462b41e522e5ce87a337a4a0a5
+README.md
+configs/eval.toml
+configs/model.toml
+data/patients.csv
+experiment.md
+experiments/verify.toml
+judge.py
+make_data.py
+threshold.toml
+train.py

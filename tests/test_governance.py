@@ -467,11 +467,16 @@ def test_the_required_jobs_are_the_ci_workflow_s_jobs() -> None:
     import yaml
 
     flow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    import itertools
+
     expected = set()
     for key, job in flow["jobs"].items():
-        oses = job.get("strategy", {}).get("matrix", {}).get("os")
-        expected |= {f"{key} ({o})" for o in oses} if oses else {key}
+        matrix = job.get("strategy", {}).get("matrix", {})
+        # GitHub names a matrix job by its values, in the order the matrix lists its keys
+        combos = itertools.product(*matrix.values()) if matrix else [()]
+        expected |= {f"{key} ({', '.join(c)})" if c else key for c in combos}
     assert set(g.ci_jobs(REPO_ROOT)) == expected
+    assert "test (windows-latest, mutants-2)" in expected  # the shards, on both systems
 
 
 @pytest.mark.parametrize(

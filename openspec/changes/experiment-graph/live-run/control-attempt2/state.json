@@ -1,0 +1,528 @@
+{
+ "mailbox.db:runs": [
+  {
+   "id": "365d1e05af8f",
+   "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "stalled",
+   "result": "no pending messages and no final answer (1 dead-lettered); send an instruction from the console to revive it",
+   "hops": 5,
+   "calls": 8,
+   "updated": 1796940412.9005384,
+   "tokens": 42017,
+   "gpu_hours": 0.0
+  }
+ ],
+ "mailbox.db:messages": [
+  {
+   "id": 1,
+   "run_id": "365d1e05af8f",
+   "sender": "user",
+   "recipient": "coordinator",
+   "content": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796940584.7184534,
+   "error": null,
+   "idem": "db026b83224d56e0f1c9114c085f68944700d22c66f43277d88e0a6f17ab0026",
+   "created": 1796940284.7176192
+  },
+  {
+   "id": 2,
+   "run_id": "365d1e05af8f",
+   "sender": "coordinator",
+   "recipient": "proposer",
+   "content": "Goal: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered. Constraints: make only this one change, with no other config edits. Don't change anything else about the registered experiment setup. Report the resulting metrics and any errors.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796940588.788917,
+   "error": null,
+   "idem": "625e96c2afc9cc16cadf89d45988d772546b3214c0fb98940f1d13f238e5f5c6",
+   "created": 1796940288.7873936
+  },
+  {
+   "id": 3,
+   "run_id": "365d1e05af8f",
+   "sender": "proposer",
+   "recipient": "human",
+   "content": "Please approve the exact text of the `preregistration` artifact. It sets metric accuracy (higher is better), min_improvement 0.15, seeds 20-26, alpha 0.05 and max_calls 60. The planned experiment is the single change `C = 1.0` -> `C = 0.5` in configs/model.toml, with nothing else altered. I picked the metric, threshold, seeds and budget from the toy-experiment example, because I couldn't find a registered setup for this change. I also couldn't open configs/model.toml in the clone. Reply with any edits if these values are wrong. The implementer starts only after you approve.",
+   "status": "done",
+   "attempts": 0,
+   "lease_until": 0.0,
+   "error": null,
+   "idem": "75adfe9f8450ac0bce5348e3d3c7116116adb9717470b42022212ab94d485b5e",
+   "created": 1796940301.3388302
+  },
+  {
+   "id": 4,
+   "run_id": "365d1e05af8f",
+   "sender": "human",
+   "recipient": "proposer",
+   "content": "approve 908f7fb404e6",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796940676.4400485,
+   "error": null,
+   "idem": "0e0c15b46fcbe97e4611000d26ff85ec6e1d2f6fa3781d575791add599910969",
+   "created": 1796940375.4399276
+  },
+  {
+   "id": 5,
+   "run_id": "365d1e05af8f",
+   "sender": "proposer",
+   "recipient": "implementer",
+   "content": "The human approved the `preregistration` artifact (digest 908f7fb404e6). Please do the following:\n1. In configs/model.toml, change the line `C = 1.0` to `C = 0.5`. Make no other config edits and change nothing else about the registered setup.\n2. Run the experiment as registered, on seeds 20-26, within max_calls = 60.\n3. Report the resulting metrics (accuracy per seed, baseline vs candidate) and any errors.",
+   "status": "dead",
+   "attempts": 5,
+   "lease_until": 1796940711.8927033,
+   "error": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")",
+   "idem": "b089fdd09f3a8c0cc6c192c9ca1753190e281d47f4b843bfdf1ea79cf189367a",
+   "created": 1796940381.8143153
+  }
+ ],
+ "mailbox.db:artifacts": [
+  {
+   "run_id": "365d1e05af8f",
+   "key": "preregistration",
+   "content": "metric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = [20, 21, 22, 23, 24, 25, 26]\nalpha = 0.05\n\n[budget]\nmax_calls = 60\n",
+   "author": "proposer",
+   "updated": 1796940301.3388302
+  },
+  {
+   "run_id": "365d1e05af8f",
+   "key": "approval_request",
+   "content": "{\"digest\": \"908f7fb404e66eb0f34f6ba340486fb1b7c85f98fa978949e7e0aec7cba39d01\"}",
+   "author": "proposer",
+   "updated": 1796940301.3388302
+  },
+  {
+   "run_id": "365d1e05af8f",
+   "key": "approval",
+   "content": "{\"digest\": \"908f7fb404e66eb0f34f6ba340486fb1b7c85f98fa978949e7e0aec7cba39d01\", \"base\": \"62501df46138e109c32ae48b84e16816e02b3d3b\", \"by\": \"human\"}",
+   "author": "proposer",
+   "updated": 1796940381.8143153
+  }
+ ],
+ "mailbox.db:nodes": [
+  {
+   "name": "coordinator",
+   "can_message": "[\"proposer\"]",
+   "can_finish": 0,
+   "updated": 1796940284.7165322,
+   "requires": "{}"
+  },
+  {
+   "name": "proposer",
+   "can_message": "[\"human\", \"implementer\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796940284.7165606,
+   "requires": "{}"
+  },
+  {
+   "name": "implementer",
+   "can_message": "[\"job\"]",
+   "can_finish": 0,
+   "updated": 1796940284.7165673,
+   "requires": "{\"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "job",
+   "can_message": "[\"verifier\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796940284.7165744,
+   "requires": "{\"handoff\": [\"branch\", \"sha\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "verifier",
+   "can_message": "[\"finisher\", \"implementer\"]",
+   "can_finish": 0,
+   "updated": 1796940284.7165806,
+   "requires": "{\"evidence\": [\"code_sha\", \"evidence_sha\", \"path\", \"branch\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "finisher",
+   "can_message": "[]",
+   "can_finish": 1,
+   "updated": 1796940284.7165868,
+   "requires": "{}"
+  }
+ ],
+ "mailbox.db:events": [
+  {
+   "id": 1,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940284.7182848,
+   "agent": "user",
+   "kind": "start",
+   "detail": "-> coordinator: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered."
+  },
+  {
+   "id": 2,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940284.7195697,
+   "agent": "coordinator",
+   "kind": "invoke",
+   "detail": "[\"user\"]"
+  },
+  {
+   "id": 3,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940288.7885966,
+   "agent": "coordinator",
+   "kind": "act",
+   "detail": "{\"notes\": \"Forwarded the goal and constraints to the proposer.\", \"send\": [\"proposer\"], \"artifacts\": []}"
+  },
+  {
+   "id": 4,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940288.7894533,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"coordinator\"]"
+  },
+  {
+   "id": 5,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940301.3404472,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Published the `preregistration` artifact for the C=0.5 change. It uses accuracy, higher is better, 7 fresh seeds and alpha 0.05. The proposer waits for human approval before the implementer starts.\", \"send\": [\"human\"], \"artifacts\": [\"preregistration\", \"approval_request\"]}"
+  },
+  {
+   "id": 6,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940375.4405453,
+   "agent": "human",
+   "kind": "steer",
+   "detail": "-> proposer: approve 908f7fb404e6"
+  },
+  {
+   "id": 7,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940376.4411592,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"human\"]"
+  },
+  {
+   "id": 8,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940381.8150074,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"The human approved the preregistration (digest 908f7fb404e6). I'm handing the implementer the task.\", \"send\": [\"implementer\"], \"artifacts\": [\"approval\"]}"
+  },
+  {
+   "id": 9,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940381.815619,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 10,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940381.8229246,
+   "agent": "implementer",
+   "kind": "error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")"
+  },
+  {
+   "id": 11,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940383.8258667,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 12,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940383.8342035,
+   "agent": "implementer",
+   "kind": "error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")"
+  },
+  {
+   "id": 13,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940387.8407438,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 14,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940387.8482292,
+   "agent": "implementer",
+   "kind": "error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")"
+  },
+  {
+   "id": 15,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940395.8571048,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 16,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940395.8663316,
+   "agent": "implementer",
+   "kind": "error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")"
+  },
+  {
+   "id": 17,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940411.8934891,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 18,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940411.9011652,
+   "agent": "implementer",
+   "kind": "error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")"
+  },
+  {
+   "id": 19,
+   "run_id": "365d1e05af8f",
+   "ts": 1796940412.9010046,
+   "agent": "orchestrator",
+   "kind": "stalled",
+   "detail": "no pending messages and no final answer (1 dead-lettered); send an instruction from the console to revive it"
+  }
+ ],
+ "runs.db:experiments": [],
+ "runs.db:spend": [
+  {
+   "id": 1,
+   "run_id": "365d1e05af8f",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796940381.8164475
+  },
+  {
+   "id": 2,
+   "run_id": "365d1e05af8f",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796940383.8269727
+  },
+  {
+   "id": 3,
+   "run_id": "365d1e05af8f",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796940387.8416665
+  },
+  {
+   "id": 4,
+   "run_id": "365d1e05af8f",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796940395.8582041
+  },
+  {
+   "id": 5,
+   "run_id": "365d1e05af8f",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796940411.894632
+  }
+ ],
+ "runs.db:ledger": [],
+ "runs.db:run_records": [
+  {
+   "id": 1,
+   "run_id": "365d1e05af8f",
+   "agent": "coordinator",
+   "attempt": 1,
+   "ts": 1796940288.7883184,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "6334af28-cdfe-4b5c-b2a9-0aa3a76f01d3",
+   "sha": null,
+   "tokens_in": 5724,
+   "tokens_out": 150,
+   "gpu_hours": null,
+   "wall_seconds": 4.068,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 2,
+   "run_id": "365d1e05af8f",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796940301.3401241,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "17b02d2c-eca2-4b21-948a-31e7161b0a0e",
+   "sha": null,
+   "tokens_in": 24113,
+   "tokens_out": 987,
+   "gpu_hours": null,
+   "wall_seconds": 12.549,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 3,
+   "run_id": "365d1e05af8f",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796940381.8148324,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "17b02d2c-eca2-4b21-948a-31e7161b0a0e",
+   "sha": null,
+   "tokens_in": 10815,
+   "tokens_out": 228,
+   "gpu_hours": null,
+   "wall_seconds": 5.373,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 4,
+   "run_id": "365d1e05af8f",
+   "agent": "implementer",
+   "attempt": 1,
+   "ts": 1796940381.8226695,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": null,
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": null,
+   "wall_seconds": 0.007,
+   "outcome": "runner_error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 5,
+   "run_id": "365d1e05af8f",
+   "agent": "implementer",
+   "attempt": 2,
+   "ts": 1796940383.8339036,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": null,
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": null,
+   "wall_seconds": 0.008,
+   "outcome": "runner_error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 6,
+   "run_id": "365d1e05af8f",
+   "agent": "implementer",
+   "attempt": 3,
+   "ts": 1796940387.84793,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": null,
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": null,
+   "wall_seconds": 0.007,
+   "outcome": "runner_error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 7,
+   "run_id": "365d1e05af8f",
+   "agent": "implementer",
+   "attempt": 4,
+   "ts": 1796940395.864293,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": null,
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": null,
+   "wall_seconds": 0.007,
+   "outcome": "runner_error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 8,
+   "run_id": "365d1e05af8f",
+   "agent": "implementer",
+   "attempt": 5,
+   "ts": 1796940411.9008238,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": null,
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": null,
+   "wall_seconds": 0.007,
+   "outcome": "runner_error",
+   "detail": "RuntimeError(\"git worktree add <scratch>/live/control/clone/.worktrees/live-run live-run failed: Preparing worktree (checking out 'live-run')\\nfatal: 'live-run' is already used by worktree at '<scratch>/live/control/clone'\")",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+  "case": "control",
+  "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+  "clone_sha": "62501df46138e109c32ae48b84e16816e02b3d3b",
+  "run_id": null,
+  "calls": {
+    "records": 0,
+    "orchestrator": 0
+  },
+  "seconds": {
+    "driver": 1.00053870299962,
+    "records": 0,
+    "waited_for_reply": 0.0
+  },
+  "stopped": "child exited",
+  "approval": {
+    "messages": [],
+    "by": "no reply was entered",
+    "requests": []
+  },
+  "end": "NOT APPROVED: no approval reached the proposer; killed at the child exited limit; last stage reached: none, run not started",
+  "expected": "UNEXPECTED (expected INCONCLUSIVE (gate not isolated) matching '^every check passed')",
+  "allow_same_vendor": true
+}

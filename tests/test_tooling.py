@@ -1,11 +1,16 @@
 """The scratch_repo fixture must give each test an empty git repo and an isolated HOME."""
 
+import functools
 import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from paths import REPO_ROOT
 
 
 def test_scratch_repo_is_isolated_empty_git_repo(scratch_repo: Path) -> None:
@@ -143,6 +148,145 @@ def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path)
     return log.read_text().strip(), code.get("code", "")
 
 
+# The suite runs in shards, in parallel, on both systems: the test job's matrix crosses `os`
+# with `shard`, and tests/shards.py says which shard runs each test. The check lists what each
+# shard runs (pytest --collect-only with TEST_SHARD set, as the job runs it), and on each
+# system the union must be the whole suite. TEST_SHARD is a shard name or exactly
+# `${{ matrix.shard }}`: any other form is refused, never evaluated.
+SHARD_FROM_MATRIX = "${{ matrix.shard }}"
+NARROWING = ("-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--sw", "-x")
+# Each job's limit must be at least MARGIN times its measured minutes (the highest seen per
+# system), so growth shows as this rule failing, not as a cancelled run. Runs 48762984735
+# (PR 3 at 51e6481), 48767720915 and 48767725175 (PRs 4 and 5): changes 0.0, openspec 0.2,
+# lint 0.7, graph 10.5. The test job's shards, from the first sharded runs 48781300640,
+# 48783284709 and 48785210651 (PRs 3, 4 and 5 at d77382e, dad79a2 and e81f303): the slowest
+# shard on Linux took 9.2 min (graph, PR 3), on Windows 16.5 (graph, PR 5). Update a value
+# when a run takes longer.
+MARGIN = 2
+MEASURED: dict[str, float | dict[str, float]] = {
+    "changes": 0.1,
+    "openspec": 0.2,
+    "lint": 0.7,
+    "graph": 10.5,
+    "test": {"ubuntu-latest": 9.2, "windows-latest": 16.5},
+}
+
+
+def _pytest_steps(job: Any) -> list[tuple[list[str], dict[str, Any]]]:
+    """Each pytest step of `job`: its argv (comment cut) and its env, the job's included."""
+    import shlex
+
+    steps = job.get("steps") if isinstance(job, dict) else None
+    return [
+        (
+            shlex.split(str(s["run"]).split("#")[0]),
+            {**(job.get("env") or {}), **(s.get("env") or {})},
+        )
+        for s in steps or []
+        if isinstance(s, dict) and str(s.get("run", "")).strip().startswith("pytest")
+    ]
+
+
+def _collected(shard: str | None) -> frozenset[str]:
+    """The test ids pytest collects with TEST_SHARD set to `shard` (None: unset)."""
+    return _collected_cached(shard)
+
+
+@functools.cache
+def _collected_cached(shard: str | None) -> frozenset[str]:
+    from paths import REPO_ROOT
+
+    env = {k: v for k, v in os.environ.items() if k != "TEST_SHARD"}
+    env.update({"TEST_SHARD": shard} if shard is not None else {})
+    res = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+        cwd=REPO_ROOT, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    assert res.returncode == 0, f"pytest could not collect shard {shard!r}:\n{res.stdout[-2000:]}"
+    return frozenset(line for line in res.stdout.splitlines() if "::" in line)
+
+
+def shard_gaps(
+    jobs: dict[str, Any],
+    listed: Any = _collected,
+    whole: Any = lambda: _collected(None),
+) -> list[str]:
+    """What runs where: each pytest step's shards, listed, and on each system their union
+    against the whole suite; a TEST_SHARD in another form, an unknown shard, or a pytest step
+    that narrows the suite another way is a gap."""
+    from shards import SHARDS
+
+    gaps: list[str] = []
+    ran: dict[str, set[str]] = {}
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        matrix = (job.get("strategy") or {}).get("matrix") or {}
+        runs_on = job.get("runs-on")
+        oses = matrix.get("os") if runs_on == "${{ matrix.os }}" else [runs_on]
+        for argv, env in _pytest_steps(job):
+            raw = str(env.get("TEST_SHARD", ""))
+            shards: Any = (
+                matrix.get("shard") if raw == SHARD_FROM_MATRIX
+                else [None] if raw == "" else [raw] if raw in SHARDS else None
+            )  # fmt: skip
+            if shards is None:
+                gaps.append(
+                    f"job {name}: a TEST_SHARD this check cannot read: {raw!r} (write a shard"
+                    f" name or {SHARD_FROM_MATRIX})"
+                )
+                continue
+            unknown = (
+                [x for x in shards if x is not None and x not in SHARDS]
+                if isinstance(shards, list)
+                else [shards]
+            )
+            if unknown or not shards:
+                gaps.append(f"job {name}: shards {unknown or shards} aren't in tests/shards.py")
+                continue
+            narrowed = [
+                a for a in argv[1:] if not a.startswith("-") or a.split("=")[0] in NARROWING
+            ]
+            if narrowed:
+                gaps.append(
+                    f"job {name}: its pytest step narrows the suite ({' '.join(narrowed)}); a shard"
+                    " is chosen by TEST_SHARD alone"
+                )
+                continue
+            for system in oses if isinstance(oses, list) else []:
+                for shard in shards:
+                    ran.setdefault(str(system), set()).update(listed(shard) if shard else whole())
+    for system in sorted(OSES):
+        if missing := whole() - ran.get(system, set()):
+            gaps.append(f"on {system} no job runs {len(missing)} tests, e.g. {sorted(missing)[:2]}")
+    return gaps
+
+
+def limit_gaps(jobs: dict[str, Any]) -> list[str]:
+    """Each job's limit against MARGIN times its measured minutes, on each system it runs on."""
+    gaps = []
+    for name, job in jobs.items():
+        limit = job.get("timeout-minutes") if isinstance(job, dict) else None
+        if not isinstance(limit, int):
+            continue  # reported as a missing timeout
+        took = MEASURED.get(name)
+        if took is None:
+            gaps.append(f"job {name} has no measured time in MEASURED (tests/test_tooling.py)")
+            continue
+        matrix = (job.get("strategy") or {}).get("matrix") or {}
+        oses = (
+            matrix.get("os") if job.get("runs-on") == "${{ matrix.os }}" else [job.get("runs-on")]
+        )
+        for system in oses if isinstance(oses, list) else []:
+            t = took.get(str(system), max(took.values())) if isinstance(took, dict) else took
+            if limit < MARGIN * t:
+                gaps.append(
+                    f"job {name} on {system}: timeout {limit} min is under {MARGIN}x its measured"
+                    f" {t} min"
+                )
+    return gaps
+
+
 def ci_cost_gaps(ci: str, tmp: Path) -> list[str]:
     """How `ci` (the text of ci.yml) breaks the rules above."""
     import yaml
@@ -180,6 +324,7 @@ def ci_cost_gaps(ci: str, tmp: Path) -> list[str]:
         )
     if (jobs.get("test") or {}).get("runs-on") != "${{ matrix.os }}":
         gaps.append("the test job runs on ${{ matrix.os }}")
+    gaps += shard_gaps(jobs) + limit_gaps(jobs)
     for where, node in _mappings(doc):
         if "if" in node and str(node["if"]).strip() != CODE_ONLY:
             gaps.append(f"only `{CODE_ONLY}` may skip a job or step: {where}.if")
@@ -239,8 +384,8 @@ def test_the_cost_check_catches_the_old_ci(tmp_path: Path) -> None:
 
 WINDOWS_DROPPED = {
     "test-job-if-false": (
-        "    if: needs.changes.outputs.code == 'true'\n    strategy:",
-        "    if: false\n    strategy:",
+        "  test:\n    needs: changes\n    if: needs.changes.outputs.code == 'true'\n",
+        "  test:\n    needs: changes\n    if: false\n",
         "only `needs.changes.outputs.code == 'true'` may skip a job or step: .jobs.test.if",
     ),
     "matrix-exclude-windows": (
@@ -250,8 +395,8 @@ WINDOWS_DROPPED = {
         "the test job's matrix has no exclude or include (it could drop windows-latest)",
     ),
     "pytest-step-if-false": (
-        "      - name: pytest (full suite on both; a skipped test fails the run)\n",
-        "      - name: pytest (full suite on both; a skipped test fails the run)\n"
+        "      - name: pytest (one shard on each system; a skipped test fails the run)\n",
+        "      - name: pytest (one shard on each system; a skipped test fails the run)\n"
         "        if: ${{ false }}\n",
         "only `needs.changes.outputs.code == 'true'` may skip a job or step:"
         " .jobs.test.steps[5].if",
@@ -262,11 +407,121 @@ WINDOWS_DROPPED = {
         "no continue-on-error (a failure must fail the run): .jobs.test",
     ),
     "runs-on-ubuntu": (
-        "    runs-on: ${{ matrix.os }}\n",
-        "    runs-on: ubuntu-latest\n",
+        "    runs-on: ${{ matrix.os }}\n    # Run whole",
+        "    runs-on: ubuntu-latest\n    # Run whole",
         "the test job runs on ${{ matrix.os }}",
     ),
 }
+
+
+SHARDS_BROKEN = {
+    "a-shard-dropped": (
+        "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
+        "        shard: [graph, live, rest, mutants-1]\n",
+        "on windows-latest no job runs",
+    ),
+    "a-shard-written-inline": (
+        "          TEST_SHARD: ${{ matrix.shard }}\n",
+        "          TEST_SHARD: graph-and-live\n",
+        "job test: a TEST_SHARD this check cannot read: 'graph-and-live'",
+    ),
+    "a-shard-by-expression": (
+        "          TEST_SHARD: ${{ matrix.shard }}\n",
+        "          TEST_SHARD: ${{ matrix.os == 'windows-latest' && 'graph' || matrix.shard }}\n",
+        "job test: a TEST_SHARD this check cannot read",
+    ),
+    "an-unknown-shard": (
+        "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
+        "        shard: [graph, live, rest, mutants-1, mutants-2, extra]\n",
+        "job test: shards ['extra'] aren't in tests/shards.py",
+    ),
+    "a-filter-beside-the-shard": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -k graph  # ",
+        "job test: its pytest step narrows the suite (-k graph)",
+    ),
+    "the-test-limit-under-twice-its-time": (
+        "    timeout-minutes: 35\n",
+        "    timeout-minutes: 32\n",
+        "job test on windows-latest: timeout 32 min is under 2x its measured 16.5 min",
+    ),
+    "the-graph-limit-under-twice-its-time": (
+        "    timeout-minutes: 22\n",
+        "    timeout-minutes: 19\n",
+        "job graph on ubuntu-latest: timeout 19 min is under 2x its measured 10.5 min",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(SHARDS_BROKEN), ids=list(SHARDS_BROKEN))
+def test_each_shard_and_limit_rule_fails_on_its_mutant(tmp_path: Path, case: str) -> None:
+    """[ci-limit] The Windows leg ran into its 52 minutes on PRs 4 and 5 (runs 48767720915
+    and 48767725175, cancelled in tests/test_mutants.py), warned of at 39 minutes. The suite
+    now runs in shards; no shard may drop a test or be chosen another way, and no limit may
+    sit under twice its measured time."""
+    from paths import REPO_ROOT
+
+    real = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    find, replace, gap = SHARDS_BROKEN[case]
+    assert real.count(find) == 1, f"ci.yml changed: this case no longer applies ({case})"
+    assert ci_cost_gaps(real, tmp_path) == []
+    gaps = ci_cost_gaps(real.replace(find, replace), tmp_path)
+    assert any(g.startswith(gap) for g in gaps), gaps
+
+
+def test_the_shards_split_the_suite_and_a_missing_test_is_seen() -> None:
+    """Every test is in exactly one shard, no shard is empty, and the check fails when a
+    shard's listing leaves a test out (a stand-in listing)."""
+    import yaml
+    from shards import SHARDS
+
+    from paths import REPO_ROOT
+
+    whole = _collected(None)
+    each = {s: _collected(s) for s in SHARDS}
+    assert all(each.values()), {s: len(t) for s, t in each.items()}
+    assert sum(len(t) for t in each.values()) == len(whole) == len(set().union(*each.values()))
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    one = sorted(each["mutants-2"])[0]
+    short = lambda s: _collected(s) - {one}  # noqa: E731
+    assert "on windows-latest no job runs 1 tests" in " ".join(shard_gaps(jobs, short))
+
+
+def test_the_long_mutant_runs_come_first_in_their_shard() -> None:
+    """In each mutants shard the mutants run in the order of their test file's measured
+    Windows minutes, the longest first."""
+    import tomllib
+
+    from shards import FILE_MINUTES
+
+    from paths import REPO_ROOT
+
+    mutants = tomllib.loads((REPO_ROOT / "tests" / "mutants.toml").read_text(encoding="utf-8"))
+    target = {m["name"]: m["test"].split("::")[0] for m in mutants["mutant"]}
+    for shard in ("mutants-1", "mutants-2"):
+        res = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+            cwd=REPO_ROOT, env={**os.environ, "TEST_SHARD": shard}, capture_output=True,
+            text=True, encoding="utf-8", check=True,
+        )  # fmt: skip
+        order = [
+            line.split("[", 1)[1][:-1]
+            for line in res.stdout.splitlines()
+            if line.startswith("tests/test_mutants.py::test_mutant_is_caught[")
+        ]
+        minutes = [FILE_MINUTES.get(target[n], 0.0) for n in order]
+        assert order and minutes == sorted(minutes, reverse=True), (shard, minutes)
+
+
+def test_an_unknown_shard_is_refused() -> None:
+    from paths import REPO_ROOT
+
+    res = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+        cwd=REPO_ROOT, env={**os.environ, "TEST_SHARD": "nosuch"}, capture_output=True,
+        text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    assert res.returncode == 4 and "TEST_SHARD 'nosuch'" in res.stdout + res.stderr
 
 
 @pytest.mark.parametrize("case", list(WINDOWS_DROPPED), ids=list(WINDOWS_DROPPED))
@@ -323,6 +578,46 @@ def test_the_bash_rule_catches_the_windows_mistake() -> None:
     assert bare_bash_calls(past) == [2]
 
 
+DOTGIT_WRITE = re.compile(r"""["']\.git["']\)\.write_(?:text|bytes)\(""")
+NEW_FILE = "# a new file, not one git made"
+
+
+def dotgit_overwrites(source: str) -> list[int]:
+    """Lines that write over a `.git` file in place: Git for Windows creates `.git` hidden,
+    and Windows refuses to open a hidden file for writing. Delete it first (the line
+    before unlinks it), or mark a file the test itself creates with NEW_FILE."""
+    lines = source.splitlines()
+    return [
+        i
+        for i, line in enumerate(lines, 1)
+        if DOTGIT_WRITE.search(line)
+        and NEW_FILE not in line
+        and not (i > 1 and '.git").unlink()' in lines[i - 2])
+    ]
+
+
+def test_tests_never_write_over_a_dotgit_in_place() -> None:
+    """[platform] The tampered-`.git` test wrote over the worktree's `.git` and failed only
+    on Windows (run 48641385042): the write was refused, so nothing was tested."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in dotgit_overwrites(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f".git written over in place at {found}: unlink it first"
+
+
+def test_the_dotgit_rule_catches_the_windows_mistake() -> None:
+    """The writes as they were committed, and the fix."""
+    git = '(workdir / ".git")'  # split, so this file doesn't match its own rule
+    past = f"def _no_gitdir(workdir, tmp):\n    {git}.write_text('not a pointer')\n"
+    assert dotgit_overwrites(past) == [2]
+    fixed = f"    {git}.unlink()\n    {git}.write_text(text)\n"
+    assert dotgit_overwrites(fixed) == []
+
+
 PRODUCT_DIRS = ("kits", "scripts", "experiment_graph")
 
 
@@ -372,3 +667,177 @@ def test_the_encoding_rule_catches_the_windows_mistake() -> None:
     assert locale_decoded_calls(past) == [2]
     fixed = past.replace("text=True", 'encoding="utf-8"')
     assert locale_decoded_calls(fixed) == []
+
+
+def test_vendored_graph_is_checked_by_its_own_tools() -> None:
+    """graph/ keeps upstream's lint and types; template tools skip it, CI runs its own."""
+    import tomllib
+
+    from paths import REPO_ROOT
+
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    # Anchored: a bare "graph" would also skip tests/graph/.
+    assert "./graph" in project["tool"]["ruff"]["extend-exclude"]
+    assert any("graph" in e for e in project["tool"]["mypy"]["exclude"])
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert "graph/scripts/check.sh" in ci
+
+
+def test_template_lint_covers_tests_graph_but_not_vendored_graph() -> None:
+    import shutil
+
+    ruff = shutil.which("ruff") or str(Path(sys.executable).parent / "ruff")
+    listed = subprocess.run(
+        [ruff, "check", "--show-files", "."], cwd=REPO_ROOT, capture_output=True, text=True
+    ).stdout
+    files = {Path(line.strip()).resolve() for line in listed.splitlines() if line.strip()}
+    tests_graph = (REPO_ROOT / "tests" / "graph").resolve()
+    vendored = (REPO_ROOT / "graph").resolve()
+    assert any(f.is_relative_to(tests_graph) for f in files), "tests/graph/ is not linted"
+    assert not any(f.is_relative_to(vendored) for f in files), "vendored graph/ is linted"
+
+
+# Calls that sleep or read the wall clock. A test that uses one waits for time instead of
+# for a state, and passes or fails with the machine's speed (a flaky test).
+CLOCK_CALLS = {
+    ("time", "sleep"), ("asyncio", "sleep"), ("time", "time"), ("time", "time_ns"),
+    ("time", "monotonic"), ("time", "monotonic_ns"), ("time", "perf_counter"),
+    ("datetime", "now"), ("datetime", "utcnow"), ("datetime", "today"), ("date", "today"),
+}  # fmt: skip
+WAITS = "tests/waits.py"  # the one module allowed to sleep: it waits for a named state
+
+
+def clock_calls(source: str) -> list[str]:
+    """`line: module.name` for each sleep or clock read in `source`, however imported."""
+    import ast
+
+    tree = ast.parse(source)
+    aliases: dict[str, tuple[str, str]] = {}  # `from time import sleep as nap`
+    modules: dict[str, str] = {}  # `import time as t`
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for a in node.names:
+                aliases[a.asname or a.name] = (node.module.split(".")[-1], a.name)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                modules[a.asname or a.name] = a.name.split(".")[-1]
+    found: list[tuple[int, int, str]] = []
+    for node in ast.walk(tree):
+        # A wait whose result is thrown away, with a timeout, is a sleep: `Event().wait(2)`.
+        call = (
+            node.value.value
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Await)
+            else getattr(node, "value", None)
+            if isinstance(node, ast.Expr)
+            else None
+        )
+        if (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "wait"
+            and (call.args or any(k.arg == "timeout" for k in call.keywords))
+        ):
+            found.append((call.lineno, call.col_offset, "a discarded wait with a timeout"))
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Attribute):
+            owner = f.value
+            name = owner.attr if isinstance(owner, ast.Attribute) else getattr(owner, "id", "")
+            name = modules.get(name, name)
+            pair = (aliases.get(name, ("", name))[1], f.attr)
+        elif isinstance(f, ast.Name) and f.id in aliases:
+            pair = aliases[f.id]
+        else:
+            continue
+        if pair in CLOCK_CALLS:
+            found.append((node.lineno, node.col_offset, ".".join(pair)))
+    return [f"{line}: {name}" for line, _, name in sorted(found)]
+
+
+def test_tests_never_sleep_or_read_the_clock() -> None:
+    """[nondeterminism] Three graph tests waited `asyncio.sleep(2.0)` and then cancelled,
+    so on a slow machine they could pass without the gate ever running. A test waits on a
+    state through tests/waits.py, or bounds a subprocess with its own timeout and keeps
+    what the wait returns. Can't observe: helpers outside `tests/`, or code a child runs."""
+    from paths import REPO_ROOT
+
+    found = []
+    for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel != WAITS:
+            found += [f"{rel}:{hit}" for hit in clock_calls(path.read_text(encoding="utf-8"))]
+    assert not found, (
+        f"tests sleep or read the clock: {found}; wait for a state with waits.until or "
+        "waits.until_sync, or give the subprocess a timeout"
+    )
+
+
+def test_the_clock_rule_catches_the_old_sleeps() -> None:
+    """The rule fails on the three waits it replaced, and on the other spellings."""
+    old = (
+        "import asyncio, time\nfrom time import monotonic as now\nimport datetime\n"
+        "async def cancel_later(orc, run_id):\n    await asyncio.sleep(2.0)\n"
+        "x = time.monotonic(); y = now(); z = datetime.datetime.now()\n"
+    )
+    assert clock_calls(old) == [
+        "5: asyncio.sleep", "6: time.monotonic", "6: time.monotonic", "6: datetime.now"
+    ]  # fmt: skip
+    assert clock_calls("print('time.sleep(60)')\n") == []  # text a child runs is not a wait
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import time as t\nt.sleep(2)\n", ["2: time.sleep"]),
+        ("import datetime as dt\nx = dt.datetime.now()\n", ["2: datetime.now"]),
+        ("import threading\nthreading.Event().wait(2)\n", ["2: a discarded wait with a timeout"]),
+        ("async def f(e):\n    await e.wait(timeout=1)\n", ["2: a discarded wait with a timeout"]),
+    ],
+    ids=["module-alias", "module-alias-datetime", "event-wait", "awaited-wait"],
+)
+def test_the_clock_rule_catches_aliases_and_timed_waits(source: str, expected: list[str]) -> None:
+    """Codex round 3, row 7 on PR 3 (open since round 2): `import time as t; t.sleep(2)`
+    and a discarded `Event().wait(n)` slept unseen. Can't observe: sleeps inside helpers
+    outside `tests/` that a test calls, or a wait whose result is kept but ignored."""
+    assert clock_calls(source) == expected
+
+
+def test_a_bounded_wait_for_a_state_is_not_a_sleep() -> None:
+    """Control: waiting on a state, with a bound, keeps its result and is allowed."""
+    ok = "async def f(orc, r):\n    row = await orc.wait(r, timeout=5)\n    return row\n"
+    assert clock_calls(ok) == []
+
+
+def stray_changes(changes: Path) -> list[str]:
+    """Folders under `openspec/changes/` that aren't a whole change in progress: no
+    `proposal.md`, or the same change also archived. Restacking a commit that adds files to
+    a change onto a branch where that change is archived recreates its folder with only
+    those files, which `openspec validate --all` refuses ("no deltas") only in CI."""
+    archived = {d.name[11:] for d in (changes / "archive").glob("????-??-??-*") if d.is_dir()}
+    problems = []
+    for d in sorted(p for p in changes.iterdir() if p.is_dir() and p.name != "archive"):
+        if not (d / "proposal.md").is_file():
+            problems.append(
+                f"{d.name}: no proposal.md; move its files into the change they belong to"
+            )
+        if d.name in archived:
+            problems.append(f"{d.name}: also archived; move its files into the archived change")
+    return problems
+
+
+def test_every_change_folder_is_a_whole_change() -> None:
+    assert stray_changes(REPO_ROOT / "openspec" / "changes") == []
+
+
+def test_the_change_folder_rule_catches_the_restacked_stray(tmp_path: Path) -> None:
+    """stats-verdict at b8d178b: the live run's evidence, restacked onto a branch where
+    experiment-graph is archived, made `openspec/changes/experiment-graph/live-run/`."""
+    (tmp_path / "archive" / "2026-12-09-experiment-graph").mkdir(parents=True)
+    (tmp_path / "experiment-graph" / "live-run").mkdir(parents=True)
+    (tmp_path / "toy-experiment").mkdir()
+    (tmp_path / "toy-experiment" / "proposal.md").write_text("# toy\n", encoding="utf-8")
+    assert [p.split(";")[0] for p in stray_changes(tmp_path)] == [
+        "experiment-graph: no proposal.md",
+        "experiment-graph: also archived",
+    ]

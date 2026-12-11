@@ -16,6 +16,16 @@
 
 <!-- Minimum improvement over the baseline, and the test used to judge it. -->
 
+The same rule, machine-readable. The experiment graph's gate compares it with the
+approved text and refuses a pre-registration without it. Replace each placeholder:
+until you do, this block doesn't parse and the gate fails.
+
+```toml
+metric = "<metric name>"
+min_improvement = <minimum mean paired improvement, a number>
+higher_is_better = <true or false>
+```
+
 ## Seeds
 
 <!-- At least 3. -->

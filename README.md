@@ -40,7 +40,14 @@ This also installs:
 - the `ml-experiment` OpenSpec schema, which requires a pre-registration (`experiment.md`) before tasks
 - the governance check (`scripts/governance.py`)
 
-The orchestrator (`graph/`) will come with it once the `experiment-graph` change lands.
+- the orchestrator: `graph/` (vendored from agentgraph, recorded in `vendor/graph.json`) and `experiment_graph/`, the experiment lifecycle on top of it, with `reflect` (`python -m experiment_graph.reflect --runs data/runs.db`)
+
+> **Don't run the graph with real agent CLIs yet.** `graph/` is vendored at
+> upstream's `runner-hardening` with open findings (a FAIL verdict at that commit,
+> vendored on the owner's decision); only `claude` on Linux was ever cleared, and the
+> other CLIs and Windows are unverified.
+> Use scripted or replay runners until a human clears live agents; unless you pass
+> `live_agents=True`, `build` refuses every runner not marked scripted or replay.
 
 ## What's in here
 
@@ -121,9 +128,9 @@ the rule → enforcement table in `AGENTS.md`. In this template (and in
 
 ## Orchestrated mode and the trust ladder
 
-`graph/` (coming with the `experiment-graph` change) runs terminal coding
-agents through a fixed experiment lifecycle, with gates in code and a human
-gate before implementation. Use it only after the rungs below it are reliable:
+`graph/`, driven by `experiment_graph/`, runs terminal coding agents through a
+fixed experiment lifecycle, with gates in code and a human gate before
+implementation (see the warning above: scripted runners only for now). Use it only after the rungs below it are reliable:
 
 1. **One agent, by hand,** following the workflow above, until the
    verification skill (`verify-experiment` for ML) passes end to end.
@@ -131,6 +138,23 @@ gate before implementation. Use it only after the rungs below it are reliable:
 3. **The graph,** once both of those run without surprises.
 
 It never merges, deploys or deletes; it stops at merge-ready.
+
+### What the graph's gate needs from your repo layout
+
+The gate reads `experiments/verify.toml` as committed at the approved base and refuses
+to run unless it holds up:
+
+- `protected` lists every file that scores the candidate (scoring scripts, eval config,
+  data), as paths from the repo root. Each entry must exist at the base; a directory
+  ends with `/` (`data/`), a file doesn't. Every `preregistration` file is protected
+  too.
+- A protected script may import local modules only if they are protected as well (list
+  `utils.py` or `helpers/`). Keep anything a candidate may change, such as model
+  settings, in files that aren't listed and that the scoring code doesn't import.
+- Beside a protected script a handoff may add only data files (`.csv`, `.json`, `.toml`
+  and similar): no modules, directories or symlinks, which Python could import ahead of
+  an installed package. No symlink may sit where protected files live; the gate checks
+  git's tree modes, so this holds on Windows too.
 
 ## Keeping it current
 

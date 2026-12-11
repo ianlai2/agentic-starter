@@ -1,0 +1,11 @@
+human gate: <scratch>/live2/control/evidence/request-1.md
+case: control
+clone_sha: b555fdd6f3f67d985c881368ffea00820b25ec75
+calls: {"records": 6, "orchestrator": 6}
+seconds: {"driver": 34.06047326400039, "records": 32.505, "waited_for_reply": 45.012679512999966}
+stopped: the run ended
+approval: {"messages": ["approve e0ad256fbe18"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: before the verifier: FAIL: no passing gate (gate None, verdict None); FAIL: verify doctor failed at c0619016de51:
+<scratch>/livevenv/bin/python: Error while finding module specification for 'ml_checks.verify' (ModuleNotFoundError: No module named 'ml_checks')
+expected: UNEXPECTED (expected INCONCLUSIVE (gate not isolated) matching '^every check passed')
+exit=1

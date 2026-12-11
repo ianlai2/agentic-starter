@@ -87,7 +87,10 @@ def project(scratch_repo: Path) -> Path:
     return scratch_repo
 
 
-def verify(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def verify(
+    repo: Path, *args: str, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run `ml_checks.verify`; with `timeout`, a run slower than that raises TimeoutExpired."""
     return subprocess.run(
         [sys.executable, "-m", "ml_checks.verify", *args],
         cwd=repo,
@@ -95,6 +98,7 @@ def verify(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         env={**os.environ, "PYTHONPATH": str(KIT)},
         check=False,
+        timeout=timeout,
     )
 
 
@@ -719,8 +723,6 @@ def test_seed_file_disagreeing_with_evidence_is_refused(project: Path) -> None:
 
 def test_timeout_kills_grandchildren_holding_the_output(project: Path) -> None:
     """Risk 10: a grandchild keeps stdout open; the timeout still reports promptly."""
-    import time
-
     (project / "spawn.py").write_text(
         "import subprocess, sys, time\n"
         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(40)'])\n"
@@ -731,11 +733,9 @@ def test_timeout_kills_grandchildren_holding_the_output(project: Path) -> None:
     (project / "experiments" / "verify.toml").write_text(toml)
     _git(project, "add", "-A")
     _git(project, "commit", "-qm", "spawner")
-    start = time.monotonic()
-    result = verify(project, "launch")
+    result = verify(project, "launch", timeout=20)  # TimeoutExpired if it isn't prompt
     assert result.returncode == 1
     assert "timed out" in result.stdout + result.stderr
-    assert time.monotonic() - start < 20
 
 
 @pytest.mark.scenario("Secret in the run config")
@@ -876,7 +876,7 @@ def test_interrupt_kills_the_running_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ctrl-C during a run must not leave the eval running and writing seed files."""
-    import time
+    from waits import until_sync
 
     sys.path.insert(0, str(KIT))
     from ml_checks import verify as v
@@ -894,9 +894,7 @@ def test_interrupt_kills_the_running_command(
     def interrupted(self: subprocess.Popen[str], *a: object, **kw: object) -> object:
         if not started:
             started.append(self)
-            deadline = time.monotonic() + 20
-            while not pid_file.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
+            until_sync("the command wrote its pid", pid_file.exists)
             raise KeyboardInterrupt
         return real_communicate(self, *a, **kw)  # type: ignore[arg-type,misc]
 
@@ -905,10 +903,8 @@ def test_interrupt_kills_the_running_command(
         v._run(tmp_path, f"{Path(sys.executable).as_posix()} {script.as_posix()}", 30, "eval")
     assert started and pid_file.exists()
     proc = started[0]
-    deadline = time.monotonic() + 10
-    while proc.poll() is None and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert proc.poll() is not None, "the command kept running after Ctrl-C"
+    # Bounded wait for the exit (a state); TimeoutExpired: it kept running after Ctrl-C.
+    assert proc.wait(timeout=10) is not None
 
 
 # --- delta review at 2046de4 -----------------------------------------------------
@@ -1006,7 +1002,8 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
 
     def test_sigterm_kills_the_running_command(project: Path) -> None:
         import signal
-        import time
+
+        from waits import until_sync
 
         pid_file = project / "child.pid"
         (project / "sleeper.py").write_text(
@@ -1025,23 +1022,23 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
             cwd=project,
             env={**os.environ, "PYTHONPATH": str(KIT)},
         )
-        deadline = time.monotonic() + 20
-        while not pid_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        until_sync("the smoke command wrote its pid", pid_file.exists)
         child = int(pid_file.read_text())
         proc.send_signal(signal.SIGTERM)
-        proc.wait(timeout=20)
-        deadline = time.monotonic() + 10
-        alive = True
-        while alive and time.monotonic() < deadline:
+        assert proc.wait(timeout=20) is not None  # bounded wait for the exit
+
+        def gone() -> bool:
             try:
                 os.kill(child, 0)
-                time.sleep(0.05)
             except ProcessLookupError:
-                alive = False
-        if alive:
-            os.kill(child, signal.SIGKILL)
-        assert not alive, "the smoke command kept running after verify got SIGTERM"
+                return True
+            return False
+
+        try:
+            until_sync("the smoke command stopped after verify got SIGTERM", gone, polls=200)
+        finally:
+            if not gone():
+                os.kill(child, signal.SIGKILL)
 
 
 # --- steering batch-2 review ---------------------------------------------------------

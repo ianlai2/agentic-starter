@@ -1,0 +1,664 @@
+# Broken variants the suite must catch. Each mutant puts a past mistake back into a
+# copy of the repo (`find` -> `replace` in `file`, which must match exactly once) and
+# runs `test` there: the test must fail. tests/test_mutants.py runs them all in CI, so
+# the "Proofs that checks fail" in each change's notes.md stay true, not hand-run once.
+
+[[mutant]]
+name = "protected paths compared case- and form-sensitively"
+file = "experiment_graph/gates.py"
+find = '    folded = unicodedata.normalize("NFC", path).casefold().replace("\\", "/")'
+replace = '    folded = path.replace("\\", "/")'
+test = "tests/graph/test_gate_inputs.py::test_protected_paths_ignore_case_and_unicode_form"
+
+[[mutant]]
+name = "a cancelled implementer's own handoff is trusted"
+file = "experiment_graph/gates.py"
+find = "        if ctx.cancelled():\n            # The handoff wrapper"
+replace = "        if False:\n            # The handoff wrapper"
+test = "tests/graph/test_gate_inputs.py::test_a_cancelled_implementer_hands_nothing_off"
+
+[[mutant]]
+name = "evidence from another commit is judged"
+file = "experiment_graph/gates.py"
+find = '    code_sha = str(record.get("code_sha"))'
+replace = "    return"
+test = "tests/graph/test_gate_inputs.py::test_evidence_from_another_commit_is_refused"
+
+[[mutant]]
+name = "the implementer can message the finisher"
+file = "experiment_graph/graph.py"
+find = '    "implementer": ["job"],'
+replace = '    "implementer": ["job", "finisher"],'
+test = "tests/graph/test_gate_inputs.py::test_the_implementer_cannot_reach_the_finisher"
+
+[[mutant]]
+name = "live agent CLIs run without the opt-in"
+file = "experiment_graph/graph.py"
+find = "        if not live_agents and"
+replace = "        if False and"
+test = "tests/graph/test_gate_inputs.py::test_live_agent_runners_need_the_explicit_opt_in"
+
+[[mutant]]
+name = "the gate runs the kit in the implementer's checkout"
+file = "experiment_graph/gates.py"
+find = '        argv, env = kit(self.python, self.repo, "check-evidence", checkout, str(evidence["path"]))'
+replace = '        argv, env = [self.python, "-m", "ml_checks.verify", "check-evidence"], {}'
+test = "tests/graph/test_experiment_graph.py::test_gates_launch_python_only_from_the_trusted_tree"
+
+[[mutant]]
+name = "bind passes whatever it finds"
+file = "experiment_graph/bind.py"
+find = "    return exit_code(found)"
+replace = "    return 0"
+test = "tests/graph/test_bind.py::test_cli_fails_on_empty_or_unparseable_evidence"
+
+[[mutant]]
+name = "reflect copies agent text into the proposal as markdown"
+file = "experiment_graph/reflect.py"
+find = '''    return "`" + flat.replace("`", "'") + "`" if flat else "`-`"'''
+replace = "    return str(text)"
+test = "tests/graph/test_reflect.py::test_run_record_text_is_quoted_as_data"
+
+[[mutant]]
+name = "malformed evidence crashes the gate's judge"
+file = "experiment_graph/gates.py"
+find = "    except Exception as err:  # malformed evidence fails the gate, never crashes it"
+replace = "    except (OSError, ValueError) as err:"
+test = "tests/graph/test_gate_inputs.py::test_malformed_evidence_fails_the_judge_without_raising"
+
+[[mutant]]
+name = "bind crashes on a console that can't show check marks"
+file = "experiment_graph/bind.py"
+find = '        sys.stdout.reconfigure(errors="replace")'
+replace = "        pass"
+test = "tests/graph/test_bind.py::test_bind_reports_on_a_console_that_cannot_show_check_marks"
+
+[[mutant]]
+name = "the graph's children write in the console's encoding"
+file = "experiment_graph/gates.py"
+find = '    env["PYTHONIOENCODING"] = "utf-8"'
+replace = "    pass"
+test = "tests/graph/test_bind.py::test_children_of_the_graph_write_utf8"
+
+[[mutant]]
+name = "the gate ignores the project's declared scoring paths"
+file = "experiment_graph/gates.py"
+find = "touched = protected_changes(self.repo, base, sha, (*self.protected, *declared))"
+replace = "touched = protected_changes(self.repo, base, sha, self.protected)"
+test = "tests/graph/test_experiment_graph.py::test_a_candidate_only_edit_to_the_scoring_path_is_refused"
+
+[[mutant]]
+name = "an empty protected list is accepted"
+file = "experiment_graph/gates.py"
+find = "        or not paths\n"
+replace = ""
+test = "tests/graph/test_experiment_graph.py::test_a_missing_or_empty_protected_list_is_refused"
+
+[[mutant]]
+name = "a module planted next to the scoring script is handed off"
+file = "experiment_graph/gates.py"
+find = "            if mode in LINK_MODES or new_dir or (len(rest) == 1 and not data):\n"
+replace = "            if False:\n"
+test = "tests/graph/test_experiment_graph.py::test_a_module_shadowing_a_scoring_import_is_refused"
+
+[[mutant]]
+name = "build allows any runner it doesn't recognise as a CLI"
+file = "experiment_graph/graph.py"
+find = "    return isinstance(runner, (ScriptedRunner, *allowed))\n"
+replace = "    return True\n"
+test = "tests/graph/test_gate_inputs.py::test_only_runner_classes_the_caller_allows_are_offline"
+
+[[mutant]]
+name = "bind skips a Markdown pre-registration"
+file = "experiment_graph/bind.py"
+find = "        elif rel.endswith(\".md\"):\n"
+replace = "        elif False:\n"
+test = "tests/graph/test_bind.py::test_a_markdown_preregistration_is_compared_through_its_toml_block"
+
+[[mutant]]
+name = "bind that compared nothing passes"
+file = "experiment_graph/bind.py"
+find = "    if not found and compared == 0:\n"
+replace = "    if False:\n"
+test = "tests/graph/test_bind.py::test_comparing_nothing_is_inconclusive_never_a_pass"
+
+[[mutant]]
+name = "an inconclusive gate passes"
+file = "experiment_graph/gates.py"
+find = "    return \"inconclusive\" if \"fail\" not in seen and seen else \"fail\"\n"
+replace = "    return \"pass\" if \"fail\" not in seen and seen else \"fail\"\n"
+test = "tests/graph/test_bind.py::test_the_gate_result_has_three_values"
+
+[[mutant]]
+name = "the gate judges a loss as if higher were better"
+file = "experiment_graph/gates.py"
+find = "        diffs.append(raw if prereg.higher_is_better else -raw)\n"
+replace = "        diffs.append(raw)\n"
+test = "tests/graph/test_gate_inputs.py::test_the_gate_refuses_a_loss_that_got_worse"
+
+[[mutant]]
+name = "bind ignores the committed direction"
+file = "experiment_graph/bind.py"
+find = "        if committed[\"higher_is_better\"] is not higher:\n"
+replace = "        if False:\n"
+test = "tests/graph/test_bind.py::test_committed_threshold_must_agree_with_the_approved_text"
+
+[[mutant]]
+name = "the toy judge judges a loss as if higher were better"
+file = "examples/toy-experiment/judge.py"
+find = "    diffs = raw if higher_is_better else [-d for d in raw]  # the direction, applied once\n"
+replace = "    diffs = raw\n"
+test = "tests/test_toy_experiment.py::test_a_loss_that_got_worse_fails_the_judge"
+
+[[mutant]]
+name = "an empty pre-registration list is accepted"
+file = "kits/ml/ml_checks/verify.py"
+find = "        or not prereg\n"
+replace = ""
+test = "tests/kit/test_verify.py::test_an_empty_preregistration_is_refused"
+
+[[mutant]]
+name = "the order check skips an empty list"
+file = "kits/ml/ml_checks/verify.py"
+find = "    if not files:\n        raise VerifyError("
+replace = "    if not files:\n        return\n        raise VerifyError("
+test = "tests/kit/test_verify.py::test_the_order_check_refuses_an_empty_list"
+
+
+[[mutant]]
+name = "a new directory beside a protected script is allowed"
+file = "experiment_graph/gates.py"
+find = "            new_dir = len(rest) > 1 and _fold(d + rest[0]) not in before"
+replace = "            new_dir = False"
+test = "tests/graph/test_gate_inputs.py::test_every_entry_added_beside_a_listed_script_is_refused"
+
+[[mutant]]
+name = "only importable suffixes are refused beside a protected script"
+file = "experiment_graph/gates.py"
+find = "(len(rest) == 1 and not data)"
+replace = '(len(rest) == 1 and _fold(rest[0]).endswith((".py", ".pyc", ".pyd", ".so")))'
+test = "tests/graph/test_gate_inputs.py::test_every_entry_added_beside_a_listed_script_is_refused"
+
+[[mutant]]
+name = "a file turned into a symlink is not looked at"
+file = "experiment_graph/gates.py"
+find = '"--diff-filter=AT"'
+replace = '"--diff-filter=A"'
+test = "tests/graph/test_gate_inputs.py::test_a_data_file_turned_into_a_symlink_is_refused"
+
+[[mutant]]
+name = "a symlink beside a protected file is allowed"
+file = "experiment_graph/gates.py"
+find = "            parent in holders\n            or"
+replace = "            False\n            or"
+test = "tests/graph/test_gate_inputs.py::test_a_symlink_where_protected_files_live_is_refused"
+
+[[mutant]]
+name = "a runner that says it is offline is believed"
+file = "experiment_graph/graph.py"
+find = "    return isinstance(runner, (ScriptedRunner, *allowed))"
+replace = '    return isinstance(runner, (ScriptedRunner, *allowed)) or getattr(runner, "offline", None) in ("scripted", "replay")'
+test = "tests/graph/test_gate_inputs.py::test_only_runner_classes_the_caller_allows_are_offline"
+
+[[mutant]]
+name = "a verdict of ':' raises"
+file = "experiment_graph/gates.py"
+find = "    head = said.strip().lower().split(\":\", 1)[0].split()\n    word = head[0] if head else \"\""
+replace = "    word = said.strip().lower().split(\":\")[0].split()[0] if said.strip() else \"\""
+test = "tests/graph/test_gate_inputs.py::test_the_agent_verdict_word_never_raises"
+
+[[mutant]]
+name = "a trailing dot or space makes a different protected name"
+file = "experiment_graph/gates.py"
+find = '    parts = [re.sub(r"::\$data$", "", part).rstrip(". ") for part in folded.split("/")]'
+replace = '    parts = folded.split("/")'
+test = "tests/graph/test_gate_inputs.py::test_a_trailing_dot_or_space_is_the_protected_name"
+
+[[mutant]]
+name = "the pre-registration files are not protected"
+file = "experiment_graph/gates.py"
+find = "    out = (*paths, *extra)"
+replace = "    out = tuple(paths)"
+test = "tests/graph/test_gate_inputs.py::test_every_preregistration_file_is_protected"
+
+[[mutant]]
+name = "a protected entry missing at the base is accepted"
+file = "experiment_graph/gates.py"
+find = "        if kind is None:\n"
+replace = "        if False:\n"
+test = "tests/graph/test_gate_inputs.py::test_a_protected_entry_missing_at_the_base_is_refused"
+
+[[mutant]]
+name = "a protected script may import an unprotected local module"
+file = "experiment_graph/gates.py"
+find = "    if loose := _unprotected_imports(repo, base, out):"
+replace = "    if loose := []:"
+test = "tests/graph/test_gate_inputs.py::test_a_protected_script_importing_an_unprotected_local_module_is_refused"
+
+[[mutant]]
+name = "a markdown pre-registration with two toml blocks uses the first"
+file = "experiment_graph/bind.py"
+find = "            if len(blocks) > 1:"
+replace = "            if False:"
+test = "tests/graph/test_bind.py::test_a_markdown_preregistration_needs_exactly_one_toml_block"
+
+[[mutant]]
+name = "a test waits for time instead of for a state"
+file = "tests/graph/test_experiment_graph.py"
+find = '        await until("the proposer asked the human", lambda: bool(_human_asks(orc, run_id)))'
+replace = "        await asyncio.sleep(2.0)"
+test = "tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock"
+
+[[mutant]]
+name = "the gate re-runs the baseline in the implementer's checkout (gate-trusts-agent, 1st)"
+file = "experiment_graph/gates.py"
+find = '            "--base", str(trusted), "--evidence"'
+replace = '            "--base", str(checkout), "--evidence"'
+test = "tests/graph/test_gate_reads.py::test_a_run_reads_nothing_an_implementer_wrote"
+
+[[mutant]]
+name = "the scoring paths are read from the handoff, not the base (gate-trusts-agent, 2nd)"
+file = "experiment_graph/gates.py"
+find = "            declared = declared_protected(self.repo, base)"
+replace = "            declared = declared_protected(self.repo, sha)"
+test = "tests/graph/test_gate_reads.py::test_a_run_reads_nothing_an_implementer_wrote"
+
+[[mutant]]
+name = "the gate's Python can import from the checkout (gate-trusts-agent, 3rd)"
+file = "experiment_graph/gates.py"
+find = '    return [python, "-P", "-m", module, *args], env'
+replace = '    return [python, "-m", module, *args], env'
+test = "tests/graph/test_gate_reads.py::test_a_run_reads_nothing_an_implementer_wrote"
+
+[[mutant]]
+name = "a new read site goes unlisted"
+file = "experiment_graph/gates.py"
+find = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))"
+replace = "        data = json.loads((checkout / str(record[\"path\"])).read_text(encoding=\"utf-8\"))\n        (checkout / \"notes.txt\").read_bytes() if False else None"
+test = "tests/graph/test_gate_reads.py::test_every_read_site_says_where_its_input_comes_from"
+
+[[mutant]]
+name = "the approved [budget] is never applied (codex round 2)"
+file = "experiment_graph/gates.py"
+find = "        refused = self.spend(inp, ctx)\n        if refused is not None:  # over budget: the agent is not invoked"
+replace = "        refused = None\n        if refused is not None:  # over budget: the agent is not invoked"
+test = "tests/graph/test_experiment_graph.py::test_a_zero_call_budget_invokes_no_agent_after_approval"
+
+[[mutant]]
+name = "the call budget allows one call too many"
+file = "experiment_graph/registry.py"
+find = "                if float(db.execute(q, (run_id, kind)).fetchone()[\"s\"]) + 1 > limit:"
+replace = "                if float(db.execute(q, (run_id, kind)).fetchone()[\"s\"]) > limit:"
+test = "tests/graph/test_experiment_graph.py::test_budget_spending_survives_a_restart"
+
+[[mutant]]
+name = "the verifier's call is not charged"
+file = "experiment_graph/gates.py"
+find = "        why = take_call(self.registry, ctx.run_id, inp.artifacts, \"verifier\")"
+replace = "        why = \"\""
+test = "tests/graph/test_experiment_graph.py::test_the_call_budget_counts_every_gated_call[second-verify-refused]"
+
+[[mutant]]
+name = "the job ignores the approved gpu_hours"
+file = "experiment_graph/gates.py"
+find = "        cap = float(\"inf\") if hours_cap is None else hours_cap"
+replace = "        cap = float(\"inf\")"
+test = "tests/graph/test_experiment_graph.py::test_the_gpu_hours_budget_stops_the_job[zero]"
+
+[[mutant]]
+name = "an unknown [budget] key is accepted and never applied"
+file = "experiment_graph/gates.py"
+find = "        if key not in BUDGET_KEYS:"
+replace = "        if False:"
+test = "tests/graph/test_experiment_graph.py::test_an_unenforceable_budget_is_refused"
+
+[[mutant]]
+name = "a gate not proven isolated passes"
+file = "experiment_graph/gates.py"
+find = "    return NOT_ISOLATED if result == \"pass\" and problems else result"
+replace = "    return result"
+test = "tests/graph/test_isolation.py::test_a_run_whose_checks_pass_ends_inconclusive_when_the_gate_is_not_isolated"
+
+[[mutant]]
+name = "the human gate's acceptance ends a run passed"
+file = "experiment_graph/gates.py"
+find = "    if result == \"pass\":\n        return \"passed\""
+replace = "    if result == \"pass\" or human == \"accepted\":\n        return \"passed\""
+test = "tests/graph/test_isolation.py::test_the_run_end_state_is_never_passed_without_an_isolated_pass"
+
+[[mutant]]
+name = "a run with no outcome reads as blocked"
+file = "experiment_graph/live_run.py"
+find = '        return End("DEAD", f"no finisher outcome{said}{why}; {where}")'
+replace = '        return End("BLOCKED", f"no finisher outcome{said}{why}; {where}")'
+test = "tests/graph/test_live_run.py::test_a_run_that_died_is_never_reported_as_blocked"
+
+[[mutant]]
+name = "the live-run driver kills only its child, not the tree"
+file = "experiment_graph/live_run.py"
+find = "        tree.kill()\n        tree.close()\n"
+replace = "        tree.proc.kill()\n"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit[wall]"
+
+[[mutant]]
+name = "the wait for steering's reply counts as wall time"
+file = "experiment_graph/live_run.py"
+find = "                waited += now - asked\n"
+replace = "                waited += 0.0\n"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
+
+[[mutant]]
+name = "the live-run driver composes its own approval"
+file = "experiment_graph/live_run.py"
+find = '        Control(store).ping(ask.run_id, "proposer", reply)'
+replace = '        Control(store).ping(ask.run_id, "proposer", f"approve {ask.code}")'
+test = "tests/graph/test_live_run.py::test_the_driver_writes_to_the_graph_only_the_reply_it_was_given"
+
+[[mutant]]
+name = "an approval at another commit is read as the clone's"
+file = "experiment_graph/live_run.py"
+find = "    if base != clone_sha:\n"
+replace = "    if False:\n"
+test = "tests/graph/test_live_run.py::test_artifacts_not_bound_to_the_clone_are_unverified"
+
+[[mutant]]
+name = "a block by the verifier agent counts as the judge's"
+file = "experiment_graph/live_run.py"
+find = '''        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"
+        r" vs min_improvement 0\.15; exploratory$",'''
+replace = '        r"",'
+test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"
+
+[[mutant]]
+name = "a FAIL verdict is vendored without the owner's decision"
+file = "scripts/vendor_graph.py"
+find = '    if word == "FAIL" and (not isinstance(decision, str) or not decision.strip()):'
+replace = "    if False:"
+test = "tests/test_vendor_graph.py::test_the_check_fails_without_a_usable_different_vendor_verdict"
+
+[[mutant]]
+name = "the staleness check trusts the recorded tree"
+file = "scripts/vendor_graph.py"
+find = "    ours = _out(root, \"rev-parse\", \"HEAD:graph\")"
+replace = "    ours = tree"
+test = "tests/test_vendor_graph.py::test_the_check_fails_when_the_tree_does_not_match"
+
+[[mutant]]
+name = "a wrapped runner with no vendor falls back to local"
+file = "experiment_graph/gates.py"
+find = '        self.vendor: str | None = getattr(inner, "vendor", None)'
+replace = '        self.vendor: str | None = getattr(inner, "vendor", "local")'
+test = "tests/graph/test_runner_flags.py::test_an_undeclared_runner_gets_the_unsafe_answer_and_no_vendor"
+
+[[mutant]]
+name = "the job hides that it runs the implementer's commit"
+file = "experiment_graph/gates.py"
+find = "    runs_agent_code = True  # verify runs the implementer's commit"
+replace = "    runs_agent_code = False  # verify runs the implementer's commit"
+test = "tests/graph/test_runner_flags.py::test_the_job_node_declares_that_it_runs_agent_written_code"
+
+[[mutant]]
+name = "a blocked run is reported dead"
+file = "experiment_graph/gates.py"
+find = '    return "blocked" if outcome.startswith("FAIL") else "dead"'
+replace = '    return "dead"'
+test = "tests/graph/test_run_ends.py::test_a_run_the_gate_blocked_ends_differently_from_one_that_died"
+
+[[mutant]]
+name = "the kill test's child trips its limit before publishing its pids"
+file = "tests/graph/test_live_run.py"
+find = "for step in (publish, hold, trip):  # the order the test needs: pids before the trip"
+replace = "for step in (trip, hold, publish):  # the order the test needs: pids before the trip"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit[calls]"
+
+[[mutant]]
+name = "a live case asks the implementer to edit a protected file"
+file = "experiment_graph/live_run.py"
+find = 'CONFIG = "configs/model.toml"  # the candidate'
+replace = 'CONFIG = "train.py"  # the candidate'
+test = "tests/graph/test_live_run.py::test_no_case_goal_names_a_protected_path"
+
+[[mutant]]
+name = "a stalled run with dead letters runs on to the wall clock"
+file = "experiment_graph/live_run.py"
+find = " or snap.status in ENDED or dead(snap)\n"
+replace = " or snap.status in ENDED\n"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
+
+[[mutant]]
+name = "a graph process that exited is reported as not approved"
+file = "experiment_graph/live_run.py"
+find = '    if killed == "child exited" and snap.artifacts.get(OUTCOME) is None:'
+replace = "    if False:"
+test = "tests/graph/test_live_run.py::test_a_child_that_exited_is_dead_not_unapproved"
+
+[[mutant]]
+name = "the clone's branch is the change's name"
+file = "experiment_graph/live_run.py"
+find = 'BASE_BRANCH = "live-run-base"'
+replace = 'BASE_BRANCH = "live-run"'
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[clone branch is the change's-the implementer's worktree]"
+
+[[mutant]]
+name = "the driver starts a run its preflight refused"
+file = "experiment_graph/live_run.py"
+find = '    if checked["problems"]:'
+replace = "    if False:"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[project not adopted-with the clone as the trusted tree]"
+
+[[mutant]]
+name = "a clone without the case's file is run"
+file = "experiment_graph/live_run.py"
+find = "    case = CASES[args.case].problem(clone)"
+replace = "    case = None"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[the case's file is not in the project-configs/model.toml is not in the clone]"
+
+[[mutant]]
+name = "a budget above the run's call bound goes to the human"
+file = "experiment_graph/gates.py"
+find = "            if self.max_calls is not None and (calls is None or calls > self.max_calls):"
+replace = "            if False:"
+test = "tests/graph/test_experiment_graph.py::test_the_proposer_gets_the_runs_call_bound[30]"
+
+[[mutant]]
+name = "a stalled run with nothing asked runs on to the wall clock"
+file = "experiment_graph/live_run.py"
+find = "            if snap.status == \"stalled\":  # nothing queued, nothing asked: it can't move"
+replace = "            if False:"
+test = "tests/graph/test_live_run.py::test_the_driver_kills_the_whole_tree_at_its_own_limit"
+
+[[mutant]]
+name = "the child's path leaves out the kit"
+file = "experiment_graph/live_run.py"
+find = '    paths = (str(TRUSTED / "graph"), str(TRUSTED / "kits" / "ml"), env.get("PYTHONPATH"))'
+replace = '    paths = (str(TRUSTED / "graph"), env.get("PYTHONPATH"))'
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]"
+
+[[mutant]]
+name = "the preflight doesn't check that the child can import the kit"
+file = "experiment_graph/live_child.py"
+find = 'KIT = ("ml_checks",)'
+replace = "KIT = ()"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[child can't import the kit-No module named 'ml_checks']"
+
+[[mutant]]
+name = "the stall clock passes the wall before the driver could see the stall"
+file = "tests/graph/test_live_run.py"
+find = "            seen.append(True)"
+replace = "            return 10_000.0"
+test = "tests/graph/test_live_run.py::test_a_stall_between_the_drivers_snapshot_and_its_clock_ends_as_a_stall"
+
+[[mutant]]
+name = "the builder leaves out the adoption"
+file = "experiment_graph/live_run.py"
+find = "    adopt(source, project, env)"
+replace = "    pass"
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]"
+
+[[mutant]]
+name = "the preflight doesn't run the job's first step in the clone"
+file = "experiment_graph/live_child.py"
+find = "    problems += dry_job(Path(args.repo))"
+replace = "    pass"
+test = "tests/graph/test_live_run.py::test_the_preflight_refuses_to_start_with_the_reason[the job's verify doctor fails-the job's verify doctor fails in the clone]"
+
+[[mutant]]
+name = "the proposer gate lets terms other than the registered ones reach the human"
+file = "experiment_graph/gates.py"
+find = "        if differ:\n            raise InvalidAction"
+replace = "        if False:\n            raise InvalidAction"
+test = "tests/graph/test_experiment_graph.py::test_the_proposer_cant_pre_register_other_terms_than_the_projects"
+
+[[mutant]]
+name = "the proposer is not handed the registered terms"
+file = "experiment_graph/gates.py"
+find = "            inp, system=inp.system + proposer_brief(self.repo, base, self.max_calls)"
+replace = "            inp, system=inp.system"
+test = "tests/graph/test_experiment_graph.py::test_code_hands_the_proposer_the_registered_terms"
+
+[[mutant]]
+name = "the proposer gate refuses the budget before the terms and seeds, one per retry"
+file = "experiment_graph/gates.py"
+find = "            self._registered(parse_preregistration(written), over, fix)"
+replace = "            if over:\n                raise InvalidAction(over[0])\n            self._registered(parse_preregistration(written))"
+test = "tests/graph/test_experiment_graph.py::test_one_refusal_names_every_difference"
+
+[[mutant]]
+name = "the proposer gate's refusal leaves out the summary of fixes, past agentgraph's 500 characters"
+file = "experiment_graph/gates.py"
+find = """            raise InvalidAction(f"write {', '.join(fix)}; why: " + "; ".join(differ))"""
+replace = """            raise InvalidAction("; ".join(differ))"""
+test = "tests/graph/test_experiment_graph.py::test_one_refusal_names_every_difference"
+
+[[mutant]]
+name = "a pre-registration published inside its fence is refused with no fix named"
+file = "experiment_graph/gates.py"
+find = """            "; publish the TOML lines alone, without the ``` lines""""
+replace = """            """""
+test = "tests/graph/test_bind.py::test_a_preregistration_published_inside_its_fence_is_refused_with_the_fix"
+
+[[mutant]]
+name = "the human's question leaves out the registered terms"
+file = "experiment_graph/gates.py"
+find = "                + self._registered(prereg),"
+replace = "                + '',"
+test = "tests/graph/test_experiment_graph.py::test_the_human_sees_the_registered_terms_beside_the_proposal"
+
+[[mutant]]
+name = "a pre-registration that doesn't say confirmatory is confirmatory"
+file = "experiment_graph/gates.py"
+find = '    confirmatory = data.get("confirmatory", False)'
+replace = '    confirmatory = data.get("confirmatory", True)'
+test = "tests/graph/test_bind.py::test_a_preregistration_that_doesnt_say_confirmatory_is_exploratory"
+
+[[mutant]]
+name = "a confirmatory pre-registration may use seeds marked used"
+file = "experiment_graph/gates.py"
+find = "        if prereg.confirmatory and stale:"
+replace = "        if False:"
+test = "tests/graph/test_bind.py::test_a_confirmatory_preregistration_on_used_seeds_is_refused"
+
+[[mutant]]
+name = "with no used_seeds list every seed counts as fresh"
+file = "experiment_graph/gates.py"
+find = "        used = set(prereg.seeds) if reg.used_seeds is None else set(reg.used_seeds)"
+replace = "        used = set(reg.used_seeds or ())"
+test = "tests/graph/test_bind.py::test_a_confirmatory_preregistration_on_used_seeds_is_refused[no-list]"
+
+[[mutant]]
+name = "the proposer may pre-register seeds the job won't run"
+file = "experiment_graph/gates.py"
+find = "        if sorted(prereg.seeds) != sorted(reg.seeds):"
+replace = "        if False:"
+test = "tests/graph/test_bind.py::test_seeds_other_than_the_projects_list_are_refused"
+
+[[mutant]]
+name = "a judge's block doesn't carry the judge's line"
+file = "experiment_graph/live_run.py"
+find = '            said = f"; judge said: {line}" if line else ""'
+replace = '            said = ""'
+test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
+
+[[mutant]]
+name = "a run the proposer gate refused reads as a bare DEAD"
+file = "experiment_graph/live_run.py"
+find = '''        and last.get("outcome") == "invalid_action"'''
+replace = '''        and False'''
+test = "tests/graph/test_live_run.py::test_a_run_the_proposer_gate_refused_ends_refused_by_name"
+
+[[mutant]]
+name = "every result is labelled confirmatory"
+file = "experiment_graph/gates.py"
+find = '        "label": "confirmatory" if confirmed else "exploratory",'
+replace = '        "label": "confirmatory",'
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result[the toy: every seed used]"
+
+[[mutant]]
+name = "a pass doesn't say it is exploratory"
+file = "experiment_graph/gates.py"
+find = '''            f" {str(gate['code_sha'])[:12]}; the result is {label_note(gate)} | {said}"'''
+replace = '''            f" {str(gate['code_sha'])[:12]} | {said}"'''
+test = "tests/graph/test_experiment_graph.py::test_the_gate_records_seed_freshness_and_labels_the_result[the toy: every seed used]"
+
+[[mutant]]
+name = "a gate without a label reads as confirmatory"
+file = "experiment_graph/gates.py"
+find = '    return label if label in LABELS else "exploratory"'
+replace = '    return label if label in LABELS else "confirmatory"'
+test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
+
+[[mutant]]
+name = "the verifier isn't told to judge the change only"
+file = "experiment_graph/graph.py"
+find = "Read the diff and the gate. Judge the\nchange only: whether"
+replace = "Read the diff and the gate. Judge the\nrun: whether"
+test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_told_to_judge_the_change_only"
+
+[[mutant]]
+name = "the driver's end drops the verifier agent's words"
+file = "experiment_graph/live_run.py"
+find = '''            + (f" ({gate['agent_said']})" if gate.get("agent_said") else "")'''
+replace = '''            + ""'''
+test = "tests/graph/test_live_run.py::test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check"
+
+[[mutant]]
+name = "the below-threshold case takes a judge that failed beside another check"
+file = "experiment_graph/live_run.py"
+find = '''        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"'''
+replace = '''        r"^checks failed: (.+, )?judge; judge said: mean paired improvement [-+]\d+\.\d+"'''
+test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_threshold_comparison"
+
+[[mutant]]
+name = "the approval code hashes the pre-registration alone, not the run and the base"
+file = "experiment_graph/gates.py"
+find = "    framed = json.dumps([run_id, base, text], ensure_ascii=False)"
+replace = "    framed = text"
+test = "tests/graph/test_bind.py::test_the_approval_code_binds_the_run_and_the_base"
+
+[[mutant]]
+name = "the verifier is told to read a diff nobody hands it"
+file = "experiment_graph/gates.py"
+find = '            + verifier_diff(self.repo, str(approval["base"]), str(evidence["code_sha"])),'
+replace = "            ,"
+test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_handed_the_diff_against_the_approved_base"
+
+[[mutant]]
+name = "the finisher sees only the start of what the gates recorded"
+file = "experiment_graph/gates.py"
+find = "        return dataclasses.replace(inp, system=inp.system + finisher_record(inp.artifacts))"
+replace = "        return inp"
+test = "tests/graph/test_experiment_graph.py::test_the_finisher_is_handed_the_gate_verdict_and_approval_whole"
+
+[[mutant]]
+name = "the driver reports a FAIL run while agentgraph still has it running"
+file = "experiment_graph/live_run.py"
+find = '            closing = snap.artifacts.get(OUTCOME) is not None and snap.status == "running"'
+replace = "            closing = False"
+test = "tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[below-threshold]"
+
+[[mutant]]
+name = "an approval code from any agent is taken as the human's"
+file = "experiment_graph/gates.py"
+find = '        replies = [m["content"] for m in inp.inbox if m.get("from") == HUMAN]'
+replace = '        replies = [m["content"] for m in inp.inbox]'
+test = "tests/graph/test_bind.py::test_the_right_code_from_another_agent_approves_nothing"
