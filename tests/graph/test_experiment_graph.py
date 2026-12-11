@@ -630,7 +630,9 @@ def test_the_human_sees_the_registered_terms_beside_the_proposal(
 ) -> None:
     """The request held only the proposer's text: steering saw that 0.01 differed from the
     registered 0.15 only because the driver's operator looked it up. The gate adds what the
-    base registers, kept apart from the proposer's text (the digest is over that text only)."""
+    base registers, kept apart from the proposer's text: the digest is over that text only,
+    and the code the human types binds that text, the run and the base together (codex,
+    PR 5 row 6: the scenario still said the code was the text's digest alone)."""
     project = copy_project(toy, tmp_path / "p")
     run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
     ask = _human_asks(run.orc, run.run_id)[0]
@@ -646,7 +648,11 @@ def test_the_human_sees_the_registered_terms_beside_the_proposal(
     assert f"- {used}; fresh among the proposed: none" in ask, ask
     assert "an exploratory pre-registration (confirmatory = false)" in ask, ask
     assert ask.index("The proposal beside") > ask.index(PREREG.splitlines()[0]), ask
-    assert run.artifact("approval") is not None
+    approval = json.loads(run.artifact("approval") or "null")
+    text, full = run.artifact("preregistration") or "", project.git("rev-parse", "HEAD").strip()
+    assert approval["digest"] == gates.digest(text), approval
+    assert approval["code"] == gates.approval_code(text, run.run_id, full), approval
+    assert approval["code"] not in (gates.digest(text), gates.approval_code(text, "", "")), approval
 
 
 def asks_for_rework(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:

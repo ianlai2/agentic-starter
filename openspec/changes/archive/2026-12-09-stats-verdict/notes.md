@@ -32,6 +32,9 @@
 
 - [gate-trusts-agent] Codex review, PR 5 row 2 (2026-12-11): the seeds a run used were kept only in the unsigned `seeds` table, so deleting its rows made used seeds fresh again and let a later run be labelled confirmatory on them → with a ledger key, `use_seeds` also signs a `seeds` ledger row naming them (the job runs nothing if that fails), and `used_seeds` reads the table and the signed rows together, refusing a ledger that fails its check, which the gates turn into a failed read (fail closed); `tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_makes_no_seed_fresh`, the mutants "the job's seeds are not signed into the ledger" and "the used seeds are read from the unsigned table alone". `test_a_passing_run_signs_every_stage` now expects the `seeds` row between `handoff` and `job`; `routing.outcome` ignores it and the end marker counts it.
 
+- [missing-test] Codex review, PR 5 row 3 (2026-12-11): check discovery used `pkgutil.iter_modules`, which lists no folder without `__init__.py`, though Python imports it as a namespace package, so a public check there escaped registration → discovery walks the folders (no `__pycache__`, no name Python can't import); `test_discovery_finds_a_module_in_a_namespace_package`, a mutant.
+- [spec-contradiction] Codex review, PR 5 row 6: the scenario "The human sees the registered terms beside the proposal" still said the approval code was the digest of the proposer's text alone, against the requirement (and code) that binds the text, the run and the base; its test checked nothing about the code → the scenario, in the living spec and the archived delta, says the digest is over the text and the code is `approval_code` of the text, run and base; the test asserts both and that the code is neither the text's digest nor the code for another run and base; a mutant. Sweep: no other spec or doc says the code is the text's digest.
+
 ## Proofs that checks fail
 
 - The review's blocker and risks 1–2, with the old `paired_differences` and `_validated`: `4 failed` (`[repeated seeds]`, `[unlisted seed]`, `[dict]`, `[str]`). The repeated-seed check is a mutant in `tests/mutants.toml`.
@@ -60,6 +63,9 @@
 - Codex PR 5 row 4, before the fix: `test_differences_fail_closed[difference overflows]` `DID NOT RAISE CheckFailed`; the gate's reader, `DID NOT RAISE ValueError`.
 
 - Codex PR 5 row 2, before the fix: `test_deleting_the_seeds_table_makes_no_seed_fresh` failed with `AssertionError: assert {} == {3: ['first'], 4: ['first'], 5: ['first']}`.
+
+- Codex PR 5 row 3, before the fix: `test_discovery_finds_a_module_in_a_namespace_package` failed with `AssertionError: assert ['pkg.top'] == ['pkg.extra', ...]`.
+- Codex PR 5 row 6, the test against the text-only code (the old mistake put back by hand): `AssertionError: ... assert '95accfc3…' not in ('95accfc3…', '95accfc3…')`, the code equal to the text's digest.
 
 ## Spec gaps not closed
 

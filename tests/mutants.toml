@@ -1091,3 +1091,45 @@ file = "experiment_graph/registry.py"
 find = "            for e in _read_signed(self.path, self._key):"
 replace = "            for e in _read_signed(self.path, self._key)[:0]:"
 test = "tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_makes_no_seed_fresh"
+
+[[mutant]]
+name = "the approval the human sees beside the terms holds the text's digest as its code (codex, PR 5 row 6)"
+file = "experiment_graph/gates.py"
+find = "    framed = json.dumps([run_id, base, text], ensure_ascii=False)"
+replace = "    framed = text"
+test = "tests/graph/test_experiment_graph.py::test_the_human_sees_the_registered_terms_beside_the_proposal"
+
+[[mutant]]
+name = "the shadow check watches no folder a verify command imports from (codex, PR 3 row 2)"
+file = "experiment_graph/gates.py"
+find = '    dirs = _dirs(p for p in protected if p.endswith(".py")) | command_import_folders(repo, base)'
+replace = '    dirs = _dirs(p for p in protected if p.endswith(".py")) | command_import_folders(repo, base) & set()'
+test = "tests/graph/test_gate_inputs.py::test_a_script_run_by_path_watches_its_own_folder"
+
+[[mutant]]
+name = "-m and -c put nothing on the import path (codex, PR 3 row 2)"
+file = "experiment_graph/gates.py"
+find = '        if any(w in ("-m", "-c") or w.startswith(("-m", "-c")) for w in words[1:]):'
+replace = "        if False:"
+test = "tests/graph/test_gate_inputs.py::test_a_root_module_shadows_a_protected_package_run_with_dash_m"
+
+[[mutant]]
+name = "the filter lint reads only whole words, so -kgraph passes (codex, PR 3 row 4)"
+file = "tests/test_tooling.py"
+find = '                if letter in "kmx":'
+replace = '                if letter in "kmx" and len(a) == 2:'
+test = "tests/test_tooling.py::test_every_spelling_of_a_filter_is_seen"
+
+[[mutant]]
+name = "two names of one vendor pass as different vendors (codex, PR 3 row 7)"
+file = "scripts/vendor_graph.py"
+find = '    elif vendor_of(reviewer) == vendor_of(str(implementer)):  # "Claude" is anthropic'
+replace = '    elif str(reviewer) == str(implementer):  # "Claude" is anthropic'
+test = "tests/test_vendor_graph.py::test_the_check_fails_without_a_usable_different_vendor_verdict"
+
+[[mutant]]
+name = "a module in a namespace package escapes check discovery (codex, PR 5 row 3)"
+file = "tests/kit/test_every_check_is_proven.py"
+find = '            if entry.is_dir() and entry.name.isidentifier() and entry.name != "__pycache__":'
+replace = '            if entry.is_dir() and entry.name.isidentifier() and (entry / "__init__.py").exists():'
+test = "tests/kit/test_every_check_is_proven.py::test_discovery_finds_a_module_in_a_namespace_package"

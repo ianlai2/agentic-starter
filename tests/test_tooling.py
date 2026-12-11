@@ -157,6 +157,49 @@ def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path)
 # `${{ matrix.shard }}`: any other form is refused, never evaluated.
 SHARD_FROM_MATRIX = "${{ matrix.shard }}"
 NARROWING = ("-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--sw", "-x")
+# Long names of the same filters, and options that run less than the suite (codex, PR 3
+# row 4). pytest refuses abbreviated long options, so these are compared whole.
+NARROWING_LONG = (
+    "--last-failed", "--stepwise", "--stepwise-skip", "--sw-skip", "--exitfirst",
+    "--maxfail", "--co", "--collect-only",
+)  # fmt: skip
+# pytest's short options that take a value: run together with others, the rest is it.
+SHORT_WITH_VALUE = "kmrpcoW"
+
+
+def narrowing(args: list[str]) -> list[str]:
+    """The arguments in `args` (pytest's, after the program) that narrow the suite: a
+    path or node id, a long filter, or a short option group holding a filter letter
+    before any value-taking letter (`-kgraph`, `-qx`; `-rsx` is `-r sx`)."""
+    found, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if not a.startswith("-"):
+            found.append(a)
+        elif a.startswith("--"):
+            name = a.split("=")[0]
+            if name in NARROWING or name in NARROWING_LONG:
+                found.append(a)
+            skip = "=" not in a and name in (
+                "--deselect",
+                "--ignore",
+                "--ignore-glob",
+                "--maxfail",
+                "--durations",
+            )
+        else:
+            for i, letter in enumerate(a[1:]):
+                if letter in "kmx":
+                    found.append(a)
+                    break
+                if letter in SHORT_WITH_VALUE:
+                    skip = i == len(a) - 2  # the value is the next argument
+                    break
+    return found
+
+
 # Each job's limit must be at least MARGIN times its measured minutes (the highest seen per
 # system), so growth shows as this rule failing, not as a cancelled run. Runs 48762984735
 # (PR 3 at 51e6481), 48767720915 and 48767725175 (PRs 4 and 5): changes 0.0, openspec 0.2,
@@ -246,9 +289,7 @@ def shard_gaps(
             if unknown or not shards:
                 gaps.append(f"job {name}: shards {unknown or shards} aren't in tests/shards.py")
                 continue
-            narrowed = [
-                a for a in argv[1:] if not a.startswith("-") or a.split("=")[0] in NARROWING
-            ]
+            narrowed = narrowing(argv[1:])
             if narrowed:
                 gaps.append(
                     f"job {name}: its pytest step narrows the suite ({' '.join(narrowed)}); a shard"
@@ -442,6 +483,11 @@ SHARDS_BROKEN = {
         "        run: pytest -rs --durations=30 -k graph  # ",
         "job test: its pytest step narrows the suite (-k graph)",
     ),
+    "a-filter-attached-to-its-flag": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -kgraph  # ",
+        "job test: its pytest step narrows the suite (-kgraph)",
+    ),
     "the-test-limit-under-twice-its-time": (
         "    timeout-minutes: 35\n",
         "    timeout-minutes: 32\n",
@@ -453,6 +499,25 @@ SHARDS_BROKEN = {
         "job graph on ubuntu-latest: timeout 19 min is under 2x its measured 10.5 min",
     ),
 }
+
+
+@pytest.mark.scenario("A filter attached to its flag narrows the suite")
+def test_every_spelling_of_a_filter_is_seen() -> None:
+    """Codex, PR 3 row 4 (2026-12-11): the lint compared whole words with its list, so
+    `-kgraph`, pytest's attached form of `-k graph`, passed. Short options are read as
+    pytest reads them (letters run together, a value-taking letter takes the rest, so
+    `-rsx` is `-r sx`), and the long names of the same filters are listed too."""
+    for argv in (
+        ["-kgraph"], ["-k", "graph"], ["-mslow"], ["-qx"], ["-x"], ["--exitfirst"],
+        ["--last-failed"], ["--lf"], ["--stepwise"], ["--maxfail=1"], ["--deselect=t.py"],
+        ["--ignore", "t"], ["--co"], ["--collect-only"], ["tests/graph"], ["-q", "t.py::f"],
+    ):  # fmt: skip
+        assert narrowing(argv), argv
+    for argv in (
+        ["-rs"], ["-rsx"], ["-q"], ["--durations=30"], ["-p", "no:cacheprovider"], ["-vv"],
+        ["-rs", "--durations=30"], ["-W", "error"], ["-Werror::x"],
+    ):  # fmt: skip
+        assert narrowing(argv) == [], argv
 
 
 @pytest.mark.parametrize("case", list(SHARDS_BROKEN), ids=list(SHARDS_BROKEN))

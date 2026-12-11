@@ -72,6 +72,11 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **WHEN** the meta-tests list the check modules
 - **THEN** that module is listed, so a public check in it must register `CHECKS` or be exempted with a reason
 
+#### Scenario: A check in a namespace package is found
+- **GIVEN** a module in a folder under `ml_checks` with no `__init__.py` (a namespace package Python imports all the same), such as `ml_checks/extra/checks.py`, and one a folder deeper
+- **WHEN** the meta-tests list the check modules
+- **THEN** both modules and their folders are listed, and nothing under `__pycache__` is
+
 #### Scenario: Improvement below the bar
 - **GIVEN** 10 seeds with a significant but small improvement of 0.02
 - **WHEN** the check runs with `min_improvement` 0.05

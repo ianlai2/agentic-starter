@@ -131,7 +131,7 @@ The proposer SHALL publish a `preregistration` that parses and names the metric,
 #### Scenario: The human sees the registered terms beside the proposal
 - **GIVEN** a pre-registration that matches the registered terms
 - **WHEN** its gate asks the human to approve it
-- **THEN** the question shows, after the proposer's text and with the base's short SHA, each of metric, `min_improvement` and `higher_is_better` as proposed beside each registered file's value, the proposed seeds beside those `experiments/verify.toml` lists, its `used_seeds` and which proposed seeds are fresh, and that the human approves an exploratory pre-registration; the approval code is the digest of the proposer's text only
+- **THEN** the question shows, after the proposer's text and with the base's short SHA, each of metric, `min_improvement` and `higher_is_better` as proposed beside each registered file's value, the proposed seeds beside those `experiments/verify.toml` lists, its `used_seeds` and which proposed seeds are fresh, and that the human approves an exploratory pre-registration; the approval's digest is over the proposer's text only, and the code the human types is `approval_code` of that text, the run and the base together, never the text's digest alone
 
 #### Scenario: The proposer can't pre-register seeds the job won't run
 - **GIVEN** a project whose `experiments/verify.toml` lists seeds `[3, 4, 5, 6, 7]`

@@ -34,6 +34,8 @@ import sys
 import tarfile
 from pathlib import Path
 
+from governance import vendor_of  # one table of vendor names (codex, PR 3 row 7)
+
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = Path("vendor") / "graph.json"
 REPO = "ianlai2/agentgraph"
@@ -90,7 +92,7 @@ def record_problems(record: object) -> list[str]:
     reviewer, implementer = review.get("reviewer_vendor"), review.get("implementer_vendor")
     if not reviewer or not implementer or not isinstance(reviewer, str):
         problems.append("name the reviewer's vendor and the implementer's vendor")
-    elif str(reviewer).lower() == str(implementer).lower():
+    elif vendor_of(reviewer) == vendor_of(str(implementer)):  # "Claude" is anthropic
         problems.append("the reviewer's vendor must differ from the implementer's")
     posted = review.get("posted")
     if not isinstance(posted, str) or not posted.startswith("https://"):

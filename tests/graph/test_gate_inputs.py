@@ -148,6 +148,35 @@ def test_every_entry_added_beside_a_listed_script_is_refused(repo: Path) -> None
     ], found
 
 
+@pytest.mark.scenario("A module that shadows an import of a command run with -m")
+@pytest.mark.parametrize(
+    "command", ["python -m scoring.eval --out {out}", "python -c 'import scoring.eval'"]
+)
+def test_a_root_module_shadows_a_protected_package_run_with_dash_m(
+    repo: Path, command: str
+) -> None:
+    """Codex, PR 3 row 2 (2026-12-11): with only a directory protected, the folders the
+    shadow check watched came from protected `.py` files alone, so none; but `python -m`
+    and `-c` put the working folder (the checkout's root) first on the import path, so a
+    new root `numpy.py` ran in place of numpy. The watched folders now follow Python's
+    rule for each verify command: the root for `-m` and `-c`, a script's own folder."""
+    settings = f'[verify]\nprotected = ["scoring/"]\neval = "{command}"\n'
+    base = commit(repo, {"scoring/eval.py": "import numpy\n", "experiments/verify.toml": settings})
+    assert gates.declared_protected(repo, base) == ("scoring/",)
+    sha = commit(repo, {"numpy.py": "", "notes.csv": "a\n", "src/extra.py": ""})
+    assert gates.shadowing_additions(repo, base, sha, ["scoring/"]) == ["numpy.py"]
+
+
+def test_a_script_run_by_path_watches_its_own_folder(repo: Path) -> None:
+    """`python tools/score.py` puts `tools/`, not the root, first on the import path."""
+    settings = '[verify]\nprotected = ["tools/"]\neval = "python tools/score.py"\n'
+    base = commit(repo, {"tools/score.py": "", "experiments/verify.toml": settings})
+    sha = commit(repo, {"tools2.py": "", "numpy.py": ""})
+    assert gates.shadowing_additions(repo, base, sha, ["tools/"]) == []
+    sha = commit(repo, {"tools/sklearn.py": ""})
+    assert gates.shadowing_additions(repo, base, sha, ["tools/"]) == ["tools/sklearn.py"]
+
+
 def test_a_data_file_turned_into_a_symlink_is_refused(repo: Path) -> None:
     base = commit(repo, {"src/score.py": "", "src/table.csv": "a\n"})
     git(repo, "rm", "-q", "--cached", "src/table.csv")

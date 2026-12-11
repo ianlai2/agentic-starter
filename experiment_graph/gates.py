@@ -680,6 +680,31 @@ def _tree(repo: Path, rev: str, *args: str) -> list[tuple[str, str]]:
     return out
 
 
+def command_import_folders(repo: Path, base: str) -> set[str]:
+    """The folders Python puts first on the import path for the verify commands at `base`
+    (codex, PR 3 row 2): the working folder, the checkout's root, for `-m` and `-c`
+    (and a command it can't parse); a script's own folder for `python dir/x.py`.
+    Settings that can't be read give none: `declared_protected` has refused them first."""
+    try:
+        table = tomllib.loads(_git(repo, "show", f"{base}:{SETTINGS}")).get("verify", {})
+    except (RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return set()
+    out: set[str] = set()
+    for key in ("smoke", "eval", "baseline"):
+        command = table.get(key)
+        if not isinstance(command, str):
+            continue
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            out.add("")
+            continue
+        if any(w in ("-m", "-c") or w.startswith(("-m", "-c")) for w in words[1:]):
+            out.add("")
+        out |= _dirs(w for w in words[1:] if _exists(repo, base, w) == "blob")
+    return out
+
+
 def shadowing_additions(repo: Path, base: str, sha: str, protected: Iterable[str]) -> list[str]:
     """Entries the handoff adds in a protected script's directory that Python could import
     ahead of an installed module when it runs the script.
@@ -688,9 +713,11 @@ def shadowing_additions(repo: Path, base: str, sha: str, protected: Iterable[str
     module of any suffix, a suffix-less symlink, a submodule, or a new directory (a
     package, or a namespace portion). Inside a directory that already existed at the
     base only symlinks and submodules are refused. Modes come from git's tree (120000,
-    160000), not the file system, so this holds on Windows too.
+    160000), not the file system, so this holds on Windows too. The folders watched are
+    each protected script's and those Python puts first for the verify commands
+    (`command_import_folders`).
     """
-    dirs = _dirs(p for p in protected if p.endswith(".py"))
+    dirs = _dirs(p for p in protected if p.endswith(".py")) | command_import_folders(repo, base)
     try:
         raw = _git(repo, "diff", "--raw", "-z", "--no-renames", "--diff-filter=AT", base, sha)
         before = {_fold(path) for _, path in _tree(repo, base, "-r", "-t")}

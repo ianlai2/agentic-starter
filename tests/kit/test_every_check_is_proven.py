@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
-import pkgutil
 import types
 from pathlib import Path
 
@@ -254,13 +253,18 @@ def _listed_modules(path: Path) -> list[str]:
 
 
 def _module_names(paths: list[str], prefix: str) -> list[str]:
-    """Every module under `paths`, nested packages included, named with `prefix`."""
+    """Every module under `paths`, named with `prefix`: nested packages, and namespace
+    packages (a folder with no `__init__.py`, which Python imports all the same, and
+    `pkgutil.iter_modules` doesn't list; codex, PR 5 row 3), but no `__pycache__` and no
+    name Python can't import."""
     names = []
-    for m in pkgutil.iter_modules(paths):
-        names.append(prefix + m.name)
-        if m.ispkg:
-            sub = Path(getattr(m.module_finder, "path", "")) / m.name
-            names += _module_names([str(sub)], f"{prefix}{m.name}.")
+    for root in map(Path, paths):
+        for entry in sorted(root.iterdir()):
+            if entry.is_dir() and entry.name.isidentifier() and entry.name != "__pycache__":
+                names.append(prefix + entry.name)
+                names += _module_names([str(entry)], f"{prefix}{entry.name}.")
+            elif entry.suffix == ".py" and entry.stem.isidentifier() and entry.stem != "__init__":
+                names.append(prefix + entry.stem)
     return names
 
 
@@ -324,6 +328,22 @@ def test_discovery_finds_a_module_in_a_nested_package(tmp_path: Path) -> None:
         (pkg / f).write_text("", encoding="utf-8")
     assert sorted(_module_names([str(pkg)], "pkg.")) == [
         "pkg.extra", "pkg.extra.checks", "pkg.top"
+    ]  # fmt: skip
+
+
+@pytest.mark.scenario("A check in a namespace package is found")
+def test_discovery_finds_a_module_in_a_namespace_package(tmp_path: Path) -> None:
+    """Codex, PR 5 row 3 (2026-12-11): a folder with no `__init__.py` is a namespace
+    package Python imports all the same, and `pkgutil.iter_modules` didn't list it, so a
+    public check in `ml_checks/extra/checks.py` there escaped registration."""
+    pkg = tmp_path / "pkg"
+    (pkg / "extra" / "deeper").mkdir(parents=True)
+    (pkg / "__pycache__").mkdir()
+    for f in ("__init__.py", "top.py", "extra/checks.py", "extra/deeper/more.py"):
+        (pkg / f).write_text("", encoding="utf-8")
+    (pkg / "__pycache__" / "top.cpython-312.py").write_text("", encoding="utf-8")
+    assert sorted(_module_names([str(pkg)], "pkg.")) == [
+        "pkg.extra", "pkg.extra.checks", "pkg.extra.deeper", "pkg.extra.deeper.more", "pkg.top"
     ]  # fmt: skip
 
 
