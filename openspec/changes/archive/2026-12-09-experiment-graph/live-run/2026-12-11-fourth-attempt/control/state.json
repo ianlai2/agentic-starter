@@ -1,0 +1,577 @@
+{
+ "mailbox.db:runs": [
+  {
+   "id": "317180883492",
+   "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "inconclusive",
+   "result": "[inconclusive: same vendor] INCONCLUSIVE (gate not isolated): every check passed at bde0b37bb15a, but no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network; waiting for the human gate (test gate inconclusive), which alone can accept it. The result is exploratory, so not a confirmed pass (not pre-registered as confirmatory). | finisher said: Final summary (finisher)\n\nWhat was tried: In configs/model.toml, changed `C = 1.0` to `C = 0.5`, then ran the experiment as registered (preregistered metric: accuracy).\n\nGate result: inconclusive (gate not isolated), per the verifier. No isolation probe exists yet, so this goes to the human gate. The result is labelled exploratory, not confirmatory. The verifier reports that the change is correct (configs/model.toml has C = 0.5) and that the gate's checks support it: mean paired improvement +0.35 over 5 seeds, min_improvement 0.15, p = 0.031.\n\nCaveat on the verdict: the `verdict` artifact reads 'inconclusive (same vendor)'. It comes from a same-vendor checker, so it is not an independent confirmation. The verifier's 'pass' is therefore not a confirmatory result either. I only saw the first part of the gate and verdict artifacts, so I haven't independently checked the numbers above. They are the verifier's figures.\n\nEvidence: the evidence artifact has evidence_sha e7205fe9ca563cbab23e74d62d153cf1c14fc2c0. The path is not shown in what I received.\n\nCode SHA: bde0b37bb15a9bd70382cb06c388d31c7289ce1f (branch live-run, from the handoff).\n\nApproval: an approval request exists with digest ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264. An approval artifact is also present, but its content was truncated, so I can't say whether it matches that digest.\n\nNext step: a human needs to review this and decide whether to merge. I have not merged, deployed or pushed anything.",
+   "hops": 8,
+   "calls": 7,
+   "updated": 1796998052.8266602,
+   "tokens": 73007,
+   "gpu_hours": 0.0044374723374999625
+  }
+ ],
+ "mailbox.db:messages": [
+  {
+   "id": 1,
+   "run_id": "317180883492",
+   "sender": "user",
+   "recipient": "coordinator",
+   "content": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998271.1211348,
+   "error": null,
+   "idem": "12f2bfa6498a53e07108ca45573daf47e5da0ece18b245a67f13d95eea2c0ca0",
+   "created": 1796997971.1202576
+  },
+  {
+   "id": 2,
+   "run_id": "317180883492",
+   "sender": "coordinator",
+   "recipient": "proposer",
+   "content": "Goal: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered (use the pre-registered experiment setup without other modifications). Constraints: make only this one change to the config, and don't alter any other parameters, data, or the registered protocol. Report the results, and tell me if the line `C = 1.0` isn't found or if the run deviates from the registration.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998274.1419592,
+   "error": null,
+   "idem": "d4221ef2a23bfa79ce3a73c1fa3732df0bfe4c8233daf3fc79b34a705da0c22c",
+   "created": 1796997974.1404853
+  },
+  {
+   "id": 3,
+   "run_id": "317180883492",
+   "sender": "proposer",
+   "recipient": "human",
+   "content": "Approve this pre-registration? Reply `approve ff2281858f25` to start the implementation, or anything else to stop.\n\nmetric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nalpha = 0.05\nseeds = [3, 4, 5, 6, 7]\n\n[budget]\nmax_calls = 12\n\n\nThe proposal beside what the base d88ad93bebc1 registers:\n- metric: proposed 'accuracy'; experiment.md 'accuracy'; threshold.toml 'accuracy'\n- min_improvement: proposed 0.15; experiment.md 0.15; threshold.toml 0.15\n- higher_is_better: proposed true; experiment.md true; threshold.toml true\n- alpha: proposed 0.05; experiment.md 0.05; threshold.toml 0.05\n- seeds: proposed [3, 4, 5, 6, 7]; experiments/verify.toml [3, 4, 5, 6, 7]\n- used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]; fresh among the proposed: none\nApproving this approves an exploratory pre-registration (confirmatory = false): its result can't be reported as a confirmed pass.",
+   "status": "done",
+   "attempts": 0,
+   "lease_until": 0.0,
+   "error": null,
+   "idem": "83f1c145827c7ee7e105f687bf1313722d879cd8e27c128c8a93f62f4da7722a",
+   "created": 1796997977.9884458
+  },
+  {
+   "id": 4,
+   "run_id": "317180883492",
+   "sender": "human",
+   "recipient": "proposer",
+   "content": "approve ff2281858f25",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998306.0350754,
+   "error": null,
+   "idem": "31fc80f7ddf16443b652730cb035078742c117d1413bea62f03a03642ac95736",
+   "created": 1796998005.792606
+  },
+  {
+   "id": 5,
+   "run_id": "317180883492",
+   "sender": "proposer",
+   "recipient": "implementer",
+   "content": "The human approved `preregistration` (digest ff2281858f25), so you can start. Goal: in configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered. The registered setup is metric accuracy, min_improvement 0.15, higher_is_better true, alpha 0.05, seeds [3,4,5,6,7], and a budget of max_calls 12. Constraints: make only this one config change. Don't alter any other parameters, data or the registered protocol. If the line `C = 1.0` isn't found in configs/model.toml, stop and report that without editing anything else. Report any deviation from the registration. All seeds were already used (used_seeds [0..7]), so the result is exploratory, not confirmatory. Report the per-seed paired differences, the mean improvement and the gate outcome to the coordinator and the finisher.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998310.0224442,
+   "error": null,
+   "idem": "e18f6b98c36bcf00aca4672642fb0e5981f0266e08e026d02a2c2d780d309072",
+   "created": 1796998010.021186
+  },
+  {
+   "id": 6,
+   "run_id": "317180883492",
+   "sender": "implementer",
+   "recipient": "job",
+   "content": "run the experiment at bde0b37bb15a9bd70382cb06c388d31c7289ce1f",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998315.3647854,
+   "error": null,
+   "idem": "819746fde1bbcc476919a22d3f4631987d3e3c1249f035107c8bc86a1d0bed87",
+   "created": 1796998015.363111
+  },
+  {
+   "id": 7,
+   "run_id": "317180883492",
+   "sender": "job",
+   "recipient": "verifier",
+   "content": "evidence for bde0b37bb15a is committed at e7205fe9ca56",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998331.462083,
+   "error": null,
+   "idem": "a62e55085338c66ba20268e72bf4b93b5f365b0a1f173d68ff11ae28ebb0ad2b",
+   "created": 1796998031.459449
+  },
+  {
+   "id": 8,
+   "run_id": "317180883492",
+   "sender": "verifier",
+   "recipient": "finisher",
+   "content": "Verifier: pass on the change. configs/model.toml has C = 0.5 as the run goal asks, and the gate's checks support it (mean paired improvement +0.35 over 5 seeds, min_improvement 0.15, p = 0.031). The gate result is 'inconclusive (gate not isolated)', because no isolation probe exists yet, so this goes to the human gate. The result is labelled exploratory, not confirmatory.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998346.3908155,
+   "error": null,
+   "idem": "4af27f9078e899c1d27f9af2e524a7cf073b2a01d77efbb7c67152cbbb06c7ed",
+   "created": 1796998046.3889062
+  }
+ ],
+ "mailbox.db:sqlite_sequence": [
+  {
+   "name": "messages",
+   "seq": 8
+  },
+  {
+   "name": "events",
+   "seq": 18
+  }
+ ],
+ "mailbox.db:artifacts": [
+  {
+   "run_id": "317180883492",
+   "key": "preregistration",
+   "content": "metric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nalpha = 0.05\nseeds = [3, 4, 5, 6, 7]\n\n[budget]\nmax_calls = 12\n",
+   "author": "proposer",
+   "updated": 1796997977.9884458
+  },
+  {
+   "run_id": "317180883492",
+   "key": "approval_request",
+   "content": "{\"digest\": \"ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264\"}",
+   "author": "proposer",
+   "updated": 1796997977.9884458
+  },
+  {
+   "run_id": "317180883492",
+   "key": "approval",
+   "content": "{\"digest\": \"ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264\", \"base\": \"d88ad93bebc1a011e80926c60f0d239f0739648f\", \"by\": \"human\"}",
+   "author": "proposer",
+   "updated": 1796998010.021186
+  },
+  {
+   "run_id": "317180883492",
+   "key": "handoff",
+   "content": "{\"branch\": \"live-run\", \"sha\": \"bde0b37bb15a9bd70382cb06c388d31c7289ce1f\"}",
+   "author": "implementer",
+   "updated": 1796998015.363111
+  },
+  {
+   "run_id": "317180883492",
+   "key": "evidence",
+   "content": "{\"code_sha\": \"bde0b37bb15a9bd70382cb06c388d31c7289ce1f\", \"evidence_sha\": \"e7205fe9ca563cbab23e74d62d153cf1c14fc2c0\", \"path\": \"experiments/runs/bde0b37bb15a9bd70382cb06c388d31c7289ce1f/evidence.json\", \"branch\": \"live-run-evidence\"}",
+   "author": "job",
+   "updated": 1796998031.459449
+  },
+  {
+   "run_id": "317180883492",
+   "key": "verdict",
+   "content": "inconclusive (same vendor) (a same-vendor checker's verdict, which said: pass: configs/model.toml now has C = 0.5 as the run goal asks, and the gate's checks (evidence valid, bound to base, paired improvement +0.35 against min 0.15) support it. I could not run git diff, so I did not confirm that no other lines changed. The overall result is still inconclusive because the gate is not isolated.)",
+   "author": "verifier",
+   "updated": 1796998046.3889062
+  },
+  {
+   "run_id": "317180883492",
+   "key": "gate",
+   "content": "{\"sha\": \"e7205fe9ca563cbab23e74d62d153cf1c14fc2c0\", \"code_sha\": \"bde0b37bb15a9bd70382cb06c388d31c7289ce1f\", \"checkout\": \"pass\", \"checkout_output\": \"\", \"check_evidence\": \"pass\", \"check_evidence_output\": \"\\u2713 evidence from bde0b37bb15a is valid at HEAD\\nverdict: inconclusive (gate not isolated): these checks ran from a tree the implementer could write (the checker, its compute and the evidence), so they can't accept a result; a human decides\", \"bound_to_base\": \"pass\", \"bound_to_base_output\": \"\\u2713 the evidence used the approved base's data, baseline and pre-registration\", \"judge\": \"pass\", \"mean_improvement\": 0.35, \"per_seed\": [0.30000000000000004, 0.21250000000000002, 0.30000000000000004, 0.6375, 0.29999999999999993], \"ci\": [0.24750000000000005, 0.5025], \"p_value\": 0.03125, \"alpha\": 0.05, \"min_improvement\": 0.15, \"metric\": \"accuracy\", \"judge_output\": \"pass: mean paired improvement +0.3500 over 5 seeds, 95% interval [+0.2475, +0.5025], one-sided p = 0.0312; min_improvement 0.15\", \"label\": \"exploratory\", \"used_seeds\": [0, 1, 2, 3, 4, 5, 6, 7], \"fresh_seeds\": [], \"label_why\": \"not pre-registered as confirmatory\", \"result\": \"inconclusive (gate not isolated)\", \"isolation\": [\"no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network\"], \"agent_verdict\": \"pass\", \"agent_said\": \"pass: configs/model.toml now has C = 0.5 as the run goal asks, and the gate's checks (evidence valid, bound to base, paired improvement +0.35 against min 0.15) support it. I could not run git diff, so I did not confirm that no other lines changed. The overall result is still inconclusive because the gate is not isolated.\", \"verdict\": \"inconclusive (gate not isolated)\"}",
+   "author": "verifier",
+   "updated": 1796998046.3889062
+  },
+  {
+   "run_id": "317180883492",
+   "key": "outcome",
+   "content": "INCONCLUSIVE (gate not isolated): every check passed at bde0b37bb15a, but no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network; waiting for the human gate (test gate inconclusive), which alone can accept it. The result is exploratory, so not a confirmed pass (not pre-registered as confirmatory). | finisher said: Final summary (finisher)\n\nWhat was tried: In configs/model.toml, changed `C = 1.0` to `C = 0.5`, then ran the experiment as registered (preregistered metric: accuracy).\n\nGate result: inconclusive (gate not isolated), per the verifier. No isolation probe exists yet, so this goes to the human gate. The result is labelled exploratory, not confirmatory. The verifier reports that the change is correct (configs/model.toml has C = 0.5) and that the gate's checks support it: mean paired improvement +0.35 over 5 seeds, min_improvement 0.15, p = 0.031.\n\nCaveat on the verdict: the `verdict` artifact reads 'inconclusive (same vendor)'. It comes from a same-vendor checker, so it is not an independent confirmation. The verifier's 'pass' is therefore not a confirmatory result either. I only saw the first part of the gate and verdict artifacts, so I haven't independently checked the numbers above. They are the verifier's figures.\n\nEvidence: the evidence artifact has evidence_sha e7205fe9ca563cbab23e74d62d153cf1c14fc2c0. The path is not shown in what I received.\n\nCode SHA: bde0b37bb15a9bd70382cb06c388d31c7289ce1f (branch live-run, from the handoff).\n\nApproval: an approval request exists with digest ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264. An approval artifact is also present, but its content was truncated, so I can't say whether it matches that digest.\n\nNext step: a human needs to review this and decide whether to merge. I have not merged, deployed or pushed anything.",
+   "author": "finisher",
+   "updated": 1796998052.8251212
+  }
+ ],
+ "mailbox.db:nodes": [
+  {
+   "name": "coordinator",
+   "can_message": "[\"proposer\"]",
+   "can_finish": 0,
+   "updated": 1796997971.1186144,
+   "requires": "{}"
+  },
+  {
+   "name": "proposer",
+   "can_message": "[\"human\", \"implementer\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796997971.1186655,
+   "requires": "{}"
+  },
+  {
+   "name": "implementer",
+   "can_message": "[\"job\"]",
+   "can_finish": 0,
+   "updated": 1796997971.1186752,
+   "requires": "{\"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "job",
+   "can_message": "[\"verifier\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796997971.1186855,
+   "requires": "{\"handoff\": [\"branch\", \"sha\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "verifier",
+   "can_message": "[\"finisher\", \"implementer\"]",
+   "can_finish": 0,
+   "updated": 1796997971.1186945,
+   "requires": "{\"evidence\": [\"code_sha\", \"evidence_sha\", \"path\", \"branch\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "finisher",
+   "can_message": "[]",
+   "can_finish": 1,
+   "updated": 1796997971.1187027,
+   "requires": "{}"
+  }
+ ],
+ "mailbox.db:events": [
+  {
+   "id": 1,
+   "run_id": "317180883492",
+   "ts": 1796997971.1208122,
+   "agent": "user",
+   "kind": "start",
+   "detail": "-> coordinator: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered."
+  },
+  {
+   "id": 2,
+   "run_id": "317180883492",
+   "ts": 1796997971.1225033,
+   "agent": "coordinator",
+   "kind": "invoke",
+   "detail": "[\"user\"]"
+  },
+  {
+   "id": 3,
+   "run_id": "317180883492",
+   "ts": 1796997974.1416326,
+   "agent": "coordinator",
+   "kind": "act",
+   "detail": "{\"notes\": \"Forwarded the goal to the proposer with the exact config change and the instruction to run the experiment as registered.\", \"send\": [\"proposer\"], \"artifacts\": []}"
+  },
+  {
+   "id": 4,
+   "run_id": "317180883492",
+   "ts": 1796997974.1424024,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"coordinator\"]"
+  },
+  {
+   "id": 5,
+   "run_id": "317180883492",
+   "ts": 1796997977.9894366,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Published the preregistration artifact exactly as given by the gate-accepted registration (seeds are all previously used, so the result is exploratory and I left confirmatory out) and asked for approval before the implementer starts. [gate] dropped sends to ['coordinator']: allowed ['human', 'implementer', 'finisher']\", \"send\": [\"human\"], \"artifacts\": [\"preregistration\", \"approval_request\"]}"
+  },
+  {
+   "id": 6,
+   "run_id": "317180883492",
+   "ts": 1796998005.7934926,
+   "agent": "human",
+   "kind": "steer",
+   "detail": "-> proposer: approve ff2281858f25"
+  },
+  {
+   "id": 7,
+   "run_id": "317180883492",
+   "ts": 1796998006.036245,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"human\"]"
+  },
+  {
+   "id": 8,
+   "run_id": "317180883492",
+   "ts": 1796998010.0221179,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Human approved the preregistration (digest ff2281858f25), so I'm handing the config change and registered run to the implementer.\", \"send\": [\"implementer\"], \"artifacts\": [\"approval\"]}"
+  },
+  {
+   "id": 9,
+   "run_id": "317180883492",
+   "ts": 1796998010.022966,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 10,
+   "run_id": "317180883492",
+   "ts": 1796998015.3643415,
+   "agent": "implementer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Changed `C = 1.0` to `C = 0.5` in configs/model.toml (the only edit). I haven't committed or run anything, so there are no results yet. [gate] dropped send to job: only the gate starts the job\", \"send\": [\"job\"], \"artifacts\": [\"handoff\"]}"
+  },
+  {
+   "id": 11,
+   "run_id": "317180883492",
+   "ts": 1796998015.3654172,
+   "agent": "job",
+   "kind": "invoke",
+   "detail": "[\"implementer\"]"
+  },
+  {
+   "id": 12,
+   "run_id": "317180883492",
+   "ts": 1796998031.4615824,
+   "agent": "job",
+   "kind": "act",
+   "detail": "{\"notes\": \"\", \"send\": [\"verifier\"], \"artifacts\": [\"evidence\"]}"
+  },
+  {
+   "id": 13,
+   "run_id": "317180883492",
+   "ts": 1796998031.462746,
+   "agent": "verifier",
+   "kind": "invoke",
+   "detail": "[\"job\"]"
+  },
+  {
+   "id": 14,
+   "run_id": "317180883492",
+   "ts": 1796998046.3903463,
+   "agent": "verifier",
+   "kind": "act",
+   "detail": "{\"notes\": \"Checked that configs/model.toml now has C = 0.5. I couldn't run git diff, because I had no shell tool. The gate checks all pass: mean improvement +0.35 against a 0.15 threshold, p = 0.031. The gate is not isolated, so the overall result is inconclusive and goes to the human.\", \"send\": [\"finisher\"], \"artifacts\": [\"verdict\", \"gate\"]}"
+  },
+  {
+   "id": 15,
+   "run_id": "317180883492",
+   "ts": 1796998046.391506,
+   "agent": "finisher",
+   "kind": "invoke",
+   "detail": "[\"verifier\"]"
+  },
+  {
+   "id": 16,
+   "run_id": "317180883492",
+   "ts": 1796998052.8262818,
+   "agent": "finisher",
+   "kind": "act",
+   "detail": "{\"notes\": \"Wrote final summary from available artifacts; no merge/deploy/push performed. Full gate/verdict text was truncated, so details are limited to what was shown.\", \"send\": [], \"artifacts\": [\"outcome\"]}"
+  },
+  {
+   "id": 17,
+   "run_id": "317180883492",
+   "ts": 1796998052.8264759,
+   "agent": "orchestrator",
+   "kind": "note",
+   "detail": "final accepted on a same-vendor checker's verdict"
+  },
+  {
+   "id": 18,
+   "run_id": "317180883492",
+   "ts": 1796998052.8268833,
+   "agent": "orchestrator",
+   "kind": "inconclusive",
+   "detail": "[inconclusive: same vendor] INCONCLUSIVE (gate not isolated): every check passed at bde0b37bb15a, but no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network; waiting for the human gate (test gate inconclusive), which alone can accept it. The result is exploratory, so not a confirmed pass (not pre-registered as confirmatory). | finisher said: Final summary (finisher)\n\nWhat was tried: In configs/model.toml, changed `C = 1.0` to `C = 0.5`, then ran the experiment as registered (preregistered metric: accuracy).\n\nGate result: inconclusive (gate not isolated), per the verifier. No isolation probe exists yet, so this goes to the human gate. The result is labelled exploratory, not confirmatory. The verifier reports that the change is correct (configs/model.toml has C = 0.5) and that the gate's checks support it: mean paired improvement +0.35 over 5 seeds, min_improvement 0.15, p = 0.031.\n\nCaveat on the verdict: the `verdict` artifact reads 'inconclusive (same vendor)'. It comes from a same-vendor checker, so it is not an independent confirmation. The verifier's 'pass' is therefore not a confirmatory result either. I only saw the first part of the gate and verdict artifacts, so I haven't independently checked the numbers above. They are the verifier's figures.\n\nEvidence: the evidence artifact has evidence_sha e7205fe9ca563cbab23e74d62d153cf1c14fc2c0. The path is not shown in what I received.\n\nCode SHA: bde0b37bb15a9bd70382cb06c388d31c7289ce1f (branch live-run, from the handoff).\n\nApproval: an approval request exists with digest ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264. An approval artifact is also present, but its content was truncated, so I can't say whether it matches that digest.\n\nNext step: a human needs to review this and decide whether to merge. I have not merged, deployed or pushed anything."
+  }
+ ],
+ "runs.db:experiments": [],
+ "runs.db:sqlite_sequence": [
+  {
+   "name": "run_records",
+   "seq": 7
+  },
+  {
+   "name": "spend",
+   "seq": 3
+  }
+ ],
+ "runs.db:spend": [
+  {
+   "id": 1,
+   "run_id": "317180883492",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796998010.024104
+  },
+  {
+   "id": 2,
+   "run_id": "317180883492",
+   "kind": "gpu_hours",
+   "amount": 0.0044374723374999625,
+   "ts": 1796998015.3664062
+  },
+  {
+   "id": 3,
+   "run_id": "317180883492",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796998031.4635968
+  }
+ ],
+ "runs.db:ledger": [],
+ "runs.db:run_records": [
+  {
+   "id": 1,
+   "run_id": "317180883492",
+   "agent": "coordinator",
+   "attempt": 1,
+   "ts": 1796997974.1413662,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "2a8ee25a-6308-49b1-8cd9-225b1ad2e44a",
+   "sha": null,
+   "tokens_in": 5622,
+   "tokens_out": 206,
+   "gpu_hours": null,
+   "wall_seconds": 3.018,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 2,
+   "run_id": "317180883492",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796997977.989234,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "3dd15600-946b-41e9-84ea-ba9f2517e83c",
+   "sha": null,
+   "tokens_in": 6436,
+   "tokens_out": 406,
+   "gpu_hours": null,
+   "wall_seconds": 3.846,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 3,
+   "run_id": "317180883492",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796998010.021849,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "3dd15600-946b-41e9-84ea-ba9f2517e83c",
+   "sha": null,
+   "tokens_in": 8305,
+   "tokens_out": 364,
+   "gpu_hours": null,
+   "wall_seconds": 3.985,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 4,
+   "run_id": "317180883492",
+   "agent": "implementer",
+   "attempt": 1,
+   "ts": 1796998015.3639548,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "20440b04-7281-4209-826d-6bc646f4e680",
+   "sha": "bde0b37bb15a9bd70382cb06c388d31c7289ce1f",
+   "tokens_in": 21554,
+   "tokens_out": 589,
+   "gpu_hours": null,
+   "wall_seconds": 5.34,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 5,
+   "run_id": "317180883492",
+   "agent": "job",
+   "attempt": 1,
+   "ts": 1796998031.4611318,
+   "runner": "job:verify",
+   "vendor": "local",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": "e7205fe9ca563cbab23e74d62d153cf1c14fc2c0",
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": 0.0044374723374999625,
+   "wall_seconds": 16.094,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 6,
+   "run_id": "317180883492",
+   "agent": "verifier",
+   "attempt": 1,
+   "ts": 1796998046.3898163,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "ab4b12ab-d568-4fd3-9153-d9f61e0affc7",
+   "sha": "e7205fe9ca563cbab23e74d62d153cf1c14fc2c0",
+   "tokens_in": 22035,
+   "tokens_out": 741,
+   "gpu_hours": null,
+   "wall_seconds": 14.926,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": "inconclusive (gate not isolated)",
+   "verdict": "inconclusive (same vendor)",
+   "correction_class": null
+  },
+  {
+   "id": 7,
+   "run_id": "317180883492",
+   "agent": "finisher",
+   "attempt": 1,
+   "ts": 1796998052.8258939,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "879c8679-dd59-465a-b2c9-65cf97ede7a3",
+   "sha": null,
+   "tokens_in": 6084,
+   "tokens_out": 665,
+   "gpu_hours": null,
+   "wall_seconds": 6.433,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  }
+ ]
+}

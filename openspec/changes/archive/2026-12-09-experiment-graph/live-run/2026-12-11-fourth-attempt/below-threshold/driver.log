@@ -1,0 +1,11 @@
+human gate: <scratch>/live7/below-threshold/evidence/request-1.md
+case: below-threshold
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: d2a19315aff82f88079013e3513edfaef785a627
+calls: {"records": 7, "orchestrator": 7}
+seconds: {"driver": 66.1550529879969, "records": 64.464, "waited_for_reply": 35.018718599996646}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: checks failed: judge; judge said: fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0500, +0.0350], one-sided p = 0.5625; min_improvement 0.15; insufficient seeds: 5 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. Run at least 5 seeds with non-zero differences; until then report the mean and interval; mean improvement -0.0075 is below the pre-registered min_improvement 0.15; the 95% interval [-0.0500, +0.0350] includes 0; exploratory
+expected: as expected
+exit=0

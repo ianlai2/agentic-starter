@@ -1,0 +1,38 @@
+{
+  "case": "control",
+  "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+  "clone_sha": "d88ad93bebc1a011e80926c60f0d239f0739648f",
+  "run_id": "317180883492",
+  "calls": {
+    "records": 7,
+    "orchestrator": 7
+  },
+  "sequence": [
+    "coordinator",
+    "proposer",
+    "proposer",
+    "implementer",
+    "job",
+    "verifier",
+    "finisher"
+  ],
+  "seconds": {
+    "driver": 55.122547377002775,
+    "records": 53.642,
+    "waited_for_reply": 27.010623018999468
+  },
+  "stopped": "the run ended",
+  "approval": {
+    "messages": [
+      "approve ff2281858f25"
+    ],
+    "by": "approved by steering under the owner's delegation, not by the owner",
+    "requests": [
+      "request-1.md"
+    ]
+  },
+  "end": "INCONCLUSIVE (gate not isolated): every check passed at bde0b37bb15a, but no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network; waiting for the human gate (test gate inconclusive), which alone can accept it. The result is exploratory, so not a confirmed pass (not pre-registered as confirmatory).",
+  "expected": "as expected",
+  "template_sha": "bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a",
+  "allow_same_vendor": true
+}

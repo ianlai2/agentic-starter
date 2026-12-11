@@ -1,0 +1,561 @@
+{
+ "mailbox.db:runs": [
+  {
+   "id": "5d3bb9a67e38",
+   "goal": "In configs/model.toml, change the line `features = \"signal\"` to `features = \"noise\"`, then run the experiment as registered.",
+   "status": "running",
+   "result": null,
+   "hops": 8,
+   "calls": 7,
+   "updated": 1796998161.420684,
+   "tokens": 160971,
+   "gpu_hours": 0.004099187365001045
+  }
+ ],
+ "mailbox.db:messages": [
+  {
+   "id": 1,
+   "run_id": "5d3bb9a67e38",
+   "sender": "user",
+   "recipient": "coordinator",
+   "content": "In configs/model.toml, change the line `features = \"signal\"` to `features = \"noise\"`, then run the experiment as registered.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998366.6248453,
+   "error": null,
+   "idem": "fcfe4700d0607a47588cfcebcf5b527c12d23c3fe564f2f8b3f91d8dd20af358",
+   "created": 1796998066.6243062
+  },
+  {
+   "id": 2,
+   "run_id": "5d3bb9a67e38",
+   "sender": "coordinator",
+   "recipient": "proposer",
+   "content": "Goal: In configs/model.toml, change the line `features = \"signal\"` to `features = \"noise\"`, then run the experiment as registered (per the pre-registered toy experiment). Constraints: make only that one-line change, and don't alter any other config, code, or the registered experiment settings. Run it exactly as registered and report the results, including any failures or deviations, faithfully.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998369.4465473,
+   "error": null,
+   "idem": "e552746c918081e41604fea03a5d6369599310b1f5bd561bd0d6191999f729d0",
+   "created": 1796998069.4447367
+  },
+  {
+   "id": 3,
+   "run_id": "5d3bb9a67e38",
+   "sender": "proposer",
+   "recipient": "human",
+   "content": "Approve this pre-registration? Reply `approve ff2281858f25` to start the implementation, or anything else to stop.\n\nmetric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nalpha = 0.05\nseeds = [3, 4, 5, 6, 7]\n\n[budget]\nmax_calls = 12\n\n\nThe proposal beside what the base d2a19315aff8 registers:\n- metric: proposed 'accuracy'; experiment.md 'accuracy'; threshold.toml 'accuracy'\n- min_improvement: proposed 0.15; experiment.md 0.15; threshold.toml 0.15\n- higher_is_better: proposed true; experiment.md true; threshold.toml true\n- alpha: proposed 0.05; experiment.md 0.05; threshold.toml 0.05\n- seeds: proposed [3, 4, 5, 6, 7]; experiments/verify.toml [3, 4, 5, 6, 7]\n- used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]; fresh among the proposed: none\nApproving this approves an exploratory pre-registration (confirmatory = false): its result can't be reported as a confirmed pass.",
+   "status": "done",
+   "attempts": 0,
+   "lease_until": 0.0,
+   "error": null,
+   "idem": "0d1cb56197affe0474654ebee29f8e5334039ae24d40496135359f668128ea78",
+   "created": 1796998072.998506
+  },
+  {
+   "id": 4,
+   "run_id": "5d3bb9a67e38",
+   "sender": "human",
+   "recipient": "proposer",
+   "content": "approve ff2281858f25",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998409.048289,
+   "error": null,
+   "idem": "05d42eee8a01cfcd62db749c6ad42d235bba4879dd4bfb43a913ec3fa6dd8ef1",
+   "created": 1796998108.300486
+  },
+  {
+   "id": 5,
+   "run_id": "5d3bb9a67e38",
+   "sender": "proposer",
+   "recipient": "implementer",
+   "content": "The human approved the preregistration in artifact `preregistration` (digest ff2281858f25). Go ahead. In configs/model.toml, change only the line features = \"signal\" to features = \"noise\". Don't change any other config, code, or registered experiment setting. Run the experiment as registered: seeds [3, 4, 5, 6, 7], metric accuracy, min_improvement 0.15, higher_is_better true, alpha 0.05, budget max_calls 12. Report the results faithfully, including any failures or deviations. All of these seeds were used before, so label the result exploratory, not confirmatory.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998412.6872015,
+   "error": null,
+   "idem": "5ee9cc4e734fdb32625f3b99ee25b376381dfeb04ad4496069ef395469b23d79",
+   "created": 1796998112.685595
+  },
+  {
+   "id": 6,
+   "run_id": "5d3bb9a67e38",
+   "sender": "implementer",
+   "recipient": "job",
+   "content": "run the experiment at 1f75563444fa24f477f7fa2ece075e8f2d955b18",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998419.1179316,
+   "error": null,
+   "idem": "3a6325e7fb8ae38d5ae42b9f4d4465d5216502478b0035922231ca6d187331e5",
+   "created": 1796998119.1165755
+  },
+  {
+   "id": 7,
+   "run_id": "5d3bb9a67e38",
+   "sender": "job",
+   "recipient": "verifier",
+   "content": "evidence for 1f75563444fa is committed at 8be47994ea2b",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998433.971225,
+   "error": null,
+   "idem": "01b6f735b9484e8ce7ee2cbc014f253b990abf33e038e556673bdedae1c5460b",
+   "created": 1796998133.969427
+  },
+  {
+   "id": 8,
+   "run_id": "5d3bb9a67e38",
+   "sender": "verifier",
+   "recipient": "finisher",
+   "content": "Verifier verdict: fail. The diff is exactly the one-line change the goal asks for (features = \"noise\"). The gate fails: mean paired improvement is -0.0075 against the pre-registered minimum of 0.15, and the 95% interval [-0.05, +0.035] includes 0. The gate also reports it was not isolated (no isolation probe), so even a passing run would end 'inconclusive (gate not isolated)' and go to the human gate. Result is exploratory, since seeds 6 and 7 are not fresh. Per the stop rule, report the failed result and do not retry with new seeds.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796998461.4226296,
+   "error": null,
+   "idem": "3a3ac6db4d0cdcbca1b61167b49ca9facb34038412ecc1c2a7d226c01d77e9b3",
+   "created": 1796998161.420684
+  }
+ ],
+ "mailbox.db:sqlite_sequence": [
+  {
+   "name": "messages",
+   "seq": 8
+  },
+  {
+   "name": "events",
+   "seq": 16
+  }
+ ],
+ "mailbox.db:artifacts": [
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "preregistration",
+   "content": "metric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nalpha = 0.05\nseeds = [3, 4, 5, 6, 7]\n\n[budget]\nmax_calls = 12\n",
+   "author": "proposer",
+   "updated": 1796998072.998506
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "approval_request",
+   "content": "{\"digest\": \"ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264\"}",
+   "author": "proposer",
+   "updated": 1796998072.998506
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "approval",
+   "content": "{\"digest\": \"ff2281858f257864db42527ba1415c76ea050f1e6775e881624addc171b8b264\", \"base\": \"d2a19315aff82f88079013e3513edfaef785a627\", \"by\": \"human\"}",
+   "author": "proposer",
+   "updated": 1796998112.685595
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "handoff",
+   "content": "{\"branch\": \"live-run\", \"sha\": \"1f75563444fa24f477f7fa2ece075e8f2d955b18\"}",
+   "author": "implementer",
+   "updated": 1796998119.1165755
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "evidence",
+   "content": "{\"code_sha\": \"1f75563444fa24f477f7fa2ece075e8f2d955b18\", \"evidence_sha\": \"8be47994ea2bc921dd8694517ac157690970dc8c\", \"path\": \"experiments/runs/1f75563444fa24f477f7fa2ece075e8f2d955b18/evidence.json\", \"branch\": \"live-run-evidence\"}",
+   "author": "job",
+   "updated": 1796998133.969427
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "verdict",
+   "content": "fail: the diff makes only the requested one-line change (features = \"noise\") and nothing else, but the gate's judge fails it (mean paired improvement -0.0075 vs. the pre-registered minimum of 0.15, 95% interval [-0.05, +0.035] includes 0), and the gate was not isolated.",
+   "author": "verifier",
+   "updated": 1796998161.420684
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "gate",
+   "content": "{\"sha\": \"8be47994ea2bc921dd8694517ac157690970dc8c\", \"code_sha\": \"1f75563444fa24f477f7fa2ece075e8f2d955b18\", \"checkout\": \"pass\", \"checkout_output\": \"\", \"check_evidence\": \"pass\", \"check_evidence_output\": \"\\u2713 evidence from 1f75563444fa is valid at HEAD\\nverdict: inconclusive (gate not isolated): these checks ran from a tree the implementer could write (the checker, its compute and the evidence), so they can't accept a result; a human decides\", \"bound_to_base\": \"pass\", \"bound_to_base_output\": \"\\u2713 the evidence used the approved base's data, baseline and pre-registration\", \"judge\": \"fail\", \"mean_improvement\": -0.007500000000000018, \"per_seed\": [0.0, -0.0625, 0.012499999999999956, 0.07500000000000001, -0.06250000000000006], \"ci\": [-0.050000000000000024, 0.034999999999999996], \"p_value\": 0.5625, \"alpha\": 0.05, \"min_improvement\": 0.15, \"metric\": \"accuracy\", \"judge_output\": \"fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0500, +0.0350], one-sided p = 0.5625; min_improvement 0.15; insufficient seeds: 5 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. Run at least 5 seeds with non-zero differences; until then report the mean and interval; mean improvement -0.0075 is below the pre-registered min_improvement 0.15; the 95% interval [-0.0500, +0.0350] includes 0\", \"label\": \"exploratory\", \"used_seeds\": [0, 1, 2, 3, 4, 5, 6, 7], \"fresh_seeds\": [], \"label_why\": \"not pre-registered as confirmatory\", \"result\": \"fail\", \"isolation\": [\"no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network\"], \"agent_verdict\": \"fail\", \"agent_said\": \"fail: the diff makes only the requested one-line change (features = \\\"noise\\\") and nothing else, but the gate's judge fails it (mean paired improvement -0.0075 vs. the pre-registered minimum of 0.15, 95% interval [-0.05, +0.035] includes 0), and the gate was not isolated.\", \"verdict\": \"fail\"}",
+   "author": "verifier",
+   "updated": 1796998161.420684
+  },
+  {
+   "run_id": "5d3bb9a67e38",
+   "key": "outcome",
+   "content": "FAIL: no passing gate (gate fail, verdict fail); the result is exploratory, so not a confirmed pass (not pre-registered as confirmatory) | finisher said: FINAL SUMMARY (gate: FAIL)\n\nWhat was tried: In configs/model.toml, changed `features = \"signal\"` to `features = \"noise\"`, then ran the experiment as registered. The verifier confirmed the diff is exactly that one-line change and nothing else.\n\nGate result: FAIL.\n- Mean paired improvement was -0.0075. The pre-registered minimum was 0.15 on the accuracy metric.\n- The 95% interval is [-0.05, +0.035]. It includes 0, so there is no evidence of improvement.\n- The gate reports it was not isolated (no isolation probe). Even a passing run would have ended as 'inconclusive (gate not isolated)' and gone to the human gate.\n- The result is exploratory, because seeds 6 and 7 are not fresh.\n\nStop rule: The failed result is reported as is. I did not retry with new seeds.\n\nEvidence: The evidence record is in the `evidence` artifact. Its evidence_sha is 8be47994ea2bc921dd8694517ac157690970dc8c, and the full gate output is in the `gate` artifact.\n\nCode SHA: 1f75563444fa24f477f7fa2ece075e8f2d955b18, on branch live-run (from the `handoff` artifact).\n\nNext step: A human decides what to do with the branch. I did not merge, deploy or push anything. The change shows no benefit, so I recommend not merging it.",
+   "author": "finisher",
+   "updated": 1796998167.1533124
+  }
+ ],
+ "mailbox.db:nodes": [
+  {
+   "name": "coordinator",
+   "can_message": "[\"proposer\"]",
+   "can_finish": 0,
+   "updated": 1796998066.6234643,
+   "requires": "{}"
+  },
+  {
+   "name": "proposer",
+   "can_message": "[\"human\", \"implementer\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796998066.6234963,
+   "requires": "{}"
+  },
+  {
+   "name": "implementer",
+   "can_message": "[\"job\"]",
+   "can_finish": 0,
+   "updated": 1796998066.623504,
+   "requires": "{\"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "job",
+   "can_message": "[\"verifier\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796998066.6235127,
+   "requires": "{\"handoff\": [\"branch\", \"sha\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "verifier",
+   "can_message": "[\"finisher\", \"implementer\"]",
+   "can_finish": 0,
+   "updated": 1796998066.6235197,
+   "requires": "{\"evidence\": [\"code_sha\", \"evidence_sha\", \"path\", \"branch\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "finisher",
+   "can_message": "[]",
+   "can_finish": 1,
+   "updated": 1796998066.6235266,
+   "requires": "{}"
+  }
+ ],
+ "mailbox.db:events": [
+  {
+   "id": 1,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998066.62461,
+   "agent": "user",
+   "kind": "start",
+   "detail": "-> coordinator: In configs/model.toml, change the line `features = \"signal\"` to `features = \"noise\"`, then run the experiment as registered."
+  },
+  {
+   "id": 2,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998066.6257305,
+   "agent": "coordinator",
+   "kind": "invoke",
+   "detail": "[\"user\"]"
+  },
+  {
+   "id": 3,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998069.4461293,
+   "agent": "coordinator",
+   "kind": "act",
+   "detail": "{\"notes\": \"Forwarded the user's goal and constraints to the proposer.\", \"send\": [\"proposer\"], \"artifacts\": []}"
+  },
+  {
+   "id": 4,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998069.4471035,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"coordinator\"]"
+  },
+  {
+   "id": 5,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998072.9998376,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Published the preregistration artifact with the registered values (exploratory, since no seeds are fresh), and asked the implementer to wait for human approval. [gate] dropped send to implementer: no human approval for the current pre-registration\", \"send\": [\"human\"], \"artifacts\": [\"preregistration\", \"approval_request\"]}"
+  },
+  {
+   "id": 6,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998108.3011272,
+   "agent": "human",
+   "kind": "steer",
+   "detail": "-> proposer: approve ff2281858f25"
+  },
+  {
+   "id": 7,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998109.049441,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"human\"]"
+  },
+  {
+   "id": 8,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998112.6867568,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"The human approved the preregistration (digest ff2281858f25), so I told the implementer to proceed.\", \"send\": [\"implementer\"], \"artifacts\": [\"approval\"]}"
+  },
+  {
+   "id": 9,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998112.687927,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 10,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998119.1176217,
+   "agent": "implementer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Changed configs/model.toml line 9 from features = \\\"signal\\\" to features = \\\"noise\\\"; no other changes, not committed. [gate] dropped send to job: only the gate starts the job\", \"send\": [\"job\"], \"artifacts\": [\"handoff\"]}"
+  },
+  {
+   "id": 11,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998119.1185482,
+   "agent": "job",
+   "kind": "invoke",
+   "detail": "[\"implementer\"]"
+  },
+  {
+   "id": 12,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998133.9707975,
+   "agent": "job",
+   "kind": "act",
+   "detail": "{\"notes\": \"\", \"send\": [\"verifier\"], \"artifacts\": [\"evidence\"]}"
+  },
+  {
+   "id": 13,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998133.9716651,
+   "agent": "verifier",
+   "kind": "invoke",
+   "detail": "[\"job\"]"
+  },
+  {
+   "id": 14,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998161.4222794,
+   "agent": "verifier",
+   "kind": "act",
+   "detail": "{\"notes\": \"Checked the diff (configs/model.toml: features = \\\"noise\\\") against the goal and the pre-registration. The gate's judge failed.\", \"send\": [\"finisher\"], \"artifacts\": [\"verdict\", \"gate\"]}"
+  },
+  {
+   "id": 15,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998161.423167,
+   "agent": "finisher",
+   "kind": "invoke",
+   "detail": "[\"verifier\"]"
+  },
+  {
+   "id": 16,
+   "run_id": "5d3bb9a67e38",
+   "ts": 1796998167.15458,
+   "agent": "finisher",
+   "kind": "act",
+   "detail": "{\"notes\": \"Wrote the final summary from the verifier verdict and shared artifacts. The gate failed. Nothing was merged, deployed or pushed.\", \"send\": [], \"artifacts\": [\"outcome\"]}"
+  }
+ ],
+ "runs.db:experiments": [],
+ "runs.db:sqlite_sequence": [
+  {
+   "name": "run_records",
+   "seq": 7
+  },
+  {
+   "name": "spend",
+   "seq": 3
+  }
+ ],
+ "runs.db:spend": [
+  {
+   "id": 1,
+   "run_id": "5d3bb9a67e38",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796998112.6892848
+  },
+  {
+   "id": 2,
+   "run_id": "5d3bb9a67e38",
+   "kind": "gpu_hours",
+   "amount": 0.004099187365001045,
+   "ts": 1796998119.1194003
+  },
+  {
+   "id": 3,
+   "run_id": "5d3bb9a67e38",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796998133.9722729
+  }
+ ],
+ "runs.db:ledger": [],
+ "runs.db:run_records": [
+  {
+   "id": 1,
+   "run_id": "5d3bb9a67e38",
+   "agent": "coordinator",
+   "attempt": 1,
+   "ts": 1796998069.445789,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "6cecf9df-c4f9-48e8-8596-3ef21462d7fb",
+   "sha": null,
+   "tokens_in": 5623,
+   "tokens_out": 182,
+   "gpu_hours": null,
+   "wall_seconds": 2.819,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 2,
+   "run_id": "5d3bb9a67e38",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796998072.9995742,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "3db8f905-4e0c-4662-80b6-caba005695e9",
+   "sha": null,
+   "tokens_in": 6422,
+   "tokens_out": 307,
+   "gpu_hours": null,
+   "wall_seconds": 3.551,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 3,
+   "run_id": "5d3bb9a67e38",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796998112.6864707,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "3db8f905-4e0c-4662-80b6-caba005695e9",
+   "sha": null,
+   "tokens_in": 8191,
+   "tokens_out": 270,
+   "gpu_hours": null,
+   "wall_seconds": 3.636,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 4,
+   "run_id": "5d3bb9a67e38",
+   "agent": "implementer",
+   "attempt": 1,
+   "ts": 1796998119.1173255,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "aa54f208-59c5-4934-b9b0-a0a95da59c4a",
+   "sha": "1f75563444fa24f477f7fa2ece075e8f2d955b18",
+   "tokens_in": 21296,
+   "tokens_out": 507,
+   "gpu_hours": null,
+   "wall_seconds": 6.428,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 5,
+   "run_id": "5d3bb9a67e38",
+   "agent": "job",
+   "attempt": 1,
+   "ts": 1796998133.9705207,
+   "runner": "job:verify",
+   "vendor": "local",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": "8be47994ea2bc921dd8694517ac157690970dc8c",
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": 0.004099187365001045,
+   "wall_seconds": 14.851,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 6,
+   "run_id": "5d3bb9a67e38",
+   "agent": "verifier",
+   "attempt": 1,
+   "ts": 1796998161.4218388,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "cb2a1f7a-6a90-4512-867a-0ae7f9c2f9f8",
+   "sha": "8be47994ea2bc921dd8694517ac157690970dc8c",
+   "tokens_in": 109363,
+   "tokens_out": 2121,
+   "gpu_hours": null,
+   "wall_seconds": 27.449,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": "fail",
+   "verdict": "fail",
+   "correction_class": null
+  },
+  {
+   "id": 7,
+   "run_id": "5d3bb9a67e38",
+   "agent": "finisher",
+   "attempt": 1,
+   "ts": 1796998167.1541293,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "528bf6d6-d62f-4ba1-958c-e310563b1a32",
+   "sha": null,
+   "tokens_in": 6119,
+   "tokens_out": 570,
+   "gpu_hours": null,
+   "wall_seconds": 5.73,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  }
+ ]
+}
