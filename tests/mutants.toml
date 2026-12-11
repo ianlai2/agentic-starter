@@ -300,9 +300,23 @@ test = "tests/kit/test_stats.py::test_verdict_at_three_seeds_says_n_is_too_small
 [[mutant]]
 name = "the small-sample sentence asks for seeds, not non-zero differences"
 file = "kits/ml/ml_checks/stats.py"
-find = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here. The test needs at least\"\n        f\" {_seeds_for(alpha)} non-zero differences (now {nonzero} of {len(d)}): run seeds\"\n        \" until that many differ, as a seed whose difference is zero, or too small to move\"\n        \" the test's sum, adds none; until then report the mean and interval\"\n"
+find = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here: the pre-registered seed list\"\n        f\" was too small for the test, at least {_seeds_for(alpha)} non-zero differences are\"\n        f\" needed and {nonzero} were seen in {len(d)} seeds (a seed whose difference is zero,\"\n        \" or too small to move the test's sum, adds none). The remedy is a new\"\n        \" pre-registration with a longer seed list, fixed before any run; seeds are never\"\n        \" added to a run after its differences are seen. Until then report the mean and\"\n        \" interval\"\n"
 replace = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here. Run at least\"\n        f\" {_seeds_for(alpha)} seeds with non-zero differences; until then report the mean\"\n        \" and interval\"\n"
 test = "tests/kit/test_stats.py::test_the_small_sample_sentence_counts_non_zero_differences_not_seeds"
+
+[[mutant]]
+name = "the small-sample sentence tells the run to add seeds until enough differ"
+file = "kits/ml/ml_checks/stats.py"
+find = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here: the pre-registered seed list\"\n        f\" was too small for the test, at least {_seeds_for(alpha)} non-zero differences are\"\n        f\" needed and {nonzero} were seen in {len(d)} seeds (a seed whose difference is zero,\"\n        \" or too small to move the test's sum, adds none). The remedy is a new\"\n        \" pre-registration with a longer seed list, fixed before any run; seeds are never\"\n        \" added to a run after its differences are seen. Until then report the mean and\"\n        \" interval\"\n"
+replace = "        f\" {floor:.4f} > alpha {alpha:g}, so p says nothing here. The test needs at least\"\n        f\" {_seeds_for(alpha)} non-zero differences (now {nonzero} of {len(d)}): run seeds\"\n        \" until that many differ, as a seed whose difference is zero, or too small to move\"\n        \" the test's sum, adds none; until then report the mean and interval\"\n"
+test = "tests/kit/test_stats.py::test_the_small_sample_remedy_is_a_new_preregistration_never_added_seeds"
+
+[[mutant]]
+name = "the judge takes evidence with seeds beyond the approved ones"
+file = "experiment_graph/gates.py"
+find = "    if sorted(map(str, evidence.get(\"seeds\") or [])) != sorted(seeds):\n"
+replace = "    if not set(seeds) <= set(map(str, evidence.get(\"seeds\") or [])):\n"
+test = "tests/graph/test_gate_inputs.py::test_a_job_with_more_seeds_than_approved_is_refused"
 
 [[mutant]]
 name = "a loss is judged as if higher were better"

@@ -628,6 +628,52 @@ def test_too_few_seeds_make_the_gate_inconclusive_never_a_pass(tmp_path: Path) -
     assert worse["judge"] == "fail", worse
 
 
+@pytest.mark.scenario("Evidence with seeds beyond the approved ones")
+def test_a_job_with_more_seeds_than_approved_is_refused(tmp_path: Path) -> None:
+    """Steering, on the small-sample wording: seeds added to a run after its differences
+    are seen are optional stopping, which pre-registration exists to prevent. Five
+    approved seeds with two ties can't reach p <= 0.05; evidence that adds seeds 8 and 9,
+    each a large improvement, would. The judge compares only the approved seeds: evidence
+    whose seeds aren't exactly those fails it, and the gate with it, so no path counts a
+    seed added after approval; per-seed rows for unlisted seeds are never read."""
+    prereg = gates.parse_preregistration(LOSS + "[budget]\nmax_calls = 9\n")
+    assert list(prereg.seeds) == FIVE
+    tied = {"3": 0.6, "4": 0.6}
+    more = [*FIVE, 8, 9]
+    rows = {str(s): {"loss": tied.get(str(s), 0.1)} for s in more}
+    base = {str(s): {"loss": 0.6} for s in more}
+    rel = f"experiments/runs/{SHA}/evidence.json"
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    for listed, expected in ((more, "fail"), (FIVE, "inconclusive")):
+        (tmp_path / rel).write_text(
+            json.dumps(
+                {
+                    "code_sha": SHA,
+                    "seeds": listed,
+                    "metrics": {"per_seed": rows},
+                    "baseline": {"per_seed": base},
+                }
+            )
+        )
+        out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
+        assert out["judge"] == expected, (listed, out)
+        assert gates.overall(["pass", "pass", out["judge"]]) == expected
+    # The approved seeds alone, the extra rows unread: insufficient, never a pass.
+    assert "insufficient seeds" in out["judge_output"], out
+    (tmp_path / rel).write_text(
+        json.dumps(
+            {
+                "code_sha": SHA,
+                "seeds": more,
+                "metrics": {"per_seed": rows},
+                "baseline": {"per_seed": base},
+            }
+        )
+    )
+    out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
+    assert "aren't the pre-registered [3, 4, 5, 6, 7]" in out["judge_output"], out
+
+
 @pytest.mark.scenario("A pre-registration with too few seeds for its alpha")
 @pytest.mark.parametrize(
     ("alpha", "seeds", "ok"),

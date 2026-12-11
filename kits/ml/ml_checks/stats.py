@@ -246,10 +246,13 @@ def _insufficient(d: np.ndarray, alpha: float, seed: int = 0) -> str | None:
     return (
         f"insufficient seeds: {len(d)} seeds ({nonzero} non-zero differences) can't reach"
         f" p <= {alpha:g}, too small to test: the smallest p a sign-flip test can give is"
-        f" {floor:.4f} > alpha {alpha:g}, so p says nothing here. The test needs at least"
-        f" {_seeds_for(alpha)} non-zero differences (now {nonzero} of {len(d)}): run seeds"
-        " until that many differ, as a seed whose difference is zero, or too small to move"
-        " the test's sum, adds none; until then report the mean and interval"
+        f" {floor:.4f} > alpha {alpha:g}, so p says nothing here: the pre-registered seed list"
+        f" was too small for the test, at least {_seeds_for(alpha)} non-zero differences are"
+        f" needed and {nonzero} were seen in {len(d)} seeds (a seed whose difference is zero,"
+        " or too small to move the test's sum, adds none). The remedy is a new"
+        " pre-registration with a longer seed list, fixed before any run; seeds are never"
+        " added to a run after its differences are seen. Until then report the mean and"
+        " interval"
     )
 
 

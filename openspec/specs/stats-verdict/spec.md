@@ -25,7 +25,7 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 - **THEN** between 88% and 98% of the intervals contain the true mean
 
 ### Requirement: The verdict refuses what it can't judge
-`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the test can't reach alpha: too few non-zero differences (a zero difference can't make p smaller), naming the number needed, or an alpha below the smallest p the test can give (2⁻ⁿ exact up to 16 seeds, 1/20001 by Monte Carlo beyond), saying it cannot resolve that alpha. `verdict` SHALL report a status of `pass`, `fail` or `inconclusive`: insufficient seeds as the only reason SHALL be `inconclusive`, never `pass`, and any other reason SHALL be `fail`. The verdict SHALL keep the per-seed improvements, oriented by the direction, which is applied in one place. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
+`assert_significant_improvement` SHALL raise `CheckFailed` unless the mean improvement meets `min_improvement`, the interval's lower bound is above 0 and p ≤ alpha, and SHALL name each failed condition. It SHALL refuse before testing when the test can't reach alpha: too few non-zero differences (a zero difference can't make p smaller), naming the number needed and the number seen, saying the pre-registered seed list was too small, that the remedy is a new pre-registration with a longer seed list fixed before any run, and that seeds are never added to a run after its differences are seen, or an alpha below the smallest p the test can give (2⁻ⁿ exact up to 16 seeds, 1/20001 by Monte Carlo beyond), saying it cannot resolve that alpha. `verdict` SHALL report a status of `pass`, `fail` or `inconclusive`: insufficient seeds as the only reason SHALL be `inconclusive`, never `pass`, and any other reason SHALL be `fail`. The verdict SHALL keep the per-seed improvements, oriented by the direction, which is applied in one place. It SHALL fail on empty, non-finite or non-numeric input, and on seeds missing from either side. It SHALL refuse a metric whose direction (`higher_is_better`) isn't declared, and SHALL judge a lower-is-better metric on baseline minus candidate.
 
 #### Scenario: Too few seeds
 - **GIVEN** 3 seeds with a large, consistent improvement
@@ -35,7 +35,12 @@ The ML kit SHALL provide a one-sided paired sign-flip permutation test and a pai
 #### Scenario: Zero differences in the small-sample sentence
 - **GIVEN** 6 seeds, 2 of them with no difference
 - **WHEN** the verdict runs at alpha 0.05
-- **THEN** it says the test needs at least 5 non-zero differences, that there are 4 of 6 now, and that a seed whose difference is zero adds none, never "run at least 5 seeds"
+- **THEN** it says at least 5 non-zero differences are needed, that 4 were seen in 6 seeds, and that a seed whose difference is zero adds none, never "run at least 5 seeds"
+
+#### Scenario: The small-sample remedy is a new pre-registration
+- **GIVEN** 6 seeds, 2 of them with no difference
+- **WHEN** the verdict runs at alpha 0.05
+- **THEN** it says the pre-registered seed list was too small for the test, that the remedy is a new pre-registration with a longer seed list fixed before any run, and that seeds are never added to a run after its differences are seen, never "run seeds until" enough differ
 
 #### Scenario: Insufficient seeds are inconclusive
 - **GIVEN** 3 seeds with a large, consistent improvement, or 6 seeds of which 2 differences are zero

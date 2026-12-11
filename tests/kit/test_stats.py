@@ -211,10 +211,26 @@ def test_the_small_sample_sentence_counts_non_zero_differences_not_seeds() -> No
     non-zero differences there are now, and that a zero difference adds none."""
     v = verdict([0.3, 0.0, 0.25, 0.0, 0.2, 0.35], higher_is_better=True, min_improvement=0.1)
     said = next(r for r in v.reasons if "too small to test" in r)
-    assert "at least 5 non-zero differences" in said, said
-    assert "now 4 of 6" in said, said
+    assert "at least 5 non-zero differences are needed" in said, said
+    assert "4 were seen in 6 seeds" in said, said
     assert "a seed whose difference is zero" in said, said
     assert "Run at least 5 seeds" not in said, said
+
+
+@pytest.mark.scenario("The small-sample remedy is a new pre-registration")
+def test_the_small_sample_remedy_is_a_new_preregistration_never_added_seeds() -> None:
+    """Steering, on the item (4) wording: "run seeds until that many differ" describes
+    optional stopping, adding seeds after seeing the differences, which is what
+    pre-registration exists to prevent. The sentence says the pre-registered seed list
+    was too small, that the remedy is a new pre-registration with a longer seed list
+    fixed before any run, and that seeds are never added to a run once its differences
+    are seen."""
+    v = verdict([0.3, 0.0, 0.25, 0.0, 0.2, 0.35], higher_is_better=True, min_improvement=0.1)
+    said = next(r for r in v.reasons if "too small to test" in r)
+    assert "the pre-registered seed list was too small for the test" in said, said
+    assert "a new pre-registration with a longer seed list, fixed before any run" in said, said
+    assert "seeds are never added to a run after its differences are seen" in said, said
+    assert "run seeds until" not in said.lower(), said
 
 
 def test_verdict_at_three_seeds_says_n_is_too_small_to_test() -> None:
