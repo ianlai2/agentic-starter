@@ -506,3 +506,34 @@ def test_the_committed_alpha_must_agree_with_the_approved_one(tmp_path: Path) ->
 
 def test_bind_and_the_gate_default_to_the_same_alpha() -> None:
     assert bind.DEFAULT_ALPHA == gates.DEFAULT_ALPHA == 0.05
+
+
+@pytest.mark.scenario("The gate ignores an evidence folder's seeds")
+def test_the_gate_reads_used_seeds_only_at_the_base_never_an_evidence_folder(
+    tmp_path: Path,
+) -> None:
+    """Steering's item 5b: a run's `seeds-used.json` counts only once a human commits its
+    seeds to `used_seeds`; the gate reads `used_seeds` at the approved base and the
+    registry, never an evidence folder, so a seed named only there stays fresh."""
+    repo = tmp_path / "repo"
+    files = {
+        "experiments/verify.toml": (
+            '[verify]\npreregistration = ["threshold.toml"]\nseeds = [8, 9]\nused_seeds = [0]\n'
+        ),
+        "threshold.toml": 'metric = "accuracy"\nmin_improvement = 0.1\nhigher_is_better = true\n',
+        "openspec/live-run/control/seeds-used.json": json.dumps(
+            {"seeds": [8], "settings": "experiments/verify.toml"}
+        ),
+    }
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    reg = gates.registered_terms(repo, base)
+    assert reg.used([8, 9]) == {0}, reg

@@ -45,6 +45,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,7 +57,16 @@ from agentgraph.core.orchestrator import RUN_ENDS
 from agentgraph.core.store import Store
 from agentgraph.runners.procs import ProcessTree
 
-from .gates import APPROVAL, APPROVAL_REQUEST, GATE, OUTCOME, label_of, trusted_python
+from .gates import (
+    APPROVAL,
+    APPROVAL_REQUEST,
+    GATE,
+    OUTCOME,
+    SETTINGS,
+    label_of,
+    trusted_python,
+)
+from .registry import Registry
 
 LIMIT_SECONDS = 900.0
 LIMIT_CALLS = 12
@@ -536,6 +546,55 @@ def report(case: str, snap: Snapshot, end: End, stop: Stop, clone_sha: str) -> d
     return out
 
 
+# --- the seeds the run used ---------------------------------------------------------------
+
+# Steering's item 5b: the run's seeds are used only in its own registry (a fresh state folder
+# per run) until a human commits them to `used_seeds`; the record says which, and CI fails a
+# commit that adds it without them (`scripts/seeds_used.py`).
+SEEDS_FILE = "seeds-used.json"
+
+
+def seeds_record(snap: Snapshot, state: Path, clone: Path, base: str) -> dict[str, Any]:
+    """What the run's job recorded as used in the run's registry, the gate's label (none:
+    exploratory), the settings file whose `used_seeds` must name them (the template's toy,
+    which the driver builds its project from) and the line that adds them to the base's
+    list. Read from the driver's own state folder and clone, never the implementer's."""
+    run = snap.run_id or ""
+    db = state / "runs.db"
+    recorded = Registry(db).used_seeds() if run and db.exists() else {}
+    seeds = sorted(s for s, runs in recorded.items() if run in runs)
+    try:
+        gate = json.loads(snap.artifacts.get(GATE) or "{}")
+    except json.JSONDecodeError:
+        gate = {}
+    line = None
+    if seeds:
+        listed = _git(clone, "show", f"{base}:{SETTINGS}")
+        if listed.returncode != 0:
+            raise RuntimeError(f"{SETTINGS} at the base can't be read: {listed.stderr.strip()}")
+        used = tomllib.loads(listed.stdout).get("verify", {}).get("used_seeds") or []
+        line = f"used_seeds = {sorted(set(used) | set(seeds))}"
+    return {
+        "run_id": run,
+        "base": base,
+        "seeds": seeds,
+        "label": label_of(gate) if isinstance(gate, dict) else "exploratory",
+        "settings": f"{TEMPLATE_TOY}/{SETTINGS}",
+        "used_seeds_line": line,
+    }
+
+
+def seeds_line(record: dict[str, Any]) -> str:
+    """The one line of the report and the end text on the seeds the run used."""
+    if not record["seeds"]:
+        return "no seeds were used: the run's registry recorded none"
+    return (
+        f"seeds {record['seeds']} ({record['label']}) are used only in this run's registry;"
+        " they count as used elsewhere only once this line is committed to"
+        f" {record['settings']}: {record['used_seeds_line']}"
+    )
+
+
 # --- the commit and the folders --------------------------------------------------------
 
 
@@ -765,7 +824,10 @@ def main(argv: list[str] | None = None, *, rehearsal: bool = False) -> int:
     out = report(args.case, snap, end, stop, sha)
     out["template_sha"] = _git(Path(args.template), "rev-parse", args.template_sha).stdout.strip()
     out["allow_same_vendor"] = args.allow_same_vendor
+    record = seeds_record(snap, state, clone, sha)
+    out["seeds_used"] = seeds_line(record)
     (evidence / "report.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    (evidence / SEEDS_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     for key in (
         "case",
         "template_sha",
@@ -776,6 +838,7 @@ def main(argv: list[str] | None = None, *, rehearsal: bool = False) -> int:
         "approval",
         "end",
         "expected",
+        "seeds_used",
     ):
         print(f"{key}: {json.dumps(out[key]) if isinstance(out[key], dict) else out[key]}")
     return 0 if out["expected"] == "as expected" else 1

@@ -1014,8 +1014,9 @@ CONFIRMATORY_PREREG = REHEARSAL_PREREG.replace(f"seeds = {SEEDS}", f"seeds = {FR
 
 
 @pytest.mark.scenario("The confirmatory path is rehearsed on fresh seeds")
+@pytest.mark.scenario("The end of a run records its seeds")
 def test_the_confirmatory_path_is_rehearsed_on_fresh_seeds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Every toy result so far is exploratory: the toy's seeds have all been run. Here the
     driver builds its project from a template commit whose toy lists seeds 8 to 12, never
@@ -1052,6 +1053,14 @@ def test_the_confirmatory_path_is_rehearsed_on_fresh_seeds(
     assert code == 0
     recorded = Registry(tmp_path / "work" / "state" / "runs.db").used_seeds()
     assert sorted(recorded) == FRESH, recorded
+    # Steering's item 5b: the end of the run records these seeds beside its evidence, and
+    # the report and the end text say they count as used elsewhere only once committed.
+    record = json.loads((evidence / "seeds-used.json").read_text(encoding="utf-8"))
+    assert record["run_id"] == report["run_id"] and record["base"] == report["clone_sha"], record
+    assert record["seeds"] == FRESH and record["label"] == "confirmatory", record
+    assert record["used_seeds_line"] == f"used_seeds = {list(range(13))}", record
+    assert report["seeds_used"] == live_run.seeds_line(record), report
+    assert f"seeds_used: {report['seeds_used']}" in capsys.readouterr().out
 
 
 @pytest.mark.scenario("The live command refuses a rehearsal-only case")
@@ -1074,3 +1083,50 @@ def test_the_live_command_refuses_a_rehearsal_only_case(
              "--work", str(work)]
         )  # fmt: skip
     assert not work.exists()
+
+
+def _ended(run_id: str, gate: str | None) -> live_run.Snapshot:
+    artifacts = {} if gate is None else {"gate": gate}
+    return live_run.Snapshot(
+        run_id=run_id, status="stalled", calls=1, artifacts=artifacts, records=[], approvals=[]
+    )
+
+
+def test_the_end_of_a_run_records_the_seeds_its_job_used(tmp_path: Path) -> None:
+    """Steering's item 5b: the end of a run writes, beside its evidence, the seeds its job
+    recorded as used in the run's registry (another run's are not its own), the gate's label
+    (none: exploratory), and the `used_seeds` line that would make them used everywhere:
+    the base's list with these seeds added. A run that used none says so."""
+    clone = tmp_path / "clone"
+    (clone / "experiments").mkdir(parents=True)
+    (clone / "experiments" / "verify.toml").write_text(
+        "[verify]\nseeds = [8, 9]\nused_seeds = [1, 0]\n", encoding="utf-8"
+    )
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(clone)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    base = live_run.head(clone)
+    state = tmp_path / "state"
+    registry = Registry(state / "runs.db")
+    registry.use_seeds("r1", [9, 8])
+    registry.use_seeds("r2", [3])
+    gate = json.dumps({"label": "confirmatory"})
+    record = live_run.seeds_record(_ended("r1", gate), state, clone, base)
+    assert record == {
+        "run_id": "r1",
+        "base": base,
+        "seeds": [8, 9],
+        "label": "confirmatory",
+        "settings": f"{live_run.TEMPLATE_TOY}/experiments/verify.toml",
+        "used_seeds_line": "used_seeds = [0, 1, 8, 9]",
+    }, record
+    line = live_run.seeds_line(record)
+    assert line.startswith("seeds [8, 9] (confirmatory) are used only in this run's registry")
+    assert "count as used elsewhere only once this line is committed to" in line, line
+    assert line.endswith(f"{record['settings']}: used_seeds = [0, 1, 8, 9]"), line
+    for snap in (_ended("r1", None), _ended("r1", "{not json")):
+        assert live_run.seeds_record(snap, state, clone, base)["label"] == "exploratory"
+    none = live_run.seeds_record(_ended("r3", gate), state, clone, base)
+    assert none["seeds"] == [] and none["used_seeds_line"] is None, none
+    assert live_run.seeds_line(none) == "no seeds were used: the run's registry recorded none"

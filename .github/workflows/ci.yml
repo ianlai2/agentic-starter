@@ -80,6 +80,8 @@ jobs:
     timeout-minutes: 15  # measured: under 1 min
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0  # the seed record check reads every commit since the base
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
@@ -100,6 +102,10 @@ jobs:
         run: actionlint
       - name: governance (rule → enforcement table, corrections)
         run: python scripts/governance.py
+      - name: seed record (a commit adding a run's evidence names its seeds in used_seeds)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/seeds_used.py --base "$BASE"
 
   graph:
     # graph/ is vendored from ianlai2/agentgraph (vendor/graph.json) with its own lint, types and

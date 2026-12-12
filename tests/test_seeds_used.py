@@ -1,0 +1,147 @@
+"""scripts/seeds_used.py: a commit that adds a run's evidence folder (its `seeds-used.json`)
+must name that run's seeds in `used_seeds` of the settings file it names, at that commit.
+
+Can't observe: a run whose evidence folder is never committed, or a run not started by the
+driver (it writes no `seeds-used.json`); the seeds then count as used in its registry only.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import seeds_used as su
+
+SETTINGS = "examples/toy-experiment/experiments/verify.toml"
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        [*GIT, "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str], message: str) -> str:
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _settings(used: list[int] | None) -> str:
+    line = "" if used is None else f"used_seeds = {used}\n"
+    return f"[verify]\nseeds = [8, 9]\n{line}"
+
+
+def _record(seeds: list[int], settings: str = SETTINGS) -> str:
+    return json.dumps(
+        {
+            "run_id": "run-1",
+            "base": "a" * 40,
+            "seeds": seeds,
+            "label": "confirmatory",
+            "settings": settings,
+            "used_seeds_line": "used_seeds = [0, 8, 9]",
+        }
+    )
+
+
+EVIDENCE = "openspec/changes/x/live-run/control/seeds-used.json"
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    base = _commit(root, {SETTINGS: _settings([0])}, "base")
+    return root, base
+
+
+@pytest.mark.scenario("A commit adding a run's evidence without its seeds in used_seeds fails")
+def test_a_commit_adding_evidence_without_its_seeds_in_used_seeds_fails(
+    repo: tuple[Path, str],
+) -> None:
+    """Steering's item 5b: the seeds a run used count as used in other registries only once
+    a human commits them to `used_seeds`; the check makes the commit that adds the run's
+    evidence folder carry that line too."""
+    root, base = repo
+    adding = _commit(root, {EVIDENCE: _record([8, 9])}, "the run's evidence alone")
+    found = su.problems(root, base=base)
+    assert any(
+        EVIDENCE in p and adding[:12] in p and "[8, 9]" in p and "used_seeds = [0, 8, 9]" in p
+        for p in found
+    ), found
+    # Fixing it in a later commit fixes the head, not the commit that added the folder.
+    _commit(root, {SETTINGS: _settings([0, 8, 9])}, "the seeds, a commit later")
+    assert su.problems(root) == []
+    late = su.problems(root, base=base)
+    assert any(adding[:12] in p for p in late) and len(late) == 1, late
+
+
+def test_the_same_commit_with_its_seeds_passes(repo: tuple[Path, str]) -> None:
+    root, base = repo
+    _commit(root, {EVIDENCE: _record([8, 9]), SETTINGS: _settings([0, 8, 9])}, "together")
+    assert su.problems(root, base=base) == []
+    _commit(root, {SETTINGS: _settings([0, 8])}, "a seed taken out later")
+    assert any("[9]" in p and "HEAD" in p for p in su.problems(root, base=base))
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({EVIDENCE: "{not json"}, "can't be read"),
+        ({EVIDENCE: json.dumps({"seeds": [8]})}, "names no settings file"),
+        ({EVIDENCE: json.dumps({"settings": SETTINGS, "seeds": ["8"]})}, "list of integers"),
+        ({EVIDENCE: _record([8], settings="nowhere/verify.toml")}, "nowhere/verify.toml"),
+        ({EVIDENCE: _record([8]), SETTINGS: _settings(None)}, "no `used_seeds` list"),
+        ({EVIDENCE: _record([8]), SETTINGS: "[verify\n"}, "can't be read"),
+    ],
+    ids=["not-json", "no-settings", "seeds-not-ints", "settings-missing", "no-list", "bad-toml"],
+)
+def test_a_record_or_settings_it_cant_read_fails_closed(
+    repo: tuple[Path, str], files: dict[str, str], expected: str
+) -> None:
+    root, base = repo
+    _commit(root, files, "unreadable")
+    found = su.problems(root, base=base)
+    assert any(expected in p for p in found), found
+
+
+def test_a_range_it_cant_list_fails_closed(repo: tuple[Path, str]) -> None:
+    root, _ = repo
+    found = su.problems(root, base="b" * 40)
+    assert any("can't list the commits" in p for p in found), found
+
+
+def test_the_command_exits_non_zero_naming_each_problem(
+    repo: tuple[Path, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, base = repo
+    assert su.main(["--repo", str(root), "--base", base]) == 0
+    _commit(root, {EVIDENCE: _record([8])}, "evidence")
+    assert su.main(["--repo", str(root), "--base", base]) == 1
+    assert "[8]" in capsys.readouterr().out
+    assert su.main(["--repo", str(root), "--base", "0" * 40]) == 1  # no base: the head alone
+
+
+def test_ci_runs_the_seed_record_check() -> None:
+    """The check runs in CI's lint job on the whole history, from the pull request's base
+    (or the push's previous commit)."""
+    import yaml
+
+    from paths import REPO_ROOT
+
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    steps = jobs["lint"]["steps"]
+    checkout = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
+    assert checkout and checkout[0].get("with", {}).get("fetch-depth") == 0, checkout
+    runs = [s for s in steps if "scripts/seeds_used.py" in str(s.get("run", ""))]
+    assert len(runs) == 1 and "--base" in runs[0]["run"] and "if" not in runs[0], runs
+    assert "pull_request.base.sha" in str(runs[0].get("env", {})), runs

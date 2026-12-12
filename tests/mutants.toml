@@ -1349,3 +1349,24 @@ file = "tests/test_tooling.py"
 find = "            if around := sorted(k for k in env if k in AROUND_THE_LIST):\n"
 replace = "            if around := sorted(k for k in env if k in AROUND_THE_LIST[1:]):\n"
 test = "tests/test_tooling.py::test_each_shard_and_limit_rule_fails_on_its_mutant[addopts-in-the-env]"
+
+[[mutant]]
+name = "the seed record check reads only the head, so a later fix excuses the commit that added the evidence (steering's item 5b)"
+file = "scripts/seeds_used.py"
+find = "        for commit in listed.stdout.split():\n"
+replace = "        for commit in listed.stdout.split()[-1:]:\n"
+test = "tests/test_seeds_used.py::test_a_commit_adding_evidence_without_its_seeds_in_used_seeds_fails"
+
+[[mutant]]
+name = "the seed record check passes a record it can't read (steering's item 5b)"
+file = "scripts/seeds_used.py"
+find = '''        return [f"{where} can't be read as a JSON object: the driver writes it, don't edit it"]'''
+replace = "        return []"
+test = "tests/test_seeds_used.py::test_a_record_or_settings_it_cant_read_fails_closed"
+
+[[mutant]]
+name = "the end of a run records every run's seeds as its own (steering's item 5b)"
+file = "experiment_graph/live_run.py"
+find = "    seeds = sorted(s for s, runs in recorded.items() if run in runs)"
+replace = "    seeds = sorted(recorded)"
+test = "tests/graph/test_live_run.py::test_the_end_of_a_run_records_the_seeds_its_job_used"
