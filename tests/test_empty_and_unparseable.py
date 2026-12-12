@@ -92,6 +92,7 @@ def parsers() -> list[str]:
 
 
 CLI = "the command-line entry point; every step it runs has its own cases here"
+_REPO = Path(__file__).resolve().parents[1]
 NOTHING_IS_FINE = "nothing to report is the right answer when there is nothing yet"
 NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("shapecheck", "empty"): "a zero-length axis is a valid shape; the dims must still agree",
@@ -561,6 +562,14 @@ CASES: dict[str, dict[str, Case]] = {
     "public_text.check_diff": {
         "empty": reports(lambda t: public_text.check_diff("")),
         "unparseable": reports(lambda t: public_text.check_diff("no header here\n+plain line\n")),
+    },
+    "governance.cited_commit_problems": {
+        # A body that cites nothing is judged against a head too: one that names no commit
+        # of the checkout is reported, never read as nothing to check.
+        "empty": reports(lambda t: governance.cited_commit_problems("", _REPO, "")),
+        "unparseable": reports(
+            lambda t: governance.cited_commit_problems("no ids here", _REPO, "not a commit")
+        ),
     },
     "governance.check_banned": {
         "empty": reports(lambda t: governance.check_banned(_banned(t, ""))),

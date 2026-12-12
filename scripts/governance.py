@@ -736,7 +736,12 @@ def cited_commit_problems(body: str, repo: Path, head: str) -> list[str]:
     """Each commit id the body names that is neither a commit reachable from `head` in
     `repo` nor another object there (a tree), unless its line says it is not reachable
     from the head or not a commit of this repository. An id the checkout doesn't hold is
-    judged as not reachable: CI never fetches a commit on no branch."""
+    judged as not reachable: CI never fetches a commit on no branch. A head that names no
+    commit of `repo` is reported, whatever the body cites: nothing can be judged against it."""
+    if not head.strip() or not _git_ok(
+        repo, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}"
+    ):
+        return [f"the head {head!r} is not a commit of this checkout: pass the PR's head SHA"]
     problems = []
     for line in body.splitlines():
         if any(words in line for words in NOT_THE_HEADS):

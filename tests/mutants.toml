@@ -1713,3 +1713,10 @@ file = "scripts/governance.py"
 find = "    path = root / banned\n    if not path.is_file():\n"
 replace = "    banned = BANNED\n    path = root / banned\n    if not path.is_file():\n"
 test = "tests/test_governance.py::test_the_templates_banned_pattern_log_names_only_tests_that_exist"
+
+[[mutant]]
+name = "a head that names no commit lets a body that cites nothing pass (evidence-commits)"
+file = "scripts/governance.py"
+find = "    if not head.strip() or not _git_ok(\n"
+replace = "    if False and _git_ok(\n"
+test = "tests/test_empty_and_unparseable.py::test_fails_on_empty_and_unparseable_input[governance.cited_commit_problems:empty]"
