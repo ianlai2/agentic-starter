@@ -168,6 +168,11 @@ PYTEST_ALLOWED = {
 }
 
 
+# pytest reads arguments and plugins from these too, so a step or job that sets one passes
+# them around the allow-list.
+AROUND_THE_LIST = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+
+
 def unlisted(args: list[str]) -> list[str]:
     """The arguments in `args` (pytest's, after the program) that no PYTEST_ALLOWED form
     matches whole."""
@@ -245,6 +250,13 @@ def shard_gaps(
         runs_on = job.get("runs-on")
         oses = matrix.get("os") if runs_on == "${{ matrix.os }}" else [runs_on]
         for argv, env in _pytest_steps(job):
+            if around := sorted(k for k in env if k in AROUND_THE_LIST):
+                gaps.append(
+                    f"job {name}: its pytest step sets {', '.join(around)}, which passes pytest"
+                    " arguments around the allow-list; put them on the pytest line, where"
+                    " PYTEST_ALLOWED reads them"
+                )
+                continue
             raw = str(env.get("TEST_SHARD", ""))
             shards: Any = (
                 matrix.get("shard") if raw == SHARD_FROM_MATRIX
@@ -483,6 +495,11 @@ SHARDS_BROKEN = {
         "        run: pytest -rs --durations=30  # ",
         "        run: pytest -rs --durations=30 -p myplugin  # ",
         "job test: its pytest step passes -p myplugin, which the allow-list doesn't name",
+    ),
+    "addopts-in-the-env": (
+        '          FAIL_ON_SKIP: "1"\n',
+        '          FAIL_ON_SKIP: "1"\n          PYTEST_ADDOPTS: -x\n',
+        "job test: its pytest step sets PYTEST_ADDOPTS",
     ),
     "the-test-limit-under-twice-its-time": (
         "    timeout-minutes: 55\n",

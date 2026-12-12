@@ -1342,3 +1342,10 @@ file = "tests/shards.py"
 find = "float(m.group(2) or m.group(1))"
 replace = "float(m.group(1))"
 test = "tests/test_tooling.py::test_the_measured_times_come_from_a_runs_log"
+
+[[mutant]]
+name = "a pytest step's PYTEST_ADDOPTS passes arguments around the allow-list (row 3)"
+file = "tests/test_tooling.py"
+find = "            if around := sorted(k for k in env if k in AROUND_THE_LIST):\n"
+replace = "            if around := sorted(k for k in env if k in AROUND_THE_LIST[1:]):\n"
+test = "tests/test_tooling.py::test_each_shard_and_limit_rule_fails_on_its_mutant[addopts-in-the-env]"
