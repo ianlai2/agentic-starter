@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -54,12 +55,16 @@ def test_table_tests_exist(tmp_path: Path) -> None:
 
 
 GHOSTS = (
+    "import sys\n\n"
     'GHOST = """\ndef test_in_a_string():\n    pass\n"""\n\n\n'
     "def helper() -> None:\n    def test_nested() -> None:\n        pass\n\n\n"
     "class Helpers:\n    def test_in_a_class_pytest_skips(self) -> None:\n        pass\n\n\n"
     "class TestCase:\n    def test_method(self) -> None:\n        pass\n\n\n"
     "def test_real() -> None:\n    pass\n\n\n"
-    'if sys.platform != "win32":\n\n    def test_on_one_system() -> None:\n        pass\n'
+    'if sys.platform != "no-such-system":\n\n'
+    "    def test_on_every_system() -> None:\n        pass\n\n\n"
+    "if False:\n\n    def test_under_if_false() -> None:\n        pass\n\n\n"
+    "def test_deleted_at_import() -> None:\n    pass\n\n\ndel test_deleted_at_import\n"
 )
 
 
@@ -68,17 +73,22 @@ GHOSTS = (
     [
         ("tests/test_x.py::test_real", True),
         ("tests/test_x.py::TestCase::test_method", True),
-        ("tests/test_x.py::test_on_one_system", True),
+        ("tests/test_x.py::test_on_every_system", True),
+        ("tests/test_x.py::test_under_if_false", False),
+        ("tests/test_x.py::test_deleted_at_import", False),
+        ("tests/test_off.py::test_switched_off", False),
         ("tests/test_x.py::test_in_a_string", False),
         ("tests/test_x.py::test_nested", False),
         ("tests/test_x.py::test_in_a_class_pytest_skips", False),
         ("tests/test_x.py::Helpers::test_in_a_class_pytest_skips", False),
         ("tests/helpers.py::test_in_a_file_pytest_skips", False),
     ],
-    ids=["a-test", "a-method", "under-an-if", "in-a-string", "nested", "a-class-method-by-its-name",
+    ids=["a-test", "a-method", "under-an-if", "under-if-false", "deleted-at-import",
+         "dunder-test-false", "in-a-string", "nested", "a-class-method-by-its-name",
          "a-class-pytest-skips", "a-file-pytest-skips"],
 )  # fmt: skip
 @pytest.mark.scenario("A test named only in a string is no test")
+@pytest.mark.scenario("A test pytest never reaches is no test")
 def test_a_named_test_counts_only_when_pytest_would_collect_it(
     tmp_path: Path, test_id: str, found: bool
 ) -> None:
@@ -86,21 +96,63 @@ def test_a_named_test_counts_only_when_pytest_would_collect_it(
     text search for `def <name>(`, so a file holding the name only in a string satisfied
     it. A named test must be one pytest collects: a top-level `test*` function, or a
     `test*` method of a `Test*` class, in a `test_*.py` or `*_test.py` file, read from
-    the parsed definitions. The AGENTS table and the banned entries share this check."""
+    the parsed definitions. The AGENTS table and the banned entries share this check.
+    Codex, row 1 of the review of 995264c..77fb5b5: a parsed file can't say what pytest
+    runs (a test under `if False:`, deleted at import, or in a module whose `__test__` is
+    false was counted), so the set of tests is pytest's own collection."""
     root = _repo(tmp_path, GOOD_ROW)
     (root / "tests" / "test_x.py").write_text(GHOSTS, encoding="utf-8")
+    (root / "tests" / "test_off.py").write_text(
+        "__test__ = False\n\n\ndef test_switched_off() -> None:\n    pass\n", encoding="utf-8"
+    )
     (root / "tests" / "helpers.py").write_text(
         "def test_in_a_file_pytest_skips() -> None:\n    pass\n", encoding="utf-8"
     )
     assert (g._missing_test(root, test_id) is None) is found, g._missing_test(root, test_id)
 
 
+def test_a_test_one_system_never_collects_is_excused_only_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test defined for some systems only (`ONE_SYSTEM` names the system that never
+    collects it, as Windows never collects the SIGTERM test) is excused on that system
+    alone; everywhere else pytest must collect it, which CI's Linux lint job checks."""
+    root = _repo(tmp_path, GOOD_ROW)
+    (root / "tests" / "test_x.py").write_text(
+        'import sys\n\nif sys.platform == "no-such-system":\n\n'
+        "    def test_elsewhere() -> None:\n        pass\n",
+        encoding="utf-8",
+    )
+    test_id = "tests/test_x.py::test_elsewhere"
+    assert g._missing_test(root, test_id) is not None
+    monkeypatch.setattr(g, "ONE_SYSTEM", {test_id: sys.platform})
+    assert g._missing_test(root, test_id) is None
+    monkeypatch.setattr(g, "ONE_SYSTEM", {test_id: "no-such-system"})
+    assert g._missing_test(root, test_id) is not None
+
+
+def test_each_test_excused_on_one_system_is_collected_on_this_one() -> None:
+    """Every `ONE_SYSTEM` entry names a real test: on a system other than the one that never
+    collects it, pytest collects it."""
+    assert g.ONE_SYSTEM, "no test is excused on one system: the list is out of date"
+    for test_id, system in g.ONE_SYSTEM.items():
+        if sys.platform != system:
+            assert g._missing_test(REPO_ROOT, test_id) is None, test_id
+            assert g.collected(REPO_ROOT).tests[test_id] == (), (
+                f"{test_id} marks a scenario, which on {system} would name no test"
+            )
+
+
 def test_a_scenario_marker_in_a_string_names_no_test(tmp_path: Path) -> None:
     """Row 7's sweep: a scenario names its test only by a marker on a test pytest
-    collects, never by the marker's text in a string or on a helper."""
+    collects, never by the marker's text in a string, on a helper, or on a test under
+    `if False:` (row 1 of 995264c..77fb5b5)."""
     body = (
         f'TEXT = """\n{MARKED}"""\n\n\n'
-        '@pytest.mark.scenario("Evidence at a later commit")\ndef helper() -> None:\n    pass\n'
+        '@pytest.mark.scenario("Evidence at a later commit")\ndef helper() -> None:\n    pass\n\n\n'
+        "if False:\n\n"
+        '    @pytest.mark.scenario("Evidence at a later commit")\n'
+        "    def test_never_collected() -> None:\n        pass\n"
     )
     problems = g.check_scenarios(_spec_repo(tmp_path, body))
     assert len(problems) == 1 and "Evidence at a later commit" in problems[0], problems
@@ -151,7 +203,9 @@ def _spec_repo(tmp_path: Path, test_body: str, tasks: str = "- [x] 1.1 done\n") 
     (change / "specs" / "cap" / "spec.md").write_text(SPEC, encoding="utf-8")
     (change / "tasks.md").write_text(tasks, encoding="utf-8")
     (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_y.py").write_text(test_body, encoding="utf-8")
+    (tmp_path / "tests" / "test_y.py").write_text(
+        f"import pytest\n\n\n{test_body}", encoding="utf-8"
+    )
     return tmp_path
 
 

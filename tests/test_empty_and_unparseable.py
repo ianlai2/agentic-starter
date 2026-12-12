@@ -229,7 +229,7 @@ def reports(run: Callable[[Path], Any]) -> Case:
 
 
 def _named_test(tmp: Path, text: str) -> list[str]:
-    """A test file holding `text`, asked for its test `test_x` (`governance.test_defs` read
+    """A test file holding `text`, asked for its test `test_x` (`governance.collected` read
     through the one check that uses it): an empty or unparseable file names no test."""
     (tmp / "tests").mkdir(exist_ok=True)
     (tmp / "tests" / "test_e.py").write_text(text, encoding="utf-8")
@@ -547,7 +547,7 @@ CASES: dict[str, dict[str, Case]] = {
         "empty": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("")),
         "unparseable": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("—")),
     },
-    "governance.test_defs": {
+    "governance.collected": {
         "empty": reports(lambda t: _named_test(t, "")),
         "unparseable": reports(lambda t: _named_test(t, "def test_x(:\n")),
     },

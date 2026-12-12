@@ -1487,7 +1487,8 @@ def confirmation_problems(text: str, root: Path) -> list[str]:
     """What's wrong with a notes file's `## Confirmations by test id` table: a correction
     (a `- [class]` line under `## Corrections`) with no row, a row for a line that is no
     correction, a row that names no test and doesn't say "none", or a test that doesn't
-    exist (none pytest collects by that name: `governance.test_defs`, codex row 7). It
+    exist (none pytest collects by that name: `governance._missing_test`, codex row 7 of
+    bbf9dc2..995264c and row 1 of 995264c..77fb5b5). It
     can't see whether a named test holds the fix: that was read, and the row says so."""
     lines = text.split("\n")
     if "## Corrections" not in lines:
@@ -1514,7 +1515,7 @@ def confirmation_problems(text: str, root: Path) -> list[str]:
         if not ids and cells[2] != "none":
             problems.append(f"line {line}: names no test and doesn't say none")
         for file, name in ids:
-            if name not in (governance.test_defs(root / file) or {}):
+            if governance._missing_test(root, f"{file}::{name}"):
                 problems.append(f"line {line}: {file}::{name} doesn't exist")
     problems += [f"line {n}: a correction with no row" for n in sorted(wanted - seen)]
     return problems

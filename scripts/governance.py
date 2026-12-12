@@ -18,10 +18,14 @@ Usage: ``python scripts/governance.py [repo-root]`` or
 from __future__ import annotations
 
 import ast
+import hashlib
 import itertools
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +37,6 @@ TABLE_HEADING = "## Rule → enforcement"
 CODE = re.compile(r"`([^`]+)`")
 SCENARIO = re.compile(r"^#{2,6}\s*Scenario:\s*(.+?)\s*$", re.M)
 # pytest's default `python_files`: the files it collects tests from.
-TEST_FILE = re.compile(r"^(?:test_.*|.*_test)\.py$")
 CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
@@ -184,51 +187,136 @@ def check_table(root: Path) -> list[str]:
     return problems
 
 
-Def = ast.FunctionDef | ast.AsyncFunctionDef
+# A test pytest never collects on one system by design, with that system's `sys.platform`:
+# `_missing_test` excuses it there alone. Elsewhere it must be collected, which a test holds.
+ONE_SYSTEM = {
+    # Windows has no catchable SIGTERM; the test is defined under `sys.platform != "win32"`.
+    "tests/kit/test_verify.py::test_sigterm_kills_the_running_command": "win32",
+}
+# Run in a child Python with the repository as its working folder: pytest's own collection
+# of `tests`, and for each test (by `path::name`, or `path::Class::name`, parameters dropped)
+# the names its `scenario` markers give, and each file pytest failed to collect, with why.
+COLLECT = """
+import json, sys
+import pytest
+
+out, root = sys.argv[1], sys.argv[2]
+tests, errors = {}, {}
 
 
-def test_defs(path: Path) -> dict[str, Def] | None:
-    """The tests pytest collects from `path` by its default rules, read from the parsed
-    definitions (codex, row 7 of the review of bbf9dc2..995264c: never a text search, which
-    a name in a string satisfies): `name` for a top-level `test*` function, `Class::name`
-    for a `test*` method of a top-level `Test*` class with no `__init__` (top level counts
-    either branch of a module-level `if`, as for a test one system runs). None when `path`
-    is no file pytest collects tests from (`test_*.py`, `*_test.py`) or doesn't parse.
-    Can't see: a test made at import time (assigned, imported or generated)."""
-    if not TEST_FILE.match(path.name) or not path.is_file():
-        return None
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (SyntaxError, ValueError):
-        return None
-    found: dict[str, Def] = {}
-    body = list(tree.body)
-    while any(isinstance(n, ast.If) for n in body):  # a test pytest collects on some system
-        body = [m for n in body for m in ([*n.body, *n.orelse] if isinstance(n, ast.If) else [n])]
-    for node in body:
-        if isinstance(node, Def) and node.name.startswith("test"):
-            found[node.name] = node
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            methods = [m for m in node.body if isinstance(m, Def)]
-            if any(m.name == "__init__" for m in methods):
-                continue  # pytest skips a test class with an __init__
-            found |= {f"{node.name}::{m.name}": m for m in methods if m.name.startswith("test")}
+class Seen:
+    def pytest_collectreport(self, report):
+        if report.failed:
+            lines = str(report.longrepr).strip().splitlines() or ["(no message)"]
+            errors[report.nodeid.partition("::")[0]] = lines[-1][:300]
+
+    def pytest_collection_finish(self, session):
+        for item in session.items:
+            base = item.nodeid[: len(item.nodeid) - len(item.name)]
+            marks = tests.setdefault(base + getattr(item, "originalname", item.name), [])
+            for mark in item.iter_markers("scenario"):
+                if len(mark.args) == 1 and isinstance(mark.args[0], str):
+                    marks.append(mark.args[0])
+
+
+code = pytest.main(
+    ["--collect-only", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors",
+     "--rootdir", root, "tests"],
+    plugins=[Seen()],
+)
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"code": int(code), "tests": tests, "errors": errors}, f)
+"""
+# What decides collection besides the tests: the files pytest reads its settings from.
+COLLECT_CONFIG = ("pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "conftest.py")
+
+
+@dataclass(frozen=True)
+class Collection:
+    """What pytest collects under a repository's `tests`: each test with its scenario names,
+    each file it failed to collect with why, or the problem that kept it from listing any."""
+
+    tests: dict[str, tuple[str, ...]]
+    errors: dict[str, str]
+    problem: str | None = None
+
+
+_COLLECTED: dict[tuple[str, str], Collection] = {}
+
+
+def _collection_key(root: Path) -> tuple[str, str]:
+    digest = hashlib.sha256()
+    files = [root / name for name in COLLECT_CONFIG]
+    files += sorted(p for p in (root / "tests").rglob("*") if "__pycache__" not in p.parts)
+    for path in files:
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return str(root.resolve()), digest.hexdigest()
+
+
+def collected(root: Path) -> Collection:
+    """The tests pytest collects from `root`'s `tests` (codex, row 1 of the review of
+    995264c..77fb5b5): pytest's own answer, run in a child Python, so a test under
+    `if False:`, deleted at import, in a module whose `__test__` is false, or made at import
+    time is counted as pytest counts it, which no reading of the source can. The answer is
+    kept per repository and the content of its `tests` and settings files. Can't see: a test
+    pytest collects only on another system (`ONE_SYSTEM` names those), or a change outside
+    those files that alters collection within one process."""
+    key = _collection_key(root)
+    if key in _COLLECTED:
+        return _COLLECTED[key]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("TEST_SHARD", "PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+    }
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "collected.json"
+        try:
+            res = subprocess.run(
+                [sys.executable, "-c", COLLECT, str(out), str(root)],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+            )
+        except subprocess.TimeoutExpired:
+            return Collection({}, {}, "pytest's collection ran past 600 s")
+        try:
+            data = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tail = (res.stdout + res.stderr).strip().splitlines()[-3:]
+            return Collection({}, {}, f"pytest's collection gave no answer: {' / '.join(tail)}")
+    found = Collection({k: tuple(v) for k, v in data["tests"].items()}, dict(data["errors"]), None)
+    _COLLECTED[key] = found
     return found
 
 
 def _missing_test(root: Path, test_id: str) -> str | None:
     """Why `path::test_name` names no test under `root`, or None when it does: the one
-    check the AGENTS table and `experiments/banned.toml` share (`test_defs`)."""
+    check the AGENTS table, `experiments/banned.toml` and the confirmations by test id share
+    (`collected`, pytest's own collection; `ONE_SYSTEM` excuses a test on the one system
+    that never collects it)."""
     file, _, name = test_id.partition("::")
     test_file = root / file
     if not name:
         return f"`{test_id}` names a file but no test; write it as `path::test_name`"
     if not test_file.is_file():
         return f"`{test_id}`: {file} does not exist"
-    defs = test_defs(test_file)
-    if defs is None:
-        return f"`{test_id}`: pytest collects no tests from {file}"
-    if name not in defs:
+    if ONE_SYSTEM.get(test_id) == sys.platform:
+        return None
+    found = collected(root)
+    if found.problem:
+        return f"`{test_id}`: can't list the tests pytest collects ({found.problem})"
+    if file in found.errors:
+        return f"`{test_id}`: pytest can't collect {file}: {found.errors[file]}"
+    if test_id not in found.tests:
+        if not any(t.startswith(f"{file}::") for t in found.tests):
+            return f"`{test_id}`: pytest collects no tests from {file}"
         return f"`{test_id}`: no test pytest collects is named {name}"
     return None
 
@@ -346,28 +434,17 @@ def _spec_files(root: Path, include_unfinished: bool) -> list[Path]:
     return files
 
 
-def _scenario_marks(node: Def) -> set[str]:
-    """The names in a test's `@pytest.mark.scenario("<name>")` decorators."""
-    names = set()
-    for d in node.decorator_list:
-        if (
-            isinstance(d, ast.Call)
-            and ast.unparse(d.func) == "pytest.mark.scenario"
-            and len(d.args) == 1
-            and isinstance(d.args[0], ast.Constant)
-            and isinstance(d.args[0].value, str)
-        ):
-            names.add(d.args[0].value)
-    return names
-
-
-def _markers(root: Path) -> set[str]:
-    """Each scenario a test pytest collects is marked with (`test_defs`), and each one a CI
-    step's `# scenario:` comment names."""
-    found: set[str] = set()
-    for path in sorted((root / "tests").glob("**/*.py")):
-        for node in (test_defs(path) or {}).values():
-            found |= _scenario_marks(node)
+def _markers(root: Path) -> set[str] | str:
+    """Each scenario a test pytest collects is marked with (`collected`), and each one a CI
+    step's `# scenario:` comment names; or why the tests can't be listed."""
+    collection = collected(root)
+    if collection.problem:
+        return f"can't list the tests pytest collects: {collection.problem}"
+    if collection.errors:
+        return "pytest can't collect " + "; ".join(
+            f"{f}: {e}" for f, e in collection.errors.items()
+        )
+    found = {name for marks in collection.tests.values() for name in marks}
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         found |= set(CI_MARKER.findall(path.read_text(encoding="utf-8")))
     return found
@@ -384,6 +461,8 @@ def check_scenarios(root: Path, *, include_unfinished: bool = False) -> list[str
         for name in SCENARIO.findall(path.read_text(encoding="utf-8"))
     }
     markers = _markers(root)
+    if isinstance(markers, str):
+        return [f"{markers}: fix that, then the scenarios can be checked"]
     problems = [
         f"scenario '{name}' ({path.relative_to(root).as_posix()}) names no test: mark the test "
         f'that checks it with @pytest.mark.scenario("{name}"), or add '

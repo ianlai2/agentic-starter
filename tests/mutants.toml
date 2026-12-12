@@ -1540,23 +1540,30 @@ test = "tests/graph/test_reflect.py::test_runs_the_driver_ended_are_reflected_on
 [[mutant]]
 name = "an enforcing test is found by a text search again (codex, row 7 of the review of bbf9dc2..995264c)"
 file = "scripts/governance.py"
-find = '    if name not in defs:'
+find = '    if test_id not in found.tests:'
 replace = '    if not re.search(rf"^\s*(?:async\s+)?def {re.escape(name)}\(", test_file.read_text(encoding="utf-8"), re.M):'
 test = "tests/test_governance.py::test_a_named_test_counts_only_when_pytest_would_collect_it"
 
 [[mutant]]
 name = "a scenario marker on any definition names a test (codex, row 7's sweep)"
 file = "scripts/governance.py"
-find = '        for node in (test_defs(path) or {}).values():'
-replace = '        for node in [n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, Def)]:'
+find = '    found = {name for marks in collection.tests.values() for name in marks}'
+replace = "    found = {m for p in (root / \"tests\").rglob(\"*.py\") for m in re.findall(r'scenario[(]\"([^\"]+)\"[)]', p.read_text(encoding=\"utf-8\"))}"
 test = "tests/test_governance.py::test_a_scenario_marker_in_a_string_names_no_test"
 
 [[mutant]]
 name = "a confirmation's test is found by a text search again (codex, row 7's sweep)"
 file = "tests/test_tooling.py"
-find = '            if name not in (governance.test_defs(root / file) or {}):'
+find = '            if governance._missing_test(root, f"{file}::{name}"):'
 replace = '            if f"def {name}(" not in (root / file).read_text(encoding="utf-8"):'
 test = "tests/test_tooling.py::test_the_confirmation_check_catches_a_gone_test_and_a_missing_row"
+
+[[mutant]]
+name = "a test one system never collects is excused on every system (codex, row 1 of the review of 995264c..77fb5b5)"
+file = "scripts/governance.py"
+find = '    if ONE_SYSTEM.get(test_id) == sys.platform:'
+replace = '    if test_id in ONE_SYSTEM:'
+test = "tests/test_governance.py::test_a_test_one_system_never_collects_is_excused_only_there"
 
 [[mutant]]
 name = "every graph test goes to the first graph shard (steering's item 2, 2026-12-12)"

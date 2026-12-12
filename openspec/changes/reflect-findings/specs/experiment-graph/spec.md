@@ -47,7 +47,7 @@ Before each proposer call the brief SHALL show, under "What went wrong in earlie
 - **THEN** both mark that class as seen in 2 runs, and the proposal lists the fix order
 
 ### Requirement: A banned entry names what enforces it
-`experiments/banned.toml` SHALL hold entries with an id, a one-line pattern, the gate or test that enforces it and the run where it was first seen; `scripts/governance.py` SHALL fail an entry missing any of them, one whose enforcing test or gate doesn't exist (a test is one pytest collects, read from its file's parsed definitions, never a name a text search finds), and a file it can't parse. The brief SHALL list the entries read at the base, and only a human commits them.
+`experiments/banned.toml` SHALL hold entries with an id, a one-line pattern, the gate or test that enforces it and the run where it was first seen; `scripts/governance.py` SHALL fail an entry missing any of them, one whose enforcing test or gate doesn't exist (a test is one pytest's own collection lists, never a name a text search finds or a definition pytest never reaches; a test one system never collects by design is excused on that system alone), and a file it can't parse. The brief SHALL list the entries read at the base, and only a human commits them.
 
 #### Scenario: A banned entry naming a test that doesn't exist fails the lint
 - **GIVEN** an entry whose `enforced_by` names a test that doesn't exist
@@ -56,6 +56,11 @@ Before each proposer call the brief SHALL show, under "What went wrong in earlie
 
 #### Scenario: A test named only in a string is no test
 - **GIVEN** a test file that holds `def test_x():` only inside a string
+- **WHEN** governance looks for `test_x` in it
+- **THEN** it reports no test pytest collects by that name
+
+#### Scenario: A test pytest never reaches is no test
+- **GIVEN** a test file whose `test_x` is defined under `if False:`, deleted at import, or in a module whose `__test__` is false
 - **WHEN** governance looks for `test_x` in it
 - **THEN** it reports no test pytest collects by that name
 
