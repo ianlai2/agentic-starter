@@ -777,7 +777,8 @@ find = """            system=inp.system
             + proposer_brief(
                 self.repo, base, self.max_calls, recorded, seeds_read=recorded is not None
             )
-            + said,"""
+            + said
+            + findings,"""
 replace = "            system=inp.system,"
 test = "tests/graph/test_experiment_graph.py::test_code_hands_the_proposer_the_registered_terms"
 
@@ -1092,8 +1093,10 @@ test = "tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_make
 [[mutant]]
 name = "the used seeds are read from the unsigned table alone (codex, PR 5 row 2)"
 file = "experiment_graph/registry.py"
-find = "            for e in _read_signed(self.path, self._key):"
-replace = "            for e in _read_signed(self.path, self._key)[:0]:"
+find = """            for e in _read_signed(self.path, self._key):
+                if e.event != "seeds" or e.run_id == besides:"""
+replace = """            for e in _read_signed(self.path, self._key)[:0]:
+                if e.event != "seeds" or e.run_id == besides:"""
 test = "tests/graph/test_reward_integrity.py::test_deleting_the_seeds_table_makes_no_seed_fresh"
 
 [[mutant]]
@@ -1433,3 +1436,38 @@ file = "experiment_graph/gates.py"
 find = "            + verifier_hypothesis(prereg)\n"
 replace = ""
 test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_handed_the_approved_hypothesis_whole"
+
+[[mutant]]
+name = "the finisher's FAIL path records no findings (reflect-findings, steering's item 4)"
+file = "experiment_graph/gates.py"
+find = "            reflect.record(self.registry)  # never raises; what it misses, the next pass gets\n"
+replace = ""
+test = "tests/graph/test_findings.py::test_the_finisher_records_the_runs_findings_at_its_end"
+
+[[mutant]]
+name = "the driver calls a run killed at its call limit dead (reflect-findings)"
+file = "experiment_graph/live_run.py"
+find = '        if stop.reason in ("wall", "calls"):'
+replace = '        if stop.reason == "wall":'
+test = "tests/graph/test_findings.py::test_the_driver_records_how_it_ended_a_run_with_no_finisher"
+
+[[mutant]]
+name = "the brief shows a line agentgraph may have cut as if whole (reflect-findings)"
+file = "experiment_graph/reflect.py"
+find = "SHOWN_CHARS = 499"
+replace = "SHOWN_CHARS = 500"
+test = "tests/graph/test_findings.py::test_a_line_too_long_or_of_several_lines_is_named_never_cut"
+
+[[mutant]]
+name = "a banned entry naming a test that doesn't exist passes the lint (reflect-findings)"
+file = "scripts/governance.py"
+find = '        return f"{where}: enforced_by {missing}" if missing else None'
+replace = "        return None"
+test = "tests/test_governance.py::test_a_banned_entry_naming_a_test_that_doesnt_exist_fails"
+
+[[mutant]]
+name = "reflect's proposal marks only classes seen in three runs (reflect-findings)"
+file = "experiment_graph/reflect.py"
+find = "    repeated = {c: r for c, r in runs.items() if len(r) >= 2}"
+replace = "    repeated = {c: r for c, r in runs.items() if len(r) >= 3}"
+test = "tests/graph/test_reflect.py::test_the_proposal_marks_a_repeated_class_with_the_fix_order"

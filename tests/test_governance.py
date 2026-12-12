@@ -703,3 +703,62 @@ def test_ci_passes_the_prs_changed_files_to_the_body_check() -> None:
     assert JUDGES in (REPO_ROOT / ".github" / "pull_request_template.md").read_text(
         encoding="utf-8"
     )
+
+
+def _banned_repo(tmp_path: Path, banned: str) -> Path:
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "banned.toml").write_text(banned, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text("def test_real():\n    assert 1\n")
+    (tmp_path / "experiment_graph").mkdir()
+    (tmp_path / "experiment_graph" / "gates.py").write_text(
+        "class ProposerGate:\n    pass\n\n\ndef judge():\n    pass\n"
+    )
+    return tmp_path
+
+
+def _entry(**over: str) -> str:
+    fields = {
+        "id": "no-hypothesis",
+        "pattern": "a pre-registration with no hypothesis line",
+        "enforced_by": "tests/test_x.py::test_real",
+        "first_seen": "run1",
+    } | over
+    return "[[banned]]\n" + "".join(f'{k} = "{v}"\n' for k, v in fields.items() if v != "-")
+
+
+def test_a_banned_entry_that_names_what_enforces_it_passes(tmp_path: Path) -> None:
+    root = _banned_repo(tmp_path, _entry() + _entry(id="b", enforced_by="gate:ProposerGate"))
+    assert g.check_banned(root) == []
+    assert g.check_banned(tmp_path / "nowhere") == []  # no file: nothing banned yet
+
+
+@pytest.mark.scenario("A banned entry naming a test that doesn't exist fails the lint")
+def test_a_banned_entry_naming_a_test_that_doesnt_exist_fails(tmp_path: Path) -> None:
+    root = _banned_repo(tmp_path, _entry(enforced_by="tests/test_x.py::test_gone"))
+    problems = g.check_banned(root)
+    assert any("no-hypothesis" in p and "test_gone" in p for p in problems), problems
+    assert g.main(["governance", str(root)]) == 1
+
+
+@pytest.mark.parametrize(
+    ("entry", "named"),
+    [
+        (_entry(enforced_by="gate:NoSuchGate"), "NoSuchGate"),
+        (_entry(enforced_by="tests/test_gone.py::test_real"), "test_gone.py"),
+        (_entry(enforced_by="a promise"), "a promise"),
+        (_entry(pattern="-"), "pattern"),
+        (_entry(first_seen="-"), "first_seen"),
+        (_entry(id="-"), "id"),
+        (_entry(pattern="two\\nlines"), "one line"),
+        (_entry() + _entry(), "twice"),
+        (_entry() + 'colour = "red"\n', "colour"),
+        ("[[banned]]\nid = 1\n", "id"),
+        ("[[banned", "can't parse"),
+        ("", "no [[banned]] entries"),
+        ('banned = "x"\n', "no [[banned]] entries"),
+    ],
+)
+def test_each_gap_in_a_banned_entry_is_reported(tmp_path: Path, entry: str, named: str) -> None:
+    problems = g.check_banned(_banned_repo(tmp_path, entry))
+    assert any(named in p for p in problems), problems

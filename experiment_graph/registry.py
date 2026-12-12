@@ -58,6 +58,8 @@ from typing import Any
 
 KEY_BYTES = 32
 
+FINDING = "finding:"  # a finding's ledger rows are signed under this prefix and the run's id
+
 LABELS = ("exploratory", "confirmatory")  # a pass row's result, as the gate labels it
 
 SCHEMA = """
@@ -76,6 +78,9 @@ CREATE TABLE IF NOT EXISTS seeds(
 CREATE TABLE IF NOT EXISTS unsigned(
   run_id TEXT NOT NULL, event TEXT NOT NULL, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS written(run_id TEXT PRIMARY KEY, rows INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS findings(
+  source TEXT PRIMARY KEY, run_id TEXT NOT NULL, agent TEXT NOT NULL,
+  classes TEXT NOT NULL, line TEXT NOT NULL, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, ts REAL NOT NULL,
@@ -456,6 +461,62 @@ class Registry:
                     if e.run_id not in runs:
                         runs.append(e.run_id)
         return dict(sorted(found.items()))
+
+    def add_finding(
+        self, source: str, run_id: str, agent: str, classes: list[str], line: str
+    ) -> bool:
+        """Record one finding (reflect-findings) unless its `source` is recorded already;
+        True when it is new. With a key, a new finding is also a signed ledger row, under
+        the id ``finding:<run>``, which no run has: it is no stage of the run, so it moves
+        neither the run's end marker nor its credit, and a sign that fails marks no run
+        unsigned. That failure raises LedgerError for the caller to report."""
+        row = (source, run_id, agent, json.dumps(list(classes)), line, time.time())
+        with self._lock, self._connect() as db:
+            cur = db.execute(
+                "INSERT OR IGNORE INTO findings(source, run_id, agent, classes, line, ts)"
+                " VALUES(?, ?, ?, ?, ?, ?)",
+                row,
+            )
+            new = cur.rowcount == 1
+        if new and self._key is not None:
+            detail = {"source": source, "agent": agent, "classes": list(classes), "line": line}
+            if not self._write(FINDING + run_id, "finding", detail):
+                raise LedgerError(f"the finding {source} of run {run_id} couldn't be signed")
+        return new
+
+    def findings(self) -> list[dict[str, Any]]:
+        """Every recorded finding, in the order recorded (the table's, then any only the
+        ledger still holds, in ledger order), so deleting the table's rows hides nothing a
+        key signed. Insertion order, not the clock, which can tie. A ledger that fails its
+        check raises LedgerError."""
+        found: dict[str, dict[str, Any]] = {}
+        with self._connect() as db:
+            for r in db.execute("SELECT * FROM findings ORDER BY rowid"):
+                found[str(r["source"])] = {
+                    "source": str(r["source"]),
+                    "run_id": str(r["run_id"]),
+                    "agent": str(r["agent"]),
+                    "classes": json.loads(r["classes"]),
+                    "line": str(r["line"]),
+                    "ts": float(r["ts"]),
+                }
+        if self._key is not None:
+            for e in _read_signed(self.path, self._key):
+                if e.event != "finding" or not e.run_id.startswith(FINDING):
+                    continue
+                source = str(e.detail.get("source"))
+                found.setdefault(
+                    source,
+                    {
+                        "source": source,
+                        "run_id": e.run_id.removeprefix(FINDING),
+                        "agent": str(e.detail.get("agent")),
+                        "classes": e.detail.get("classes") or [],
+                        "line": str(e.detail.get("line")),
+                        "ts": e.ts,
+                    },
+                )
+        return list(found.values())
 
     def take(self, run_id: str, kind: str, limit: float) -> bool:
         """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,

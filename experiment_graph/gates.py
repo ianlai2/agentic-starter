@@ -42,6 +42,7 @@ from agentgraph.runners.env import child_env
 from agentgraph.runners.procs import run_tree
 from agentgraph.runners.worktree import SHA, Worktrees
 
+from . import reflect
 from .registry import LedgerError, Registry
 
 PREREG = "preregistration"
@@ -430,6 +431,17 @@ def _exists(repo: Path, base: str, entry: str) -> str | None:
         return _git(repo, "cat-file", "-t", f"{base}:{entry.rstrip('/')}")
     except RuntimeError:
         return None
+
+
+BANNED = "experiments/banned.toml"
+
+
+def banned_at(repo: Path, base: str) -> str | None:
+    """`experiments/banned.toml` as committed at the approved base (a human commits its
+    entries; a run never writes the trusted tree), or None when the base has none."""
+    if _exists(repo, base, BANNED) != "blob":
+        return None
+    return _git(repo, "show", f"{base}:{BANNED}")
 
 
 def _local_imports(source: str) -> set[str]:
@@ -1201,13 +1213,24 @@ class ProposerGate(Gate):
             else "\n\nCode could not read the seeds recorded as used in the registry: leave"
             " confirmatory out; the gate refuses a confirmatory pre-registration until it can."
         )
+        findings = ""
+        if self.registry is not None:  # reflect-findings: what earlier runs got wrong
+            problems = reflect.record(self.registry)  # never raises
+            banned: list[reflect.Banned] = []
+            try:
+                text = banned_at(self.repo, base)
+                banned = reflect.parse_banned(text) if text is not None else []
+            except (RuntimeError, ValueError) as err:
+                problems = [*problems, f"could not read {BANNED} at the base: {err}"]
+            findings = reflect.brief_section(self.registry, inp.run_id, problems, banned)
         return dataclasses.replace(
             inp,
             system=inp.system
             + proposer_brief(
                 self.repo, base, self.max_calls, recorded, seeds_read=recorded is not None
             )
-            + said,
+            + said
+            + findings,
         )
 
     def after(self, inp, ctx, action, meta):  # type: ignore[no-untyped-def]
@@ -2160,6 +2183,7 @@ class FinisherGate(Gate):
             )
             _set_artifact(action, OUTCOME, why)
             self.sign(ctx, "end")  # the run's end marker: routing counts only ended runs
+            reflect.record(self.registry)  # never raises; what it misses, the next pass gets
             return action, meta
         if unsure:
             # A plainly inconclusive gate (a check exited 2, e.g. a binding that compared
@@ -2176,6 +2200,7 @@ class FinisherGate(Gate):
             )
             _set_artifact(action, OUTCOME, why)
             self.sign(ctx, "end")  # closed, earning nothing, like the NOT_ISOLATED path
+            reflect.record(self.registry)
             return action, meta
         if undecided:
             # Every check passed, but the gate can't prove it was isolated: no PASS and no
@@ -2190,6 +2215,7 @@ class FinisherGate(Gate):
             action["final"] = why
             _set_artifact(action, OUTCOME, why)
             self.sign(ctx, "end")  # closed, earning nothing: an inconclusive gate isn't decisive
+            reflect.record(self.registry)
             return action, meta
         self.registry.record(
             run_id=inp.run_id,
@@ -2209,6 +2235,7 @@ class FinisherGate(Gate):
         )
         _set_artifact(action, OUTCOME, action["final"])
         self.sign(ctx, "end")
+        reflect.record(self.registry)
         return action, meta
 
 

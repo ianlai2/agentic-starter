@@ -17,10 +17,12 @@ Usage: ``python scripts/governance.py [repo-root]`` or
 
 from __future__ import annotations
 
+import ast
 import itertools
 import json
 import re
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -178,21 +180,114 @@ def check_table(root: Path) -> list[str]:
             if not (root / path).exists():
                 problems.append(f"row '{row.rule}': Enforced by `{path}` does not exist")
         for test_id in row.proven_by:
-            file, _, name = test_id.partition("::")
-            test_file = root / file
-            if not name:
+            missing = _missing_test(root, test_id)
+            if missing:
+                problems.append(f"row '{row.rule}': Proven by {missing}")
+    return problems
+
+
+def _missing_test(root: Path, test_id: str) -> str | None:
+    """Why `path::test_name` names no test under `root`, or None when it does: the one
+    check the AGENTS table and `experiments/banned.toml` share."""
+    file, _, name = test_id.partition("::")
+    test_file = root / file
+    if not name:
+        return f"`{test_id}` names a file but no test; write it as `path::test_name`"
+    if not test_file.is_file():
+        return f"`{test_id}`: {file} does not exist"
+    if not re.search(
+        rf"^\s*(?:async\s+)?def {re.escape(name)}\(", test_file.read_text(encoding="utf-8"), re.M
+    ):
+        return f"`{test_id}`: no test named {name}"
+    return None
+
+
+BANNED = "experiments/banned.toml"
+BANNED_FIELDS = ("id", "pattern", "enforced_by", "first_seen")
+GATES = "experiment_graph/gates.py"
+
+
+def _gate_names(root: Path) -> set[str] | None:
+    """The classes and functions `experiment_graph/gates.py` defines at its top level."""
+    path = root / GATES
+    if not path.is_file():
+        return None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    kinds = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    return {node.name for node in tree.body if isinstance(node, kinds)}
+
+
+def _enforcer_problem(root: Path, where: str, enforced_by: str) -> str | None:
+    if enforced_by.startswith("gate:"):
+        name, names = enforced_by.removeprefix("gate:"), _gate_names(root)
+        if names is None:
+            return f"{where}: enforced_by `{enforced_by}` names a gate, and {GATES} is missing"
+        if name not in names:
+            return f"{where}: enforced_by `{enforced_by}`: {GATES} defines no {name}"
+        return None
+    if "::" in enforced_by:
+        missing = _missing_test(root, enforced_by)
+        return f"{where}: enforced_by {missing}" if missing else None
+    return (
+        f"{where}: enforced_by `{enforced_by}` names neither a test (`path::test_name`)"
+        f" nor a gate (`gate:<a class or function in {GATES}>`)"
+    )
+
+
+def check_banned(root: Path) -> list[str]:
+    """Each entry of `experiments/banned.toml` names what enforces it (steering's
+    condition c): an id, a one-line pattern, a test or gate that exists, and the run it
+    was first seen in. No file is nothing banned yet; a file with no entry, or one this
+    can't parse, fails."""
+    path = root / BANNED
+    if not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as err:
+        return [f"{BANNED}: can't parse it ({err}); fix the TOML"]
+    entries = data.get("banned")
+    if not isinstance(entries, list) or not entries:
+        return [f"{BANNED} has no [[banned]] entries; add one or delete the file"]
+    problems = [
+        f"{BANNED}: unknown key {k}; only [[banned]] entries" for k in data if k != "banned"
+    ]
+    seen: set[str] = set()
+    for i, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            problems.append(f"{BANNED} entry {i} is not a table; write it as [[banned]]")
+            continue
+        ident = entry.get("id")
+        where = (
+            f"{BANNED} {ident}"
+            if isinstance(ident, str) and ident.strip()
+            else f"{BANNED} entry {i}"
+        )
+        for field in BANNED_FIELDS:
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
                 problems.append(
-                    f"row '{row.rule}': Proven by `{test_id}` names a file but no test; "
-                    "write it as `path::test_name`"
+                    f"{where}: {field} is missing or not text; every entry needs"
+                    f" {', '.join(BANNED_FIELDS)}"
                 )
-            elif not test_file.is_file():
-                problems.append(f"row '{row.rule}': Proven by `{test_id}`: {file} does not exist")
-            elif name and not re.search(
-                rf"^\s*(?:async\s+)?def {re.escape(name)}\(",
-                test_file.read_text(encoding="utf-8"),
-                re.M,
-            ):
-                problems.append(f"row '{row.rule}': Proven by `{test_id}`: no test named {name}")
+        unknown = sorted(set(entry) - set(BANNED_FIELDS) - {"classes"})
+        if unknown:
+            problems.append(f"{where}: unknown field(s) {', '.join(unknown)}")
+        pattern = entry.get("pattern")
+        if isinstance(pattern, str) and pattern.strip() and not pattern.isprintable():
+            problems.append(f"{where}: pattern must be one line of printable text")
+        found = entry.get("classes", [])
+        if not isinstance(found, list) or not all(isinstance(c, str) and c for c in found):
+            problems.append(f"{where}: classes must be a list of finding classes")
+        if isinstance(ident, str) and ident.strip():
+            if ident in seen:
+                problems.append(f"{where}: the id is used twice")
+            seen.add(ident)
+        enforced_by = entry.get("enforced_by")
+        if isinstance(enforced_by, str) and enforced_by.strip():
+            problem = _enforcer_problem(root, where, enforced_by)
+            if problem:
+                problems.append(problem)
     return problems
 
 
@@ -585,7 +680,11 @@ def main(argv: list[str]) -> int:
         return 1 if body_problems else 0
     root = Path(argv[1]) if len(argv) > 1 else Path.cwd()
     problems = (
-        check_table(root) + check_repeated(root) + check_scenarios(root) + corrections.check(root)
+        check_table(root)
+        + check_repeated(root)
+        + check_scenarios(root)
+        + check_banned(root)
+        + corrections.check(root)
     )
     for problem in problems:
         print(problem, file=sys.stderr)

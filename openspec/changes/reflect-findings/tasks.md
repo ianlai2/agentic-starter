@@ -1,7 +1,7 @@
 ## 1. Findings in the registry
 
 - [ ] 1.1 Tests first (red in `notes.md`): a refused run leaves a finding with its class; a second pass adds nothing; a dead run ended by the driver leaves `run dead`; a finding, signed or failing to sign, changes no run's credit (routing and ablation); deleting the table hides nothing signed. A mutant.
-- [ ] 1.2 `reflect.record`, `reflect.classes`, the `findings` table, `Registry.sign_finding`; the finisher's gate, the driver's end and the proposer gate call it.
+- [ ] 1.2 `reflect.record`, `reflect.classes`, the `findings` table, `Registry.add_finding`; the finisher's gate, the driver's end and the proposer gate call it.
 
 ## 2. The brief
 

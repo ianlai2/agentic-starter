@@ -57,6 +57,7 @@ from agentgraph.core.orchestrator import RUN_ENDS
 from agentgraph.core.store import Store
 from agentgraph.runners.procs import ProcessTree
 
+from . import reflect
 from .gates import (
     APPROVAL,
     APPROVAL_REQUEST,
@@ -66,6 +67,7 @@ from .gates import (
     label_of,
     trusted_python,
 )
+from .registry import Registry
 
 LIMIT_SECONDS = 900.0
 LIMIT_CALLS = 12
@@ -597,6 +599,25 @@ def seeds_record(snap: Snapshot, state: Path, clone: Path, base: str) -> dict[st
     return record
 
 
+def record_findings(state: Path, snap: Snapshot, end: End, stop: Stop) -> list[str]:
+    """The run's findings, into its registry (reflect-findings): every record not yet
+    recorded, and, for a run that ended DEAD with no finisher outcome, the driver's end
+    (`run dead`, `run stalled` or `run killed at its limit`), so a killed run still leaves
+    its finding. It never raises: what it couldn't do is returned, and the report says so."""
+    finding = None
+    if end.kind == "DEAD":
+        if stop.reason in ("wall", "calls"):
+            kind = "killed at its limit"
+        else:
+            kind = "stalled" if snap.status == "stalled" else "dead"
+        finding = (snap.run_id or "unknown", kind, f"{end.kind}: {end.detail}")
+    try:
+        registry = Registry(state / "runs.db")
+    except (sqlite3.Error, OSError) as err:
+        return [f"the findings couldn't be recorded in {state.name}/runs.db: {err}"]
+    return reflect.record(registry, end=finding)
+
+
 def seeds_line(record: dict[str, Any]) -> str:
     """The one line of the report and the end text on the seeds the run used."""
     if record.get("problem"):
@@ -843,6 +864,7 @@ def main(argv: list[str] | None = None, *, rehearsal: bool = False) -> int:
     out["template_sha"] = _git(Path(args.template), "rev-parse", args.template_sha).stdout.strip()
     out["allow_same_vendor"] = args.allow_same_vendor
     record = seeds_record(snap, state, clone, sha)  # never raises
+    out["findings"] = record_findings(state, snap, end, stop) or "recorded"  # never raises
     out["seeds_used"] = seeds_line(record)
     (evidence / "report.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     (evidence / SEEDS_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

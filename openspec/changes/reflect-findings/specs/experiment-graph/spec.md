@@ -24,7 +24,7 @@
 - **THEN** the brief still shows them, from the signed rows
 
 ### Requirement: The brief shows the latest findings, whole, and marks repeats
-Before each proposer call the brief SHALL show, under "What went wrong in earlier runs in this registry", the 10 most recent findings of other runs, each line whole when it is one printable line of at most 500 characters and otherwise named as not shown, never cut, then how many more there are; it SHALL mark a class seen in two runs or more, with the id of a banned entry that names it, and carry no code fence. No gate SHALL read it. reflect's proposal SHALL mark the same repeats, each with the fix to look for in the order architecture, types, lint or CI, tests, docs.
+Before each proposer call the brief SHALL show, under "What went wrong in earlier runs in this registry", the 10 most recent findings of other runs, each line whole when it is one printable line of fewer than 500 characters (agentgraph's run record keeps a detail's first 500, so a line of 500 may already be cut) and otherwise named as not shown, never cut, then how many more there are; it SHALL mark a class seen in two runs or more, with the id of a banned entry that names it, and carry no code fence. No gate SHALL read it. reflect's proposal SHALL mark the same repeats, each with the fix to look for in the order architecture, types, lint or CI, tests, docs.
 
 #### Scenario: The brief shows at most ten and says how many more
 - **GIVEN** twelve findings of earlier runs

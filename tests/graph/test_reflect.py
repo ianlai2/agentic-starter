@@ -176,3 +176,45 @@ def test_an_inconclusive_gate_is_a_finding(tmp_path: Path) -> None:
     proposal = reflect(repo, path, Registry(path), date=DATE)
     assert proposal is not None
     assert "gate `inconclusive`" in proposal.read_text(encoding="utf-8")
+
+
+def test_the_proposal_marks_a_repeated_class_with_the_fix_order(tmp_path: Path) -> None:
+    """Steering's condition b: a class seen in two runs is marked, with where to look for
+    the fix in the plan's order and a banned entry proposed as text; reflect still
+    writes nothing but its proposal."""
+    repo = _repo(tmp_path)
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    for run in ("run1", "run2"):
+        records.append(
+            run_id=run,
+            agent="proposer",
+            attempt=1,
+            runner="scripted",
+            outcome="invalid_action",
+            wall_seconds=0.1,
+            meta={},
+            detail='InvalidAction: write hypothesis = "<one line>"; why: no hypothesis',
+        )
+    records.append(
+        run_id="run3",
+        agent="verifier",
+        attempt=1,
+        runner="scripted",
+        outcome="runner_error",
+        wall_seconds=0.1,
+        meta={},
+        detail="once",
+    )
+    records.close()  # type: ignore[no-untyped-call]
+    proposal = reflect(repo, path, None, date=DATE)
+    assert proposal is not None
+    text = proposal.read_text(encoding="utf-8")
+    assert "`proposer invalid_action: hypothesis` (seen in 2 runs)" in text, text
+    order = ["architecture", "types", "lint or CI", "tests", "docs"]
+    at = [text.index(word, text.index("(seen in 2 runs)")) for word in order]
+    assert at == sorted(at), text
+    assert 'enforced_by = "<the test or gate that enforces it>"' in text, text
+    assert "verifier runner_error` (seen in" not in text, text  # seen once: no mark
+    change = f"openspec/changes/reflect-{DATE}"
+    assert _status(repo) == [f"{change}/.openspec.yaml", f"{change}/proposal.md"]

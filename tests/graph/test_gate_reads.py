@@ -57,6 +57,7 @@ SOURCES = {
     "gates._tree: git ls-tree": "modes and names of a commit's tree, no file content",
     "gates._unprotected_imports: git ls-tree": "names under a protected folder at the base",
     "gates._unprotected_imports: git show": "the protected scripts at the approved base",
+    "gates.banned_at: git show": "experiments/banned.toml at the approved base",
     "gates.declared_protected: git show": "experiments/verify.toml at the approved base",
     "gates.command_import_folders: git show": "the verify commands, at the approved base",
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
@@ -71,6 +72,8 @@ SOURCES = {
     "live_child._git: process": "git on the driver's clone, pre-run (dry checkouts), fixed args",
     "live_run._git: process": "git itself on the repo or the driver's clone, fixed arguments",
     "live_run.seeds_record: git show": "verify.toml at the run's base, from the driver's clone",
+    "reflect._records: sqlite3.connect": "the registry's run records, read-only; a"
+    " registry inside a git work tree is refused, and findings move no credit",
     "live_run._ro: sqlite3.connect": "the run's databases, read-only, outside the clone",
     "live_run.prepare: process": "git clone of the commit the caller named",
     "live_run._must: process": "git and the template's adopt.sh at the named commit, pre-run",

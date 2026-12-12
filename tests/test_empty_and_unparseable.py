@@ -294,6 +294,12 @@ def _write_agents(tmp: Path, text: str) -> Path:
     return tmp
 
 
+def _banned(tmp: Path, text: str) -> Path:
+    (tmp / "experiments").mkdir()
+    (tmp / "experiments" / "banned.toml").write_text(text, encoding="utf-8")
+    return tmp
+
+
 def _agents(tmp: Path, text: str) -> list[str]:
     return governance.check_table(_write_agents(tmp, text))
 
@@ -539,6 +545,10 @@ CASES: dict[str, dict[str, Case]] = {
     "public_text.check_diff": {
         "empty": reports(lambda t: public_text.check_diff("")),
         "unparseable": reports(lambda t: public_text.check_diff("no header here\n+plain line\n")),
+    },
+    "governance.check_banned": {
+        "empty": reports(lambda t: governance.check_banned(_banned(t, ""))),
+        "unparseable": reports(lambda t: governance.check_banned(_banned(t, "[[banned"))),
     },
     "governance.check_table": {
         "empty": reports(lambda t: _agents(t, "")),
