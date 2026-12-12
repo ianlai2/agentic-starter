@@ -1748,3 +1748,31 @@ file = "scripts/public_text.py"
 find = "        if MACHINE.search(line):\n"
 replace = "        if False:\n"
 test = "tests/test_public_text.py::test_public_text_finds_what_should_not_be_public[system version beside0]"
+
+[[mutant]]
+name = "a child's failure never keeps a mutant from counting (child-probe)"
+file = "tests/test_mutants.py"
+find = "        if child := _child_problem(r, before, allowed):\n"
+replace = "        if child := \"\":\n"
+test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
+
+[[mutant]]
+name = "the harness names a file other than the run's own for the children's failures (child-probe)"
+file = "tests/test_mutants.py"
+find = "    env[\"MUTANT_CHILD\"] = str(children)\n"
+replace = "    env[\"MUTANT_CHILD\"] = str(copy / \"elsewhere.children\")\n"
+test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
+
+[[mutant]]
+name = "a child given an environment of its own goes unseen (child-probe)"
+file = "tests/mutant_probe.py"
+find = "        kwargs[\"env\"] = {**env, \"MUTANT_CHILD\": out, \"PYTHONPATH\": path}\n"
+replace = "        pass\n"
+test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
+
+[[mutant]]
+name = "a child failure the unchanged run had too is held against the mutant (child-probe)"
+file = "tests/test_mutants.py"
+find = "    before = _child_failures(baseline, target)\n"
+replace = "    before: set[tuple[str, str]] = set()\n"
+test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"

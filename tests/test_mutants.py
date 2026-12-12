@@ -16,10 +16,13 @@ A mutant counts as caught only when (codex, PRs 3 and 4, 2026-12-11):
 - and the pytest session ended normally (exit status 0 or 1, and the status the probe's
   session-end hook recorded is the process's), so a crash or kill is no catch (codex,
   second round, row 2).
-It can't see a mutant that removes a name another module imports, when only a child
-process imports it. Stated limit (codex, second round, row 1, kept by the owner's decision):
-the probe sees how the parent test failed, not why a child process it started exited, so a
-target that asserts on a child's exit code counts the child's failure whatever its cause.
+- and no child process the test started died by a loading error, a wait that ran out, or
+  an exception that is neither an assertion raised in the tests nor one `expect` names,
+  unless the unchanged run's children died the same way: the probe records each child's
+  exit status, and `mutant_child/sitecustomize.py` a Python child's uncaught exception, also
+  when the test gives the child an environment of its own (codex, second round, row 1, a
+  limit until `child-probe`). A child run with `-I` or `-E`, or one that isn't Python, is
+  seen by its exit status only.
 """
 
 from __future__ import annotations
@@ -83,9 +86,41 @@ def _matches(nodeid: str, target: str) -> bool:
     return nodeid == target or nodeid.startswith(target + "[")
 
 
-def judge(rows: Iterable[dict[str, Any]], target: str, expect: Iterable[str] = ()) -> str:
+def _child_failures(rows: Iterable[dict[str, Any]], target: str) -> set[tuple[str, str]]:
+    return {
+        (str(c.get("exception")), str(c.get("file")))
+        for r in rows if _matches(r["nodeid"], target)
+        for c in r.get("children", []) if c.get("exception")
+    }  # fmt: skip
+
+
+def _child_problem(row: dict[str, Any], before: set[tuple[str, str]], allowed: set[str]) -> str:
+    """Why a failure of a child the test started keeps the test's failure from counting
+    ('' when none does): a child's failure counts as the parent's would."""
+    for c in row.get("children", []):
+        exc = c.get("exception")
+        if not exc or (str(exc), str(c.get("file"))) in before:
+            continue
+        who = f"a child it started ({' '.join(c.get('argv') or ['?'])[:120]}) died by {exc}"
+        if exc in BROKEN:
+            return f"{who}: the mutant broke the code's loading, not its behaviour"
+        if exc == WAITED:
+            return f"{who}: a wait ran out, which shows no state the test asserts"
+        if exc in allowed - BROAD or (c.get("assertion") and c.get("in_tests")):
+            continue
+        return f"{who}, not an assertion in the tests, nor an exception it names in `expect`"
+    return ""
+
+
+def judge(
+    rows: Iterable[dict[str, Any]], target: str, expect: Iterable[str] = (),
+    baseline: Iterable[dict[str, Any]] = (),
+) -> str:  # fmt: skip
     """'' when the probe's rows show `target` failing as a caught mutant must; otherwise
-    why it doesn't count."""
+    why it doesn't count. A child's failure that the unchanged run (`baseline`) had too is
+    not the mutant's."""
+    rows = list(rows)
+    before = _child_failures(baseline, target)
     mine = [r for r in rows if _matches(r["nodeid"], target)]
     if not mine:
         return "the test didn't run"
@@ -101,6 +136,8 @@ def judge(rows: Iterable[dict[str, Any]], target: str, expect: Iterable[str] = (
             return f"{how}: the mutant broke the code's loading, not its behaviour"
         if r.get("exception") == WAITED:
             return f"{how}: a wait ran out, which shows no state the test asserts"
+        if child := _child_problem(r, before, allowed):
+            return f"{how}: {child}"
         if r.get("exception") in allowed - BROAD:
             continue
         if r.get("pytest_fail") or (
@@ -171,7 +208,7 @@ def caught(copy: Path, mutant: dict[str, Any], baseline: list[dict[str, Any]]) -
         target.write_text(original, encoding="utf-8")
     if rows.problem:
         return f"the run with the mistake didn't end normally ({rows.problem}): a crash is no catch"
-    return judge(rows, mutant["test"], mutant.get("expect", ()))
+    return judge(rows, mutant["test"], mutant.get("expect", ()), baseline)
 
 
 class Probe(list[dict[str, Any]]):
@@ -343,9 +380,14 @@ def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
     # would load the stale .pyc, the code without the mistake (seen in the harness test).
     token = uuid.uuid4().hex
     env = dict(os.environ, MUTANT_PROBE=str(out), PYTHONDONTWRITEBYTECODE="1", **{REAP: token})
+    # Each Python child that inherits this environment records an uncaught exception there.
+    children = out.with_suffix(".children")
+    children.unlink(missing_ok=True)
+    env["MUTANT_CHILD"] = str(children)
     env["PYTHONPATH"] = os.pathsep.join(
-        p for p in (str(copy / "tests"), env.get("PYTHONPATH", "")) if p
-    )
+        p for p in (str(copy / "tests" / "mutant_child"), str(copy / "tests"),
+                    env.get("PYTHONPATH", "")) if p
+    )  # fmt: skip
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "mutant_probe"]
     # An owned tree (a new session on POSIX, a job on Windows), waited for without reaping
     # its leader, so the group it leads is still its own when what it left is ended.
@@ -568,6 +610,76 @@ def test_the_waits_exception_is_no_assertion_and_no_expect_may_name_it() -> None
     ok = {"name": "m", "test": "t.py::test_reading_never_raises", "expect": ["IndexError"]}
     assert expect_problems(ok) == []
     assert "a wait running out" in " ".join(expect_problems({**ok, "expect": ["WaitedOut"]}))
+
+
+CHILDREN = """
+import subprocess
+import sys
+from pathlib import Path
+
+CHILD = str(Path(__file__).with_name("child_asserts.py"))
+
+
+def _child(*argv):
+    return subprocess.run([sys.executable, *argv]).returncode
+
+
+def test_a_child_dies_of_an_import_error():
+    assert _child("-c", "from os import no_such_name") == 0
+
+
+def test_a_child_dies_of_a_value_error():
+    assert _child("-c", "raise ValueError('from the code under test')") == 0
+
+
+def test_a_child_exits_one():
+    assert _child("-c", "import sys; sys.exit(1)") == 0
+
+
+def test_a_child_asserts_in_the_tests():
+    assert _child(CHILD) == 0
+
+
+def test_a_child_given_its_own_env_dies_of_a_value_error():
+    import os
+
+    env = {k: v for k, v in os.environ.items() if k not in ("MUTANT_CHILD", "PYTHONPATH")}
+    code = "raise ValueError('from the code under test')"
+    assert subprocess.run([sys.executable, "-c", code], env=env).returncode == 0
+"""
+
+
+@pytest.mark.scenario("A child's failure counts as a parent's would")
+def test_the_probe_sees_how_each_child_the_test_started_ended(tmp_path: Path) -> None:
+    """Codex's second round on PR 5, row 1 (a limit until now): the probe saw how the parent
+    test failed, not why a child process it started exited, so a target asserting on a
+    child's exit code counted the child's failure whatever its cause. Each child's exit
+    status and uncaught exception are recorded with the test's row, and a child's failure
+    counts as the parent's would: never a loading error, never a wait that ran out, an
+    assertion only in the tests, another exception only if `expect` names it; a failure the
+    unchanged run's children had too is not the mutant's."""
+    tests = tmp_path / "tests"
+    shutil.copytree(ROOT / "tests" / "mutant_child", tests / "mutant_child")
+    shutil.copy(ROOT / "tests" / "mutant_probe.py", tests / "mutant_probe.py")
+    (tests / "test_c.py").write_text(CHILDREN, encoding="utf-8")
+    (tests / "child_asserts.py").write_text("assert 1 == 2\n", encoding="utf-8")
+    rows = _probe(tmp_path, ["tests/test_c.py"], tmp_path / "probe.jsonl", timeout=120)
+    # The run's own file, never one a run around it named (the harness runs this test too).
+    assert (tmp_path / "probe.children").is_file()
+    t = "tests/test_c.py::test_a_child_"
+    exits = {r["nodeid"]: [c.get("returncode") for c in r.get("children", [])] for r in rows}
+    names = ("dies_of_an_import_error", "dies_of_a_value_error", "exits_one",
+             "asserts_in_the_tests", "given_its_own_env_dies_of_a_value_error")  # fmt: skip
+    assert exits == {t + n: [1] for n in names}, exits
+    why = judge(rows, t + "dies_of_an_import_error")
+    assert "a child it started" in why and "ImportError" in why and "loading" in why, why
+    why = judge(rows, t + "dies_of_a_value_error")
+    assert "a child it started" in why and "ValueError" in why, why
+    assert judge(rows, t + "dies_of_a_value_error", expect=["ValueError"]) == ""
+    assert judge(rows, t + "exits_one") == ""  # its exit status is the code's behaviour
+    assert judge(rows, t + "asserts_in_the_tests") == ""
+    assert judge(rows, t + "dies_of_a_value_error", baseline=rows) == ""  # not the mutant's
+    assert "ValueError" in judge(rows, t + "given_its_own_env_dies_of_a_value_error")
 
 
 UNCHANGED_FAILS = """

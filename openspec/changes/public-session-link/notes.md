@@ -15,4 +15,4 @@
 ## Decisions made while user away
 
 - The rule lives in `scripts/public_text.py`, which the PR-body workflow already runs on every body and on the PR's added lines, rather than in `governance.py --pr-body`: one reader of public text, as the AGENTS row says.
-- New commits leave out the `Claude-Session:` trailer, the most conservative reading of "no account details in public text"; the `Co-Authored-By:` line stays.
+- New commits leave out the `Claude-Session:` trailer, the most conservative reading of "no account details in public text"; the `Co-Authored-By:` line stays. This is the owner's open question, and may be reversed.
