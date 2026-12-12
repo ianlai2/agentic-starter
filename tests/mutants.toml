@@ -1505,8 +1505,8 @@ test = "tests/test_seeds_used.py::test_a_report_added_in_a_merge_is_inspected"
 [[mutant]]
 name = "the head scan checks records only (codex, row 2 of the review of bbf9dc2..995264c)"
 file = "scripts/seeds_used.py"
-find = "    for path in tree.stdout.splitlines():\n        if _is_report(path):\n"
-replace = "    for path in tree.stdout.splitlines():\n        if _is_report(path) and False:\n"
+find = "        if _is_report(path) and _held(repo, head_rule, \"HEAD\", path):"
+replace = "        if _is_report(path) and False:"
 test = "tests/test_seeds_used.py::test_the_head_scan_fails_a_driver_report_with_no_record"
 
 [[mutant]]
@@ -1571,3 +1571,10 @@ file = "tests/shards.py"
 find = "            if path.replace(\"\\\\\", \"/\") == GRAPH_FILE:\n"
 replace = "            if path:\n"
 test = "tests/test_tooling.py::test_the_graph_seconds_come_from_a_runs_log"
+
+[[mutant]]
+name = "a merge's report is judged at the merge, never in the parent it came from with the check (CI's lint job at 1e4a109)"
+file = "scripts/seeds_used.py"
+find = "    return any(_before(repo, rule, p) or _held(repo, rule, p, path) for p in holding)"
+replace = "    return True"
+test = "tests/test_seeds_used.py::test_a_pull_requests_merge_checkout_holds_no_report_the_check_exempts"

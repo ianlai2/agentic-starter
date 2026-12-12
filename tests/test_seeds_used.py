@@ -222,6 +222,35 @@ def test_a_report_added_in_a_merge_is_inspected(repo: tuple[Path, str]) -> None:
     assert any(REPORT in p and merge[:12] in p for p in found), found
 
 
+@pytest.mark.scenario("A pull request's merge checkout holds no report the check exempts")
+def test_a_pull_requests_merge_checkout_holds_no_report_the_check_exempts(
+    repo: tuple[Path, str],
+) -> None:
+    """CI checks a pull request out as GitHub's merge of its head into its base: one merge
+    brings the head's whole history, an old report and the check after it, onto a base
+    that has neither (CI's lint job at 1e4a109, run 48988809079, failed the eight exempted
+    reports so). A report that came with the check from a parent is judged in that parent's
+    history, where it came before the check; one the head adds after the check is still
+    held, in the range and at HEAD."""
+    root, base = repo
+    report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
+    _git(root, "checkout", "-q", "-b", "head")
+    _commit(root, {REPORT.replace("control", "early"): report}, "a report from before the rule")
+    _commit(root, {"scripts/seeds_used.py": "# the check\n"}, "the check")
+    _git(root, "checkout", "-q", "-")
+    _git(root, "merge", "-q", "--no-ff", "-m", "GitHub's merge of the head into the base", "head")
+    assert su.problems(root, base=base) == []
+    assert su.problems(root) == []
+    _git(root, "checkout", "-q", "head")
+    late = _commit(root, {REPORT: report}, "a run's report after the check, no record")
+    _git(root, "checkout", "-q", "-")
+    _git(root, "merge", "-q", "--no-ff", "-m", "the merge again, at the new head", "head")
+    found = su.problems(root, base=base)
+    assert any(REPORT in p and late[:12] in p for p in found), found
+    assert any(REPORT in p and "at HEAD" in p for p in found), found
+    assert not any("early" in p for p in found), found
+
+
 def test_the_head_scan_fails_a_driver_report_with_no_record(repo: tuple[Path, str]) -> None:
     """Codex, row 2: the scan of HEAD checked records only, so with no base (a push that
     opens a branch) a run's report with no record passed. It fails now, unless the report

@@ -143,15 +143,33 @@ def _before(repo: Path, rule: str | None, commit: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", rule, commit).returncode != 0
 
 
-def _came_on(repo: Path, path: str) -> str | None:
-    """The commit that brought `path` onto HEAD's first-parent line (a merge, for a file a
-    branch added), or None when git can't say."""
+def _came_on(repo: Path, commit: str, path: str) -> str | None:
+    """The commit that brought `path` onto `commit`'s first-parent line (a merge, for a file
+    a branch added), or None when git can't say."""
     log = _git(
         repo, "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
-        "--format=%H", "--name-only", "HEAD", "--", path,
+        "--format=%H", "--name-only", commit, "--", path,
     )  # fmt: skip
     ids = [x for x in log.stdout.split() if len(x) == 40 and set(x) <= set("0123456789abcdef")]
     return ids[-1] if log.returncode == 0 and ids else None
+
+
+def _held(repo: Path, rule: str | None, commit: str, path: str) -> bool:
+    """Whether the report at `path` in `commit` is held to the rule: it is unless the commit
+    that brought it onto `commit`'s first-parent line came before the check. A merge that
+    brought it from a parent that already had the check (CI's checkout of a pull request is
+    GitHub's merge of its head, check and all, into its base) leaves it to that parent's
+    history; brought from a parent without the check, the merge is where it meets the rule."""
+    came = _came_on(repo, commit, path)
+    if came is None:
+        return True
+    if _before(repo, rule, came):
+        return False
+    others = _git(repo, "rev-list", "--parents", "-n", "1", came).stdout.split()[2:]
+    holding = [p for p in others if _git(repo, "cat-file", "-e", f"{p}:{path}").returncode == 0]
+    if not holding:
+        return True  # `came` added it itself: a commit, or a merge that wrote it
+    return any(_before(repo, rule, p) or _held(repo, rule, p, path) for p in holding)
 
 
 def problems(repo: Path, base: str | None = None) -> list[str]:
@@ -178,7 +196,7 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
             for path in _records(names):
                 found += check_record(repo, commit, path)
             for path in names.splitlines():
-                if _is_report(path) and not _before(repo, rule, commit):
+                if _is_report(path) and _held(repo, rule, commit, path):
                     found += unrecorded_report(repo, commit, path)
     tree = _git(repo, "ls-tree", "-r", "--name-only", "HEAD")
     if tree.returncode != 0:
@@ -187,10 +205,8 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
         found += check_record(repo, "HEAD", path)
     head_rule = _rule_from(repo)
     for path in tree.stdout.splitlines():
-        if _is_report(path):
-            came = _came_on(repo, path)
-            if came is None or not _before(repo, head_rule, came):
-                found += unrecorded_report(repo, "HEAD", path)
+        if _is_report(path) and _held(repo, head_rule, "HEAD", path):
+            found += unrecorded_report(repo, "HEAD", path)
     return found
 
 
