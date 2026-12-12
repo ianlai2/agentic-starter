@@ -5,7 +5,7 @@ The template turns a correction seen twice into a check, and AGENTS.md's table s
 ## What Changes
 
 - **A gardener section in AGENTS.md**: what a gardening pass reads and checks, when it runs, and that it only proposes (an OpenSpec change or a draft PR), never merges, deletes or changes a check's meaning on its own.
-- **A first banned-pattern log for the template**, `banned-patterns.toml` at the root: one `[[banned]]` entry per code pattern the template bans (id, one-line pattern, the test that enforces it, where it was first seen, its correction classes). Governance checks it with the rules it applies to `experiments/banned.toml`, and fails when the template has no log or an entry's test doesn't exist.
+- **A first banned-pattern log for the template**, `banned-patterns.toml` at the root: one `[[banned]]` entry per code pattern the template bans (id, one-line pattern, the test that enforces it, where it was first seen, its correction classes). Governance checks it, when present, with the rules it applies to `experiments/banned.toml` (an adopted project has none), and a template test fails when the template has no log.
 - **The one test defined for one system** (`tests/kit/test_verify.py::test_sigterm_kills_the_running_command`, POSIX only) named in `notes.md` with its reason.
 - **Tests, red first**, and a mutant.
 

@@ -1699,3 +1699,17 @@ file = "scripts/governance.py"
 find = "                if not _git_ok(repo, \"merge-base\", \"--is-ancestor\", cited, head):"
 replace = "                if False:"
 test = "tests/test_evidence_commits.py::test_a_cited_commit_the_head_cant_reach_fails_the_body_check"
+
+[[mutant]]
+name = "governance leaves the template's banned-pattern log unchecked (audit item 6)"
+file = "scripts/governance.py"
+find = "        + check_banned(root, BANNED_PATTERNS)\n"
+replace = ""
+test = "tests/test_governance.py::test_the_templates_banned_pattern_log_names_only_tests_that_exist"
+
+[[mutant]]
+name = "the banned-entry check reads experiments/banned.toml whatever file it is given (audit item 6)"
+file = "scripts/governance.py"
+find = "    path = root / banned\n    if not path.is_file():\n"
+replace = "    banned = BANNED\n    path = root / banned\n    if not path.is_file():\n"
+test = "tests/test_governance.py::test_the_templates_banned_pattern_log_names_only_tests_that_exist"

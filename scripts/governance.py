@@ -322,6 +322,9 @@ def _missing_test(root: Path, test_id: str) -> str | None:
 
 
 BANNED = "experiments/banned.toml"
+# The template's own log of the code patterns it bans, same fields; governance checks it
+# when present (an adopted project has none), and a template test requires it.
+BANNED_PATTERNS = "banned-patterns.toml"
 BANNED_FIELDS = ("id", "pattern", "enforced_by", "first_seen")
 GATES = "experiment_graph/gates.py"
 
@@ -353,34 +356,34 @@ def _enforcer_problem(root: Path, where: str, enforced_by: str) -> str | None:
     )
 
 
-def check_banned(root: Path) -> list[str]:
-    """Each entry of `experiments/banned.toml` names what enforces it (steering's
-    condition c): an id, a one-line pattern, a test or gate that exists, and the run it
-    was first seen in. No file is nothing banned yet; a file with no entry, or one this
-    can't parse, fails."""
-    path = root / BANNED
+def check_banned(root: Path, banned: str = BANNED) -> list[str]:
+    """Each entry of `experiments/banned.toml` (or `banned`, the template's
+    `banned-patterns.toml`) names what enforces it (steering's condition c): an id, a
+    one-line pattern, a test or gate that exists, and where it was first seen. No file is
+    nothing banned yet; a file with no entry, or one this can't parse, fails."""
+    path = root / banned
     if not path.is_file():
         return []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as err:
-        return [f"{BANNED}: can't parse it ({err}); fix the TOML"]
+        return [f"{banned}: can't parse it ({err}); fix the TOML"]
     entries = data.get("banned")
     if not isinstance(entries, list) or not entries:
-        return [f"{BANNED} has no [[banned]] entries; add one or delete the file"]
+        return [f"{banned} has no [[banned]] entries; add one or delete the file"]
     problems = [
-        f"{BANNED}: unknown key {k}; only [[banned]] entries" for k in data if k != "banned"
+        f"{banned}: unknown key {k}; only [[banned]] entries" for k in data if k != "banned"
     ]
     seen: set[str] = set()
     for i, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
-            problems.append(f"{BANNED} entry {i} is not a table; write it as [[banned]]")
+            problems.append(f"{banned} entry {i} is not a table; write it as [[banned]]")
             continue
         ident = entry.get("id")
         where = (
-            f"{BANNED} {ident}"
+            f"{banned} {ident}"
             if isinstance(ident, str) and ident.strip()
-            else f"{BANNED} entry {i}"
+            else f"{banned} entry {i}"
         )
         for field in BANNED_FIELDS:
             value = entry.get(field)
@@ -859,6 +862,7 @@ def main(argv: list[str]) -> int:
         + check_repeated(root)
         + check_scenarios(root)
         + check_banned(root)
+        + check_banned(root, BANNED_PATTERNS)
         + corrections.check(root)
     )
     for problem in problems:

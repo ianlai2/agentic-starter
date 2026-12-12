@@ -840,6 +840,25 @@ def test_a_banned_entry_that_names_what_enforces_it_passes(tmp_path: Path) -> No
     assert g.check_banned(tmp_path / "nowhere") == []  # no file: nothing banned yet
 
 
+@pytest.mark.scenario("The template's banned-pattern log names only tests that exist")
+def test_the_templates_banned_pattern_log_names_only_tests_that_exist(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An audit of the template, item 6: the template keeps a log of the code patterns it bans,
+    each naming the test that bans it; governance checks the file when present (a project
+    adopted from the template has none) and the template must have it."""
+    root = _banned_repo(tmp_path, _entry())
+    (root / g.BANNED_PATTERNS).write_text(_entry(enforced_by="tests/test_x.py::test_gone"))
+    problems = g.check_banned(root, g.BANNED_PATTERNS)
+    assert any(g.BANNED_PATTERNS in p and "test_gone" in p for p in problems), problems
+    assert g.main(["governance", str(root)]) == 1
+    assert "test_gone" in capsys.readouterr().err
+    (root / g.BANNED_PATTERNS).write_text("# nothing yet\n")
+    assert any("no [[banned]] entries" in p for p in g.check_banned(root, g.BANNED_PATTERNS))
+    assert (REPO_ROOT / g.BANNED_PATTERNS).is_file(), "the template keeps its banned-pattern log"
+    assert g.check_banned(REPO_ROOT, g.BANNED_PATTERNS) == []
+
+
 @pytest.mark.scenario("A banned entry naming a test that doesn't exist fails the lint")
 def test_a_banned_entry_naming_a_test_that_doesnt_exist_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
