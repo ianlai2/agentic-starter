@@ -14,6 +14,7 @@
 
 - Before the build, against stubs (`problems` returning nothing, `seeds_record` an empty dict): 12 of the 13 new tests failed by assertion, among them `test_a_commit_adding_evidence_without_its_seeds_in_used_seeds_fails` (no problem reported for the commit adding seeds [8, 9]), `test_ci_runs_the_seed_record_check` (the lint job's checkout had no `fetch-depth: 0`), and `test_the_end_of_a_run_records_the_seeds_its_job_used` (`assert {} == {'run_id': 'r1', ...}`). The one that passed is the gate's, which states what the gate already does: an evidence folder's seeds stay fresh to it.
 - Mutants, each caught by an assertion: the check reads only the last commit of the range, so a later fix excuses the commit that added the evidence; the check passes a record it can't read; the end of a run records every run's seeds as its own.
+- The rule's start, a fourth mutant (every report taken for one committed before the check existed), caught under the strict harness: `1 passed, 214 deselected` (2026-12-12).
 - The rule's start, before the fix (2026-12-12): `test_a_report_committed_before_the_check_existed_is_not_held_to_it` failed with `assert not True` (the report committed before the check was reported); CI's own failure is in run 48913580586's lint job, eight reports named.
 
 ## Spec gaps not closed
