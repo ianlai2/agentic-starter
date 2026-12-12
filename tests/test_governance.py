@@ -372,17 +372,25 @@ ITEMS_31_TO_34 = (
     "A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree,"
     " registry, evidence or scoring code; no user credentials in its environment or home; no"
     " network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate"
-    " not isolated)' and the human gate decides. Agentgraph's own dogfood in the cloud container"
-    " behind `--allow-full` is no exception: a dogfood gate that is not isolated reports"
-    " 'inconclusive (gate not isolated)' too, never a pass.",
+    " not isolated)' and the human gate decides. In agentgraph's own dogfood in the cloud"
+    " container behind `--allow-full`, a test gate that is not isolated is accepted for dogfood"
+    " only and reports 'inconclusive (gate not isolated), accepted for dogfood', never 'pass'.",
+)
+ITEM_35 = (
+    "A mutant counts as caught only when the unchanged target test passes in the same copy of"
+    " the repository and the mutant makes that test fail by an assertion (or"
+    " `pytest.raises`/`pytest.fail`, or an exception the mutant names as expected), never by a"
+    " name, import or syntax error, a set-up error or a wait that runs out; the harness that"
+    " decides this is itself under test."
 )
 
 
-def test_the_checklist_has_the_34_items_word_for_word() -> None:
+def test_the_checklist_has_the_35_items_word_for_word() -> None:
     """The owner's list as approved on 2026-12-10 (items 31 to 34 and the sentences added to
-    items 16 and 19), and item 30 as decided on 2026-12-11; both repos pin this text."""
-    assert len(g.PR_CHECKLIST) == 34
-    assert len(set(g.PR_CHECKLIST)) == 34
+    items 16 and 19), item 30 as decided on 2026-12-11, and item 35 and item 34's last
+    sentence as decided on 2026-12-12; both repos pin this text."""
+    assert len(g.PR_CHECKLIST) == 35
+    assert len(set(g.PR_CHECKLIST)) == 35
     assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
     assert g.PR_CHECKLIST[15] == ITEM_16
     assert g.PR_CHECKLIST[18] == ITEM_19
@@ -396,14 +404,15 @@ def test_the_checklist_has_the_34_items_word_for_word() -> None:
         " never counts: a red that turned green on a re-run is a flake, recorded under the"
         " failure protocol with its fix pushed, and the new head must be green on attempt 1."
     )
-    assert g.PR_CHECKLIST[30:] == ITEMS_31_TO_34
+    assert g.PR_CHECKLIST[30:34] == ITEMS_31_TO_34
+    assert g.PR_CHECKLIST[34] == ITEM_35
 
 
 def test_the_template_as_written_fails() -> None:
     """The template itself, not filled in, must fail: every item is unanswered."""
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     problems = g.check_pr_body(text)
-    assert sum("not answered" in p for p in problems) == 34, problems
+    assert sum("not answered" in p for p in problems) == 35, problems
     assert any("Retro" in p for p in problems)
     assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
 
