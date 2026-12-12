@@ -5,6 +5,8 @@
 - [wrong-command] Committed (96e534a6) after ruff and the targeted tests but before mypy: `bind.problems` read `block.get("name")` where mypy can't see `block` is a dict (`union-attr`) → the check for a per-seed baseline now tests `block` itself, and mypy runs before the next commit.
 - [wrong-command] `test_the_gpu_allowance_is_reserved_before_the_job_starts` stands in for `ExperimentJob.verify` with the old signature; once the job passed `baseline`, the stand-in raised, the job reported it, and the test failed on `seen == []` → the stand-in takes `baseline`. The test caught it as written; a stand-in that changes signature with the code it replaces is the existing mutant row's concern, so no new check.
 - [wrong-command] "Every caller updated" missed `tests/graph/test_bind.py`: its blocks (`_prereg`) stated no hypothesis or baseline and its settings registered none, so 8 of its tests failed on the gate's new refusal in the first run of the gate files → the blocks state both and the settings register `default`; the regression showed only in the whole-file run, which the local run before a push repeats in every shard.
+- [masked-failure] The mutant run refused the bind mutant (`if ran != baseline:` → `if False:`): with the name check gone, `bind.problems` went on to the re-run and hit `settings.run_timeout`, missing from the test's stand-in settings, so the test failed by `AttributeError`, which the harness doesn't count → the stand-in has `run_timeout` and a re-run that agrees with the evidence, so only the name can refuse it and the mutant fails the test's assertion. The harness's rule did its job.
+- [wrong-command] Rewording the verifier's instructions (the hypothesis sentence) moved the text the mutant "the verifier isn't told to judge the change only" finds; `test_every_mutant_still_matches_the_code` failed → the mutant finds the reworded line and is caught again.
 
 ## Proofs that checks fail
 
@@ -23,3 +25,10 @@
 - The kit's `--baseline` goes to `drive` (which runs the baseline) and to `evidence` (which refuses a name other than the one the drive ran); the design named `evidence` only, but the run happens in `drive`.
 - Bind's `--baseline` is required: a call without the approved name can't say which baseline the evidence must be about.
 - A `{seed}` only in a shell comment doesn't count for a baseline command, in the gate as in the kit (`verify._uses_seed`), so the two readers agree; a test holds them to the same cases.
+
+## 2026-12-12 — Claude Code (agentic-starter cloud session), steering's item 5d
+
+- Done: tasks 1.1–4.2: the fields, the registered baselines (both forms, read alike by the kit and the gate), the job, the evidence and bind by name, the question, the brief and the verifier's input. Tests red first (above), six mutants, each caught; a run of the gate and kit test files (`test_experiment_graph`, `test_bind`, `test_gate_inputs`, `test_gate_reads`, kit `test_verify`) found the 10 failures the corrections above name, each rerun green once fixed (the whole suite runs in the local run before the push); ruff, format, mypy, governance and `openspec validate --all` clean.
+- Next: task 5.1: the local run before a push on the head that carries this change, then the push, CI on both systems, and one report with head and run.
+- Watch out: every pre-registration now needs `hypothesis` and `baseline`; a block without them is refused at once (steering's condition), so a project or test that writes one by hand must add both lines.
+
