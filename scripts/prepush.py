@@ -35,9 +35,9 @@ from typing import Any
 
 # Run in parallel as CI runs them, one group per worker, the shards of a group in turn.
 GROUPS: tuple[tuple[str, ...], ...] = (
-    ("graph", "mutants-3"),
+    ("graph-1", "mutants-3"),
     ("live", "rest", "mutants-2"),
-    ("mutants-1",),
+    ("graph-2", "mutants-1"),
 )
 ZERO = "0" * 40
 HOOK = (

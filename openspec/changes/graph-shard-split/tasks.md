@@ -1,7 +1,7 @@
 ## 1. The split
 
-- [ ] 1.1 Tests first (red in `notes.md`): `graph-1` and `graph-2` each run part of `test_experiment_graph.py` and together all of it; the deal is balanced to within one test's time at the measured seconds; the union rule on each system holds with the new names; reading the seconds from a log of `--durations` lines. A mutant.
-- [ ] 1.2 `tests/shards.py` (`GRAPH_SHARDS`, the deal, `--graph LOG`), `tests/graph_seconds.json`, CI's matrix, `scripts/prepush.py`'s groups; `tests/mutant_seconds.json` refreshed.
+- [x] 1.1 Tests first (red in `notes.md`): `graph-1` and `graph-2` each run part of `test_experiment_graph.py` and together all of it; the deal is balanced to within one test's time at the measured seconds; the union rule on each system holds with the new names; reading the seconds from a log of `--durations` lines. A mutant.
+- [x] 1.2 `tests/shards.py` (`GRAPH_SHARDS`, the deal, `--graph LOG`), `tests/graph_seconds.json`, CI's matrix, `scripts/prepush.py`'s groups; `tests/mutant_seconds.json` refreshed.
 
 ## 2. Records and the limit
 

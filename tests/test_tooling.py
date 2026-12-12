@@ -454,8 +454,8 @@ WINDOWS_DROPPED = {
 
 SHARDS_BROKEN = {
     "a-shard-dropped": (
-        "        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3]\n",
-        "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
+        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3]\n",
+        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2]\n",
         "on windows-latest no job runs",
     ),
     "a-shard-written-inline": (
@@ -465,12 +465,12 @@ SHARDS_BROKEN = {
     ),
     "a-shard-by-expression": (
         "          TEST_SHARD: ${{ matrix.shard }}\n",
-        "          TEST_SHARD: ${{ matrix.os == 'windows-latest' && 'graph' || matrix.shard }}\n",
+        "          TEST_SHARD: ${{ matrix.os == 'windows-latest' && 'graph-1' || matrix.shard }}\n",
         "job test: a TEST_SHARD this check cannot read",
     ),
     "an-unknown-shard": (
-        "        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3]\n",
-        "        shard: [graph, live, rest, mutants-1, mutants-2, mutants-3, extra]\n",
+        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3]\n",
+        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3, extra]\n",
         "job test: shards ['extra'] aren't in tests/shards.py",
     ),
     "a-filter-beside-the-shard": (
@@ -582,6 +582,57 @@ def test_the_shards_split_the_suite_and_a_missing_test_is_seen() -> None:
     one = sorted(each["mutants-2"])[0]
     short = lambda s: _collected(s) - {one}  # noqa: E731
     assert "on windows-latest no job runs 1 tests" in " ".join(shard_gaps(jobs, short))
+
+
+@pytest.mark.scenario("The graph tests are dealt between two shards")
+def test_the_graph_tests_are_dealt_between_two_shards() -> None:
+    """Steering's item 2 (2026-12-12): the graph file's tests are dealt between `graph-1`
+    and `graph-2` by the Windows seconds `tests/graph_seconds.json` measured, longest first
+    to the shard with the least so far; together they run each of the file's tests once,
+    neither is empty, and their loads differ by at most the longest test's time (a test the
+    file doesn't time counts at the shortest it gives). Every timed test is still collected,
+    so a renamed test can't leave its time behind unseen."""
+    from shards import GRAPH_FILE, GRAPH_SHARDS, graph_measured
+
+    seconds = graph_measured()
+    assert seconds, "tests/graph_seconds.json times no test"
+    fallback = min(seconds.values())
+    whole = {t for t in _collected(None) if t.startswith(GRAPH_FILE + "::")}
+    each = {s: _collected(s) for s in GRAPH_SHARDS}
+    assert all(each.values()), {s: len(t) for s, t in each.items()}
+    assert set().union(*each.values()) == whole, "the graph shards don't run the graph file"
+    assert sum(len(t) for t in each.values()) == len(whole), "a graph test in two shards"
+
+    def took(test: str) -> float:
+        return seconds.get(test.split("::", 1)[1], fallback)
+
+    load = {s: sum(took(t) for t in tests) for s, tests in each.items()}
+    assert max(load.values()) - min(load.values()) <= max(took(t) for t in whole), load
+    timed = {t.split("::", 1)[1] for t in whole}
+    assert set(seconds) <= timed, sorted(set(seconds) - timed)
+
+
+def test_the_graph_seconds_come_from_a_runs_log() -> None:
+    """`python tests/shards.py --graph LOG` reads the `--durations` lines of a graph shard's
+    log (with the runner's timestamps or without): each graph test's call, by its id in the
+    file; set-up and tear-down lines, other files' tests and lines that aren't a time are
+    skipped."""
+    from shards import graph_seconds_from_log
+
+    log = "\n".join([
+        "2026-12-12T03:26:48.9578779Z 58.10s call     tests/graph/test_experiment_graph.py::test_a",
+        "49.19s call     tests/graph/test_experiment_graph.py::test_b[second-verify-refused]",
+        "2026-12-12T03:26:48.9Z 30.51s call     tests/graph/test_experiment_graph.py::test_c[x, y]",
+        "12.00s setup    tests/graph/test_experiment_graph.py::test_a",
+        "9.00s call     tests/graph/test_live_run.py::test_d",
+        "============== 104 passed, 1287 deselected in 997.45s (0:16:37) ===============",
+        "6.25s call     tests\\graph\\test_experiment_graph.py::test_e",
+    ])  # fmt: skip
+    assert graph_seconds_from_log(log) == {
+        "test_a": 58.1, "test_b[second-verify-refused]": 49.19, "test_c[x, y]": 30.51,
+        "test_e": 6.25,
+    }  # fmt: skip
+    assert graph_seconds_from_log("no times here\n") == {}
 
 
 def test_the_long_mutant_runs_come_first_in_their_shard() -> None:

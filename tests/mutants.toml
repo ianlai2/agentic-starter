@@ -1557,3 +1557,17 @@ file = "tests/test_tooling.py"
 find = '            if name not in (governance.test_defs(root / file) or {}):'
 replace = '            if f"def {name}(" not in (root / file).read_text(encoding="utf-8"):'
 test = "tests/test_tooling.py::test_the_confirmation_check_catches_a_gone_test_and_a_missing_row"
+
+[[mutant]]
+name = "every graph test goes to the first graph shard (steering's item 2, 2026-12-12)"
+file = "tests/shards.py"
+find = "        load[where[tests[n]]] += took[tests[n]]\n"
+replace = "        load[where[tests[n]]] += 0.0\n"
+test = "tests/test_tooling.py::test_the_graph_tests_are_dealt_between_two_shards"
+
+[[mutant]]
+name = "the graph seconds take another file's tests from the log (steering's item 2, 2026-12-12)"
+file = "tests/shards.py"
+find = "            if path.replace(\"\\\\\", \"/\") == GRAPH_FILE:\n"
+replace = "            if path:\n"
+test = "tests/test_tooling.py::test_the_graph_seconds_come_from_a_runs_log"
