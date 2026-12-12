@@ -158,7 +158,9 @@ def _run_bind(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProces
     return subprocess.run(argv, cwd=REPO_ROOT, env=env, capture_output=True, timeout=120)
 
 
-def test_bind_reports_on_a_console_that_cannot_show_check_marks(tmp_path: Path) -> None:
+def test_bind_reports_without_raising_on_a_console_that_cannot_show_check_marks(
+    tmp_path: Path,
+) -> None:
     """Windows CI: with a cp1252 stdout, printing ✗ raised UnicodeEncodeError, so the
     binding read as a crash instead of naming the problem."""
     _, env = gates.trusted_python(sys.executable, REPO_ROOT, "experiment_graph.bind")

@@ -1,11 +1,14 @@
 ## Corrections
 
 - [masked-failure] Codex's second round on PR 5, row 1, kept as a stated limit until steering reopened it: the mutant probe recorded how the parent test failed, not why a child process it started exited, so a target asserting on a child's exit code counted the child's failure whatever its cause (an `ImportError` or a `TypeError` the mutation caused in the child) → the probe lists each child the test started with its exit status, a child hook records a Python child's uncaught exception (also under an environment of its own), and `judge` holds a child's failure to the parent's rule, less what the unchanged run's children did too; a mutant of each part.
+- [masked-failure] The sweep's run before a push at the first build (1500 collected) failed two mutants under the new rule. "a blocked run is reported dead" was refused for a grandchild's `CheckFailed` that the unchanged run had too: the unchanged run gave that failure to no test (its line was written after the test's result), and it was compared by full path, which holds the test's temporary folder, numbered afresh in each run → the unchanged run's children are read from its whole record, the mutant run's likewise (one target), and a failure is compared by exception and file name; the harness's small-repository test now goes through `caught` with a child that dies in both runs, and a mutant of the comparison is caught.
+- [masked-failure] The same run refused "bind crashes on a console that can't show check marks" because its target's child, `experiment_graph.bind`, died by `UnicodeEncodeError`: the crash is the defect the mutant puts back, which the target sees only as an exit status → the target is renamed to say what it claims (`test_bind_reports_without_raising_on_a_console_that_cannot_show_check_marks`) and the mutant names `UnicodeEncodeError` in `expect`, as the rule allows for such a claim.
 
 ## Proofs that checks fail
 
 - Before the hook (2026-12-12), `test_the_probe_sees_how_each_child_the_test_started_ended`: `AssertionError: {'tests/test_c.py::test_a_child_dies_of_an_import_error': [], 'tests/test_c.py::test_a_child_dies_of_a_value_error': [], 'tests/test_c.py::test_a_child_exits_one': [], 'tests/test_c.py::test_a_child_asserts_in_the_tests': []}` (`1 failed`, before the fifth case was added): no row listed a child.
 - With the hook and the rule: the test passes, with the harness's other small-repository tests (`6 passed`).
+- The run before a push of the first build (2026-12-12), shards mutants-2 and mutants-3: `a blocked run is reported dead ... AssertionError: a child it started (?) died by CheckFailed, not an assertion in the tests, nor an exception it names in \`expect\`` and `bind crashes on a console that can't show check marks ... a child it started (python -P -m experiment_graph.bind ...) died by UnicodeEncodeError, not an assertion in the tests, nor an exception it names in \`expect\``. After the fix both are caught, with the four child-probe mutants and the small-repository test (`7 passed`); before the file-name comparison the first was still refused when run alone.
 
 ## Spec gaps not closed
 
@@ -14,4 +17,5 @@
 ## Decisions made while user away
 
 - A child's failure is judged by the parent's rule rather than a new one, so `expect` names an exception the child may die by as it does for the parent; and a child failure the unchanged run had too is left out, since a target may start a child that is meant to fail.
+- A child failure is compared by exception and file name, not full path: a test's temporary folder is numbered afresh in each run, and a folder inside it can be named at random (three unchanged runs of the blocked-run target raised the one `CheckFailed` in `.../runs-e39b385b8931-a1/ml_checks/leakage.py`, `.../runs-333061b9a608-a1/...` and `.../runs-10f45298ae56-a1/...`), so no narrower key held across runs. Two failures of one exception in files of one name, in different folders, are treated as one; this is the more lenient reading, and it is stated in the spec.
 - The child hook chains to the `sitecustomize` it shadows, so a system's own start-up code still runs in the children.

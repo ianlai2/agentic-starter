@@ -73,7 +73,8 @@ name = "bind crashes on a console that can't show check marks"
 file = "experiment_graph/bind.py"
 find = '        sys.stdout.reconfigure(errors="replace")'
 replace = "        pass"
-test = "tests/graph/test_bind.py::test_bind_reports_on_a_console_that_cannot_show_check_marks"
+test = "tests/graph/test_bind.py::test_bind_reports_without_raising_on_a_console_that_cannot_show_check_marks"
+expect = ["UnicodeEncodeError"]
 
 [[mutant]]
 name = "the graph's children write in the console's encoding"
@@ -1752,8 +1753,8 @@ test = "tests/test_public_text.py::test_public_text_finds_what_should_not_be_pub
 [[mutant]]
 name = "a child's failure never keeps a mutant from counting (child-probe)"
 file = "tests/test_mutants.py"
-find = "        if child := _child_problem(r, before, allowed):\n"
-replace = "        if child := \"\":\n"
+find = "        if child := _child_problem(\n"
+replace = "        if child := \"\" and _child_problem(\n"
 test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
 
 [[mutant]]
@@ -1773,6 +1774,6 @@ test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_start
 [[mutant]]
 name = "a child failure the unchanged run had too is held against the mutant (child-probe)"
 file = "tests/test_mutants.py"
-find = "    before = _child_failures(baseline, target)\n"
+find = "    before = failures_of(getattr(baseline, \"children\", []))\n"
 replace = "    before: set[tuple[str, str]] = set()\n"
 test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"

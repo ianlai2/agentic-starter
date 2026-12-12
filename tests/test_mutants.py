@@ -39,6 +39,7 @@ import tempfile
 import tomllib
 import uuid
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any
 
@@ -86,20 +87,25 @@ def _matches(nodeid: str, target: str) -> bool:
     return nodeid == target or nodeid.startswith(target + "[")
 
 
-def _child_failures(rows: Iterable[dict[str, Any]], target: str) -> set[tuple[str, str]]:
-    return {
-        (str(c.get("exception")), str(c.get("file")))
-        for r in rows if _matches(r["nodeid"], target)
-        for c in r.get("children", []) if c.get("exception")
-    }  # fmt: skip
+def _where(c: dict[str, Any]) -> str:
+    """The file name a child's exception was raised in, without its folder: a test's own
+    temporary folder is numbered afresh in each run (pytest-12900, then pytest-12913)."""
+    return str(c.get("file")).replace("\\", "/").rsplit("/", 1)[-1]
 
 
-def _child_problem(row: dict[str, Any], before: set[tuple[str, str]], allowed: set[str]) -> str:
+def failures_of(children: Iterable[dict[str, Any]]) -> set[tuple[str, str]]:
+    """Each child failure as (exception, the file name it was raised in)."""
+    return {(str(c["exception"]), _where(c)) for c in children if c.get("exception")}
+
+
+def _child_problem(
+    children: Iterable[dict[str, Any]], before: AbstractSet[tuple[str, str]], allowed: set[str]
+) -> str:
     """Why a failure of a child the test started keeps the test's failure from counting
     ('' when none does): a child's failure counts as the parent's would."""
-    for c in row.get("children", []):
+    for c in children:
         exc = c.get("exception")
-        if not exc or (str(exc), str(c.get("file"))) in before:
+        if not exc or (str(exc), _where(c)) in before:
             continue
         who = f"a child it started ({' '.join(c.get('argv') or ['?'])[:120]}) died by {exc}"
         if exc in BROKEN:
@@ -114,13 +120,15 @@ def _child_problem(row: dict[str, Any], before: set[tuple[str, str]], allowed: s
 
 def judge(
     rows: Iterable[dict[str, Any]], target: str, expect: Iterable[str] = (),
-    baseline: Iterable[dict[str, Any]] = (),
+    before: AbstractSet[tuple[str, str]] = frozenset(),
+    children: list[dict[str, Any]] | None = None,
 ) -> str:  # fmt: skip
     """'' when the probe's rows show `target` failing as a caught mutant must; otherwise
-    why it doesn't count. A child's failure that the unchanged run (`baseline`) had too is
-    not the mutant's."""
+    why it doesn't count. A child's failure is the failed row's own `children`, or all of
+    `children` when given (a run of the one target: every child failure its file holds,
+    also one written after the row); one in `before` (the unchanged run had it) is not the
+    mutant's."""
     rows = list(rows)
-    before = _child_failures(baseline, target)
     mine = [r for r in rows if _matches(r["nodeid"], target)]
     if not mine:
         return "the test didn't run"
@@ -136,7 +144,9 @@ def judge(
             return f"{how}: the mutant broke the code's loading, not its behaviour"
         if r.get("exception") == WAITED:
             return f"{how}: a wait ran out, which shows no state the test asserts"
-        if child := _child_problem(r, before, allowed):
+        if child := _child_problem(
+            r.get("children", []) if children is None else children, before, allowed
+        ):
             return f"{how}: {child}"
         if r.get("exception") in allowed - BROAD:
             continue
@@ -208,7 +218,10 @@ def caught(copy: Path, mutant: dict[str, Any], baseline: list[dict[str, Any]]) -
         target.write_text(original, encoding="utf-8")
     if rows.problem:
         return f"the run with the mistake didn't end normally ({rows.problem}): a crash is no catch"
-    return judge(rows, mutant["test"], mutant.get("expect", ()), baseline)
+    # Any child failure the unchanged run had, in any test: a line written after its test's
+    # row is the run's, not that test's (seen in the sweep: a grandchild's CheckFailed).
+    before = failures_of(getattr(baseline, "children", []))
+    return judge(rows, mutant["test"], mutant.get("expect", ()), before, rows.children)
 
 
 class Probe(list[dict[str, Any]]):
@@ -218,6 +231,7 @@ class Probe(list[dict[str, Any]]):
 
     problem = ""
     reaped: list[int]  # the processes the run left that the harness found, then ended
+    children: list[dict[str, Any]]  # every child failure the run's file holds, in its order
 
 
 NORMAL = (0, 1)  # all passed; some failed. Interrupted, internal error, usage: not normal.
@@ -409,6 +423,8 @@ def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
     found = [json.loads(x) for x in lines if x]
     rows = Probe(r for r in found if "session" not in r)
     rows.reaped = reaped
+    found_children = children.read_text(encoding="utf-8").splitlines() if children.exists() else []
+    rows.children = [json.loads(x) for x in found_children if x]
     ends = [r["session"] for r in found if "session" in r]
     if returncode not in NORMAL:
         rows.problem = f"pytest exited {returncode}"
@@ -678,8 +694,38 @@ def test_the_probe_sees_how_each_child_the_test_started_ended(tmp_path: Path) ->
     assert judge(rows, t + "dies_of_a_value_error", expect=["ValueError"]) == ""
     assert judge(rows, t + "exits_one") == ""  # its exit status is the code's behaviour
     assert judge(rows, t + "asserts_in_the_tests") == ""
-    assert judge(rows, t + "dies_of_a_value_error", baseline=rows) == ""  # not the mutant's
+    before = failures_of(rows.children)  # as if the unchanged run's children had them
+    assert judge(rows, t + "dies_of_a_value_error", before=before) == ""  # not the mutant's
+    assert "ImportError" in judge(rows, t + "exits_one", children=rows.children)
     assert "ValueError" in judge(rows, t + "given_its_own_env_dies_of_a_value_error")
+    # Through `caught`: a child failure the unchanged run had too is not held against the
+    # mutant, which is caught by its assertion; any other child failure still is.
+    (tmp_path / "calc.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (tests / "test_v.py").write_text(NOISY_CHILD, encoding="utf-8")
+    v = "tests/test_v.py::test_value"
+    baseline = _probe(tmp_path, [v], tmp_path / "baseline.jsonl", timeout=120)
+    assert [r["outcome"] for r in baseline] == ["passed"], baseline
+    assert failures_of(baseline.children) == {("ValueError", "<string>")}, baseline.children
+    mutant = {"name": "m", "file": "calc.py", "find": "VALUE = 1", "replace": "VALUE = 2"}
+    assert caught(tmp_path, {**mutant, "test": v}, baseline) == ""
+    noisier = {**mutant, "replace": "VALUE = 2\nraise_in_child = 'TypeError'"}
+    why = caught(tmp_path, {**noisier, "test": v}, baseline)
+    assert "a child it started" in why and "TypeError" in why, why
+
+
+NOISY_CHILD = """
+import subprocess
+import sys
+
+import calc
+
+
+def test_value():
+    # The child dies in the unchanged run too; the test doesn't look at how it ended.
+    kind = getattr(calc, "raise_in_child", "ValueError")
+    subprocess.run([sys.executable, "-c", f"raise {kind}('noise')"])
+    assert calc.VALUE == 1
+"""
 
 
 UNCHANGED_FAILS = """
