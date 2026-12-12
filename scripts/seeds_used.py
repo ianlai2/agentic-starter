@@ -144,36 +144,46 @@ def _before(repo: Path, rule: str | None, commit: str) -> bool:
 
 
 def _came_on(repo: Path, commit: str, path: str) -> str | None:
-    """The commit that brought `path` onto `commit`'s first-parent line (a merge, for a file
-    a branch added), or None when git can't say."""
+    """The commit that brought `path`'s content in `commit` onto `commit`'s first-parent line:
+    the latest one there that changed it (a merge, for content a branch brought), never the
+    earliest that added the path (codex, row 2 of the review of 995264c..77fb5b5: a report
+    added before the check, deleted and added again, or written over, kept the first
+    addition's exemption). None when git can't say."""
     log = _git(
-        repo, "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
-        "--format=%H", "--name-only", commit, "--", path,
+        repo, "log", "--first-parent", "--diff-merges=first-parent", "-1", "--format=%H",
+        commit, "--", path,
     )  # fmt: skip
     ids = [x for x in log.stdout.split() if len(x) == 40 and set(x) <= set("0123456789abcdef")]
-    return ids[-1] if log.returncode == 0 and ids else None
+    return ids[0] if log.returncode == 0 and ids else None
+
+
+def _blob(repo: Path, commit: str, path: str) -> str | None:
+    shown = _git(repo, "rev-parse", "--verify", "-q", f"{commit}:{path}")
+    return shown.stdout.strip() if shown.returncode == 0 and shown.stdout.strip() else None
 
 
 def _held(repo: Path, rule: str | None, commit: str, path: str) -> bool:
     """Whether the report at `path` in `commit` is held to the rule: it is unless the commit
-    that brought it onto `commit`'s first-parent line came before the check. A merge that
-    brought it from a parent that already had the check (CI's checkout of a pull request is
-    GitHub's merge of its head, check and all, into its base) leaves it to that parent's
-    history; brought from a parent without the check, the merge is where it meets the rule."""
+    that brought its content onto `commit`'s first-parent line came before the check. A merge
+    that brought it from a parent holding the same content and the check (CI's checkout of a
+    pull request is GitHub's merge of its head, check and all, into its base) leaves it to
+    that parent's history; brought from a parent without the check, the merge is where it
+    meets the rule, and content no parent holds is the merge's own."""
     came = _came_on(repo, commit, path)
     if came is None:
         return True
     if _before(repo, rule, came):
         return False
     others = _git(repo, "rev-list", "--parents", "-n", "1", came).stdout.split()[2:]
-    holding = [p for p in others if _git(repo, "cat-file", "-e", f"{p}:{path}").returncode == 0]
+    blob = _blob(repo, came, path)
+    holding = [p for p in others if blob is not None and _blob(repo, p, path) == blob]
     if not holding:
         return True  # `came` added it itself: a commit, or a merge that wrote it
     return any(_before(repo, rule, p) or _held(repo, rule, p, path) for p in holding)
 
 
 def problems(repo: Path, base: str | None = None) -> list[str]:
-    """Every record a commit in `base..HEAD` added, checked at that commit (with a base),
+    """Every record a commit in `base..HEAD` added or changed, checked at that commit (with a base),
     and every record in HEAD's tree, checked at HEAD; a merge counts what it adds against
     each parent. A driver's report needs a record beside it, in the range and in HEAD's
     tree, unless it came in a commit from before the check was in the history (`_rule_from`;
@@ -190,7 +200,7 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
         for commit in listed.stdout.split():
             added = _git(
                 repo, "diff-tree", "-m", "--root", "--no-commit-id", "--name-only", "-r",
-                "--diff-filter=A", commit,
+                "--diff-filter=ACMRT", commit,
             )  # fmt: skip
             names = "\n".join(dict.fromkeys(added.stdout.splitlines()))
             for path in _records(names):

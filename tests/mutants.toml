@@ -1566,6 +1566,20 @@ replace = '    if test_id in ONE_SYSTEM:'
 test = "tests/test_governance.py::test_a_test_one_system_never_collects_is_excused_only_there"
 
 [[mutant]]
+name = "a report's exemption follows the earliest commit that added its path (codex, row 2 of the review of 995264c..77fb5b5)"
+file = "scripts/seeds_used.py"
+find = '        repo, "log", "--first-parent", "--diff-merges=first-parent", "-1", "--format=%H",'
+replace = '        repo, "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A", "--reverse", "--format=%H",'
+test = "tests/test_seeds_used.py::test_a_report_brought_back_or_rewritten_after_the_check_is_held_to_it"
+
+[[mutant]]
+name = "the exempted runs' seeds aren't read from their evidence (codex, row 8 of the review of 995264c..77fb5b5)"
+file = "tests/test_seeds_used.py"
+find = '        return {int(seed) for seed in json.loads(evidence)["seeds"]}'
+replace = '        return set()'
+test = "tests/test_seeds_used.py::test_an_exempted_run_whose_evidence_ran_a_seed_used_seeds_lacks_is_found"
+
+[[mutant]]
 name = "every graph test goes to the first graph shard (steering's item 2, 2026-12-12)"
 file = "tests/shards.py"
 find = "        load[where[tests[n]]] += took[tests[n]]\n"

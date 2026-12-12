@@ -13,3 +13,4 @@
 
 - [x] 3.1 The experiment-graph spec, an AGENTS row, `notes.md`; the run before a push; one report with head and run.
 - [x] 3.2 CI's merge checkout of a pull request (its lint job at 1e4a109): a merge leaves a report it brought from a parent that held the check to that parent's history; a test of CI's shape, red first, and a mutant.
+- [x] 3.3 Codex's rows 2 and 8 of the review of 995264c..77fb5b5: the exemption follows the report's present content, not the path's first addition; the exempted runs' seeds read from their committed evidence; red first, a mutant each.

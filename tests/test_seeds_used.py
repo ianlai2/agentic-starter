@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -179,6 +181,33 @@ def test_a_report_committed_before_the_check_existed_is_not_held_to_it(
     assert not any(early[:12] in p or rule[:12] in p for p in found), found
 
 
+@pytest.mark.scenario(
+    "A report deleted and added again, or rewritten, after the check is held to it"
+)
+@pytest.mark.parametrize("again", ["deleted-and-added-again", "rewritten"])
+def test_a_report_brought_back_or_rewritten_after_the_check_is_held_to_it(
+    repo: tuple[Path, str], again: str
+) -> None:
+    """Codex, row 2 of the review of 995264c..77fb5b5: the exemption followed the earliest
+    commit that added the path, so a report added before the check, deleted, and added again
+    after it (or written over with a new run's report) escaped. The exemption belongs to the
+    content in the tree: the commit that last brought it there must come before the check."""
+    root, base = repo
+    report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
+    _commit(root, {REPORT: report}, "a live run's evidence, before the rule")
+    _commit(root, {"scripts/seeds_used.py": "# the check\n"}, "the check")
+    if again == "deleted-and-added-again":
+        _git(root, "rm", "-q", REPORT)
+        _git(root, "commit", "-qm", "drop the report")
+        late = _commit(root, {REPORT: report}, "the same report again, no record")
+    else:
+        rewritten = json.dumps({"case": "control", "clone_sha": "b" * 40, "run_id": "run-2"})
+        late = _commit(root, {REPORT: rewritten}, "a new run's report over the old one")
+    found = su.problems(root, base=base)
+    assert any(late[:12] in p for p in found), found
+    assert any(f"{REPORT} at HEAD" in p for p in found), found
+
+
 @pytest.mark.scenario("A record naming another project's settings fails")
 def test_a_record_is_bound_to_the_settings_of_the_project_that_ran(
     repo: tuple[Path, str],
@@ -307,26 +336,80 @@ def test_ci_runs_the_seed_record_check() -> None:
 # below-threshold pre-registered seeds 1 to 8, but its `evidence.json` holds 3 to 7 only and
 # its gate said the baseline is None for seeds 1, 2 and 8: they never ran.
 LIVE = "openspec/changes/archive/2026-12-09-experiment-graph/live-run/"
-EXEMPT: dict[str, list[int] | None] = {
-    LIVE + "2026-12-11-fourth-attempt/below-threshold": [3, 4, 5, 6, 7],
-    LIVE + "2026-12-11-fourth-attempt/control": [3, 4, 5, 6, 7],
-    LIVE + "2026-12-11-third-attempt/below-threshold": [3, 4, 5, 6, 7],
-    LIVE + "2026-12-11-third-attempt/control": [3, 4, 5, 6, 7],
-    LIVE + "2026-12-11-third-attempt/leaky": None,  # verify launch failed
-    LIVE + "2026-12-11/control-attempt1": None,  # verify doctor failed
-    LIVE + "control-attempt1": None,  # never started
-    LIVE + "control-attempt2": None,  # stalled at the implementer
+# The eight live runs whose reports were committed before the check existed. What each ran
+# is read from its committed evidence (`seeds_ran`), never written here (codex, row 8 of
+# the review of 995264c..77fb5b5).
+EXEMPT = {
+    LIVE + "2026-12-11-fourth-attempt/below-threshold",
+    LIVE + "2026-12-11-fourth-attempt/control",
+    LIVE + "2026-12-11-third-attempt/below-threshold",
+    LIVE + "2026-12-11-third-attempt/control",
+    LIVE + "2026-12-11-third-attempt/leaky",
+    LIVE + "2026-12-11/control-attempt1",
+    LIVE + "control-attempt1",
+    LIVE + "control-attempt2",
 }
+
+
+def seeds_ran(read: Callable[[str], str | None], folder: str) -> set[int]:
+    """The seeds a live run's job ran, read from what the driver committed for it: the job's
+    own `evidence.json` where it was kept; otherwise, once an implementer handed off (the
+    job may have started), the approved pre-registration's seeds, held to the count the
+    gate judged where it judged; a run with no handoff, or no state at all, ran none."""
+    evidence = read(f"{folder}/evidence.json")
+    if evidence is not None:
+        return {int(seed) for seed in json.loads(evidence)["seeds"]}
+    state = read(f"{folder}/state.json")
+    if state is None:
+        return set()  # the driver kept no state: the graph never started
+    artifacts = {a["key"]: a["content"] for a in json.loads(state)["mailbox.db:artifacts"]}
+    if "handoff" not in artifacts:
+        return set()
+    seeds = {int(seed) for seed in tomllib.loads(artifacts["preregistration"])["seeds"]}
+    gate = json.loads(artifacts.get("gate", "{}"))
+    if "per_seed" in gate:
+        assert len(gate["per_seed"]) == len(seeds), f"{folder}: the gate judged other seeds"
+    return seeds
+
+
+def _committed(path: str) -> str | None:
+    from paths import REPO_ROOT
+
+    shown = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{path}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def test_an_exempted_run_whose_evidence_ran_a_seed_used_seeds_lacks_is_found() -> None:
+    """The derivation reads the job's evidence: a run whose evidence ran seed 99 is found to
+    have run it, and a run that handed off with no evidence kept ran its approved seeds."""
+    files = {
+        "a/evidence.json": json.dumps({"seeds": [3, 99]}),
+        "b/state.json": json.dumps(
+            {"mailbox.db:artifacts": [
+                {"key": "preregistration", "content": "seeds = [3, 4]\n"},
+                {"key": "handoff", "content": "{}"},
+            ]}
+        ),
+        "c/state.json": json.dumps(
+            {"mailbox.db:artifacts": [{"key": "preregistration", "content": "seeds = [5]\n"}]}
+        ),
+    }  # fmt: skip
+    assert seeds_ran(files.get, "a") == {3, 99}
+    assert seeds_ran(files.get, "b") == {3, 4}
+    assert seeds_ran(files.get, "c") == set()
 
 
 def test_the_reports_the_check_exempts_ran_only_seeds_used_seeds_names() -> None:
     """The check doesn't hold a report committed before it existed to the rule; that is
     safe only while every seed those runs ran is in the toy's `used_seeds`, the settings
     their projects were built from. The reports without a record are exactly the eight
-    known ones (a new one fails here as well as in CI's lint job), and their seeds are
-    named."""
-    import tomllib
-
+    known ones (a new one fails here as well as in CI's lint job), and the seeds they ran
+    are read from their committed evidence (`seeds_ran`)."""
     from paths import REPO_ROOT
 
     tracked = subprocess.run(
@@ -347,7 +430,7 @@ def test_the_reports_the_check_exempts_ran_only_seeds_used_seeds_names() -> None
         if driver and not (path.parent / su.NAME).exists():
             found.add(path.parent.relative_to(REPO_ROOT).as_posix())
     assert found == set(EXEMPT)
-    settings = tomllib.loads((REPO_ROOT / SETTINGS).read_text(encoding="utf-8"))["verify"]
-    ran = {seed for seeds in EXEMPT.values() for seed in seeds or []}
-    assert ran, "no exempted run ran a seed: the list is out of date"
+    settings = tomllib.loads(_committed(SETTINGS) or "")["verify"]
+    ran = {seed for folder in EXEMPT for seed in seeds_ran(_committed, folder)}
+    assert ran, "no exempted run ran a seed: the evidence is out of date"
     assert ran <= set(settings["used_seeds"]), sorted(ran - set(settings["used_seeds"]))

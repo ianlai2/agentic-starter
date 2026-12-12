@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A run's used seeds are recorded beside its evidence and committed with it
-The bounded live run's driver SHALL write `seeds-used.json` into its evidence folder at the end of every run: the run id, the approved base, the seeds the registry recorded for the run, the verifier's gate label (missing: exploratory), the settings file whose `used_seeds` must name them (the settings of the project the driver builds the run from), and the `used_seeds` line that adds them; what it can't read, whatever the settings' shape, is its `problem`, never an exception. Its report and end text SHALL say in one line that the seeds count as used elsewhere only once that line is committed. A CI check SHALL fail a commit that adds a `seeds-used.json` while the settings file it names, at that commit, leaves any of its seeds out of `used_seeds`, SHALL fail a record that names any other settings file, SHALL fail a commit (a merge against each parent) that adds a driver's report with no record beside it, and such a report in the head's tree, a merge leaving a report it brought from a parent that already held the check to that parent's history (CI checks a pull request out as its head merged into its base), and SHALL fail closed on a file, settings or list it can't read. The gate SHALL read `used_seeds` only at the approved base, never from an evidence folder.
+The bounded live run's driver SHALL write `seeds-used.json` into its evidence folder at the end of every run: the run id, the approved base, the seeds the registry recorded for the run, the verifier's gate label (missing: exploratory), the settings file whose `used_seeds` must name them (the settings of the project the driver builds the run from), and the `used_seeds` line that adds them; what it can't read, whatever the settings' shape, is its `problem`, never an exception. Its report and end text SHALL say in one line that the seeds count as used elsewhere only once that line is committed. A CI check SHALL fail a commit that adds a `seeds-used.json` while the settings file it names, at that commit, leaves any of its seeds out of `used_seeds`, SHALL fail a record that names any other settings file, SHALL fail a commit (a merge against each parent) that adds or changes a driver's report with no record beside it, and such a report in the head's tree, unless the commit that last brought the report's present content onto the first-parent line came before the earliest commit that added the check (never the earliest commit that added the path, so a report deleted and added again, or written over, after the check is held to it), a merge leaving a report it brought, unchanged, from a parent that already held the check to that parent's history (CI checks a pull request out as its head merged into its base), and SHALL fail closed on a file, settings or list it can't read. The gate SHALL read `used_seeds` only at the approved base, never from an evidence folder.
 
 #### Scenario: The end of a run records its seeds
 - **GIVEN** a rehearsed run whose job recorded seeds 8 to 12
@@ -32,6 +32,11 @@ The bounded live run's driver SHALL write `seeds-used.json` into its evidence fo
 - **GIVEN** a base with neither the check nor the reports, and a head that adds an old report and then the check, merged into the base as CI checks a pull request out
 - **WHEN** the CI check reads the merge's range and its tree
 - **THEN** it passes; a report the head adds after the check, merged the same way, fails in the range and at the head
+
+#### Scenario: A report deleted and added again, or rewritten, after the check is held to it
+- **GIVEN** a driver's report committed before the check, then the check, then the report deleted and committed again, or written over with another run's report, with no record beside it
+- **WHEN** the CI check reads the range and the head's tree
+- **THEN** it fails at the commit that brought the report back or rewrote it, and at the head
 
 #### Scenario: The record never raises on settings of any shape
 - **GIVEN** settings at the base whose `verify` is `1`
