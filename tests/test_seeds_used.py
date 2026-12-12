@@ -102,8 +102,28 @@ def test_the_same_commit_with_its_seeds_passes(repo: tuple[Path, str]) -> None:
         ({EVIDENCE: _record([8], settings="nowhere/verify.toml")}, "nowhere/verify.toml"),
         ({EVIDENCE: _record([8]), SETTINGS: _settings(None)}, "no `used_seeds` list"),
         ({EVIDENCE: _record([8]), SETTINGS: "[verify\n"}, "can't be read"),
+        (
+            {
+                EVIDENCE: _record([8], settings="threshold.toml"),
+                "threshold.toml": "[verify]\nused_seeds = [8]\n",
+            },
+            "must name the project's experiments/verify.toml",
+        ),
+        (
+            {EVIDENCE: json.dumps({"settings": SETTINGS, "seeds": [], "problem": "locked"})},
+            "couldn't read the seeds its run used (locked)",
+        ),
     ],
-    ids=["not-json", "no-settings", "seeds-not-ints", "settings-missing", "no-list", "bad-toml"],
+    ids=[
+        "not-json",
+        "no-settings",
+        "seeds-not-ints",
+        "settings-missing",
+        "no-list",
+        "bad-toml",
+        "settings-not-verify-toml",
+        "record-with-a-problem",
+    ],
 )
 def test_a_record_or_settings_it_cant_read_fails_closed(
     repo: tuple[Path, str], files: dict[str, str], expected: str
@@ -112,6 +132,28 @@ def test_a_record_or_settings_it_cant_read_fails_closed(
     _commit(root, files, "unreadable")
     found = su.problems(root, base=base)
     assert any(expected in p for p in found), found
+
+
+REPORT = "openspec/changes/x/live-run/control/report.json"
+
+
+def test_a_driver_report_committed_without_its_seed_record_fails(repo: tuple[Path, str]) -> None:
+    """The obvious way around the check is to commit the run's evidence without its
+    `seeds-used.json`: a commit that adds a driver's `report.json` (one naming its case
+    and its clone) with no record beside it fails. Another file named report.json passes."""
+    root, base = repo
+    report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
+    adding = _commit(root, {REPORT: report, "docs/report.json": "{}"}, "evidence, no record")
+    found = su.problems(root, base=base)
+    assert len(found) == 1 and REPORT in found[0] and adding[:12] in found[0], found
+    assert "seeds-used.json" in found[0], found
+    fixed = _commit(
+        root,
+        {REPORT.replace("control", "leaky"): report,
+         EVIDENCE.replace("control", "leaky"): _record([])},
+        "evidence with its record",
+    )  # fmt: skip
+    assert not any(fixed[:12] in p for p in su.problems(root, base=base))
 
 
 def test_a_range_it_cant_list_fails_closed(repo: tuple[Path, str]) -> None:

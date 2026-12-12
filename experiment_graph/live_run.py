@@ -66,7 +66,6 @@ from .gates import (
     label_of,
     trusted_python,
 )
-from .registry import Registry
 
 LIMIT_SECONDS = 900.0
 LIMIT_CALLS = 12
@@ -555,37 +554,56 @@ SEEDS_FILE = "seeds-used.json"
 
 
 def seeds_record(snap: Snapshot, state: Path, clone: Path, base: str) -> dict[str, Any]:
-    """What the run's job recorded as used in the run's registry, the gate's label (none:
-    exploratory), the settings file whose `used_seeds` must name them (the template's toy,
-    which the driver builds its project from) and the line that adds them to the base's
-    list. Read from the driver's own state folder and clone, never the implementer's."""
+    """What the run's job recorded as used in the run's registry (read read-only), the
+    gate's label (none: exploratory), the settings file whose `used_seeds` must name them
+    (the template's toy, which the driver builds its project from) and the line that adds
+    them to the base's list. Read from the driver's own state folder and clone, never the
+    implementer's. It never raises: what it can't read is its `problem`, so the report,
+    written beside it, is never lost."""
     run = snap.run_id or ""
-    db = state / "runs.db"
-    recorded = Registry(db).used_seeds() if run and db.exists() else {}
-    seeds = sorted(s for s, runs in recorded.items() if run in runs)
-    try:
-        gate = json.loads(snap.artifacts.get(GATE) or "{}")
-    except json.JSONDecodeError:
-        gate = {}
-    line = None
-    if seeds:
-        listed = _git(clone, "show", f"{base}:{SETTINGS}")
-        if listed.returncode != 0:
-            raise RuntimeError(f"{SETTINGS} at the base can't be read: {listed.stderr.strip()}")
-        used = tomllib.loads(listed.stdout).get("verify", {}).get("used_seeds") or []
-        line = f"used_seeds = {sorted(set(used) | set(seeds))}"
-    return {
+    record: dict[str, Any] = {
         "run_id": run,
         "base": base,
-        "seeds": seeds,
-        "label": label_of(gate) if isinstance(gate, dict) else "exploratory",
+        "seeds": [],
+        "label": "exploratory",
         "settings": f"{TEMPLATE_TOY}/{SETTINGS}",
-        "used_seeds_line": line,
+        "used_seeds_line": None,
     }
+    try:
+        gate = json.loads(snap.artifacts.get(GATE) or "{}")
+        record["label"] = label_of(gate) if isinstance(gate, dict) else "exploratory"
+    except json.JSONDecodeError:
+        pass
+    db = _ro(state / "runs.db")
+    try:
+        q = "SELECT DISTINCT seed FROM seeds WHERE run_id = ? ORDER BY seed"
+        record["seeds"] = [int(r["seed"]) for r in _rows(db, q, run)] if run else []
+    except sqlite3.Error as e:
+        record["problem"] = f"the run's registry can't be read: {e}"
+        return record
+    finally:
+        if db is not None:
+            db.close()
+    if record["seeds"]:
+        listed = _git(clone, "show", f"{base}:{SETTINGS}")
+        try:
+            if listed.returncode != 0:
+                raise ValueError(listed.stderr.strip())
+            used = tomllib.loads(listed.stdout).get("verify", {}).get("used_seeds") or []
+            line = sorted({int(s) for s in used} | set(record["seeds"]))
+            record["used_seeds_line"] = f"used_seeds = {line}"
+        except (ValueError, TypeError, tomllib.TOMLDecodeError) as e:
+            record["problem"] = f"{SETTINGS} at the base can't be read: {e}"
+    return record
 
 
 def seeds_line(record: dict[str, Any]) -> str:
     """The one line of the report and the end text on the seeds the run used."""
+    if record.get("problem"):
+        return (
+            f"the seeds this run used can't be turned into a used_seeds line ({record['problem']});"
+            f" seeds read: {record['seeds']}; count every seed it pre-registered as used"
+        )
     if not record["seeds"]:
         return "no seeds were used: the run's registry recorded none"
     return (
@@ -824,7 +842,7 @@ def main(argv: list[str] | None = None, *, rehearsal: bool = False) -> int:
     out = report(args.case, snap, end, stop, sha)
     out["template_sha"] = _git(Path(args.template), "rev-parse", args.template_sha).stdout.strip()
     out["allow_same_vendor"] = args.allow_same_vendor
-    record = seeds_record(snap, state, clone, sha)
+    record = seeds_record(snap, state, clone, sha)  # never raises
     out["seeds_used"] = seeds_line(record)
     (evidence / "report.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     (evidence / SEEDS_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

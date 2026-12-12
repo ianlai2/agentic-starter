@@ -1367,6 +1367,20 @@ test = "tests/test_seeds_used.py::test_a_record_or_settings_it_cant_read_fails_c
 [[mutant]]
 name = "the end of a run records every run's seeds as its own (steering's item 5b)"
 file = "experiment_graph/live_run.py"
-find = "    seeds = sorted(s for s, runs in recorded.items() if run in runs)"
-replace = "    seeds = sorted(recorded)"
+find = '        q = "SELECT DISTINCT seed FROM seeds WHERE run_id = ? ORDER BY seed"'
+replace = '        q = "SELECT DISTINCT seed FROM seeds WHERE run_id = ? OR 1 ORDER BY seed"'
 test = "tests/graph/test_live_run.py::test_the_end_of_a_run_records_the_seeds_its_job_used"
+
+[[mutant]]
+name = "a run's report committed without its seed record passes (steering's item 5b, review)"
+file = "scripts/seeds_used.py"
+find = '    if _git(repo, "cat-file", "-e", f"{commit}:{beside}").returncode == 0:'
+replace = '    if True:'
+test = "tests/test_seeds_used.py::test_a_driver_report_committed_without_its_seed_record_fails"
+
+[[mutant]]
+name = "a seed record may name any file as the one that judges it (steering's item 5b, review)"
+file = "scripts/seeds_used.py"
+find = '    if settings != SETTINGS and not settings.endswith("/" + SETTINGS):'
+replace = '    if False:'
+test = "tests/test_seeds_used.py::test_a_record_or_settings_it_cant_read_fails_closed"

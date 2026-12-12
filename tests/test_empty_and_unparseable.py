@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import pandera.pandas as pa
 import pytest
+import seeds_used
 import vendor_graph
 from sklearn.preprocessing import StandardScaler
 
@@ -76,6 +77,7 @@ PARSER_MODULES = {
     "routing": routing,
     "ablate": ablate,
     "registry": registry,
+    "seeds_used": seeds_used,
 }
 
 
@@ -119,6 +121,14 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("public_text.added_lines", "empty"): "an empty diff adds no lines; check_diff refuses it",
     ("public_text.added_lines", "unparseable"): "splits a diff check_diff then checks",
     ("public_text.problems", "unparseable"): "any text is text: it reports what it finds",
+    ("seeds_used.main", "empty"): CLI,
+    ("seeds_used.main", "unparseable"): CLI,
+    ("seeds_used.unrecorded_report", "empty"): (
+        "a file that isn't a driver's report is not evidence to hold; check_record reads records"
+    ),
+    ("seeds_used.unrecorded_report", "unparseable"): (
+        "a file that isn't a driver's report is not evidence to hold; check_record reads records"
+    ),
     ("vendor_graph.main", "empty"): CLI,
     ("vendor_graph.main", "unparseable"): CLI,
     ("notes_evidence.main", "empty"): CLI,
@@ -194,6 +204,19 @@ class Case:
     run: Callable[[Path], Any]
     expect: type[BaseException] | str | bool
     match: str = ""
+
+
+def _seed_repo(t: Path, record: str | None) -> tuple[Path, str, str]:
+    """A git repository holding a `seeds-used.json` with `record` as its text, committed (None:
+    a repository with no commit at all): the repository, the commit and the record's path."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(t)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    if record is None:
+        return t, "HEAD", seeds_used.NAME
+    (t / seeds_used.NAME).write_text(record, encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "record"], check=True)
+    return t, "HEAD", seeds_used.NAME
 
 
 def raises(expect: type[BaseException], match: str, run: Callable[[Path], Any]) -> Case:
@@ -521,6 +544,14 @@ CASES: dict[str, dict[str, Case]] = {
     },
     "notes_evidence.check_notes": {
         "unparseable": reports(lambda t: notes_evidence.check_notes("## A run\n\x00 |\n", t)[0]),
+    },
+    "seeds_used.check_record": {
+        "empty": reports(lambda t: seeds_used.check_record(*_seed_repo(t, ""))),
+        "unparseable": reports(lambda t: seeds_used.check_record(*_seed_repo(t, "{x"))),
+    },
+    "seeds_used.problems": {
+        "empty": reports(lambda t: seeds_used.problems(_seed_repo(t, None)[0])),
+        "unparseable": reports(lambda t: seeds_used.problems(_seed_repo(t, "{x")[0])),
     },
     "vendor_graph.record_problems": {
         "empty": reports(lambda t: vendor_graph.record_problems({})),

@@ -1130,3 +1130,19 @@ def test_the_end_of_a_run_records_the_seeds_its_job_used(tmp_path: Path) -> None
     none = live_run.seeds_record(_ended("r3", gate), state, clone, base)
     assert none["seeds"] == [] and none["used_seeds_line"] is None, none
     assert live_run.seeds_line(none) == "no seeds were used: the run's registry recorded none"
+
+
+def test_a_seed_record_it_cant_read_never_costs_the_report(tmp_path: Path) -> None:
+    """The record is read after the run, so a failure there (the base's settings can't be
+    read) is written into the record and the report's line, never raised: the report is the
+    run's evidence. The CI check refuses a record that carries a problem."""
+    state = tmp_path / "state"
+    Registry(state / "runs.db").use_seeds("r1", [8])
+    not_a_repo = tmp_path / "clone"
+    not_a_repo.mkdir()
+    record = live_run.seeds_record(_ended("r1", None), state, not_a_repo, "b" * 40)
+    assert record["seeds"] == [8] and record["used_seeds_line"] is None, record
+    assert "can't be read" in record["problem"], record
+    line = live_run.seeds_line(record)
+    assert line.startswith("the seeds this run used can't be turned into a used_seeds line"), line
+    assert "[8]" in line, line

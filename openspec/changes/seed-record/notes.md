@@ -2,16 +2,23 @@
 
 ## Corrections
 
+- [masked-failure] A review before the push: the driver read the run's seeds (opening the registry read-write) before writing `report.json`, so a failure there (a locked registry, an unreadable settings file at the base) would have cost a live run its report → the record is read read-only and never raises: what it can't read is its `problem`, the report's line says so, and the CI check refuses a record carrying one; `test_a_seed_record_it_cant_read_never_costs_the_report`.
+- [masked-failure] Same review: an evidence folder committed without its `seeds-used.json` passed the check, the plain way around it → a commit that adds a driver's `report.json` (one naming its case and clone) with no record beside it fails; `test_a_driver_report_committed_without_its_seed_record_fails`, a mutant.
+- [masked-failure] Same review: the record named the settings file that judges it, any file → it must name the project's `experiments/verify.toml`; a case in `test_a_record_or_settings_it_cant_read_fails_closed`, a mutant. `seeds_used` joins the empty-and-unparseable meta-test's modules.
+
 ## Proofs that checks fail
+
+- The review's three fixes, before them: `test_a_seed_record_it_cant_read_never_costs_the_report` failed with `RuntimeError: experiments/verify.toml at the base can't be read: fatal: not a git repository`; `test_a_driver_report_committed_without_its_seed_record_fails` with `assert (0 == 1)` (no problem reported); the `settings-not-verify-toml` and `record-with-a-problem` cases with `AssertionError: []`.
 
 - Before the build, against stubs (`problems` returning nothing, `seeds_record` an empty dict): 12 of the 13 new tests failed by assertion, among them `test_a_commit_adding_evidence_without_its_seeds_in_used_seeds_fails` (no problem reported for the commit adding seeds [8, 9]), `test_ci_runs_the_seed_record_check` (the lint job's checkout had no `fetch-depth: 0`), and `test_the_end_of_a_run_records_the_seeds_its_job_used` (`assert {} == {'run_id': 'r1', ...}`). The one that passed is the gate's, which states what the gate already does: an evidence folder's seeds stay fresh to it.
 - Mutants, each caught by an assertion: the check reads only the last commit of the range, so a later fix excuses the commit that added the evidence; the check passes a record it can't read; the end of a run records every run's seeds as its own.
 
 ## Spec gaps not closed
 
-- A run not started by the driver (a launcher calling `graph.build` itself) writes no `seeds-used.json`: its seeds are used in its registry only. An evidence folder never committed is not seen either.
+- A run not started by the driver (a launcher calling `graph.build` itself) writes no `seeds-used.json`: its seeds are used in its registry only. An evidence folder never committed is not seen either. A report renamed or edited so it no longer names its case and clone is not taken for a driver's report.
+- The live-run folders committed before this check (11 Dec) have reports with no record; they are in no later range, so they stay as they are.
 - The check trusts the settings path the record names; a wrong path fails as missing, never passes.
-- The record reads the registry's `seeds` table without the ledger key (the driver doesn't hold it): a row deleted from the table before the end would be missing from the record, while the signed row, with a key, still counts it as used for the gate.
+- The record reads the registry's `seeds` table, read-only and without the ledger key (the driver doesn't hold it): a row deleted from the table before the end would be missing from the record, while the signed row, with a key, still counts it as used for the gate.
 
 ## Decisions made while user away
 

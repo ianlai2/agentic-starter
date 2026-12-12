@@ -9,6 +9,10 @@ leaves any of its seeds out of `used_seeds`. With `--base`, every commit in `bas
 that adds one is checked at that commit; the tree at HEAD is always checked. A record, a
 settings file or a list it can't read fails, never passes.
 
+A commit in the range that adds a driver's `report.json` with no record beside it fails
+too: the evidence committed without its seeds. Folders committed before this check (the
+live runs of 11 Dec) have none and are not in any later range.
+
 Can't see: a run whose evidence folder is never committed, or one not started by the
 driver (it writes no `seeds-used.json`).
 
@@ -26,6 +30,8 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 NAME = "seeds-used.json"
+REPORT = "report.json"  # the driver's report, written beside the record
+SETTINGS = "experiments/verify.toml"
 NO_BASE = ("", "0" * 40)  # a push that opens a branch has no previous commit
 
 
@@ -59,6 +65,14 @@ def check_record(repo: Path, commit: str, path: str) -> list[str]:
         return [f"{where} names no settings file whose `used_seeds` must name its seeds"]
     if not _ints(seeds):
         return [f"{where}: its seeds must be a list of integers"]
+    if record.get("problem"):
+        return [
+            f"{where}: the driver couldn't read the seeds its run used ({record['problem']}):"
+            " add every seed the run pre-registered to `used_seeds` and replace this record"
+            " with one that names them"
+        ]
+    if settings != SETTINGS and not settings.endswith("/" + SETTINGS):
+        return [f"{where} names {settings}: it must name the project's {SETTINGS}"]
     text = _git(repo, "show", f"{commit}:{settings}")
     if text.returncode != 0:
         return [f"{where} names {settings}, which isn't committed there"]
@@ -76,6 +90,25 @@ def check_record(repo: Path, commit: str, path: str) -> list[str]:
             " run's evidence, so its seeds count as used in every registry"
         ]
     return []
+
+
+def unrecorded_report(repo: Path, commit: str, path: str) -> list[str]:
+    """A driver's report (naming its case and its clone) added at `commit` with no record
+    beside it: the run's evidence committed without its seeds."""
+    shown = _git(repo, "show", f"{commit}:{path}")
+    try:
+        report = json.loads(shown.stdout) if shown.returncode == 0 else None
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(report, dict) or not {"case", "clone_sha"} <= report.keys():
+        return []
+    beside = path[: -len(REPORT)] + NAME
+    if _git(repo, "cat-file", "-e", f"{commit}:{beside}").returncode == 0:
+        return []
+    return [
+        f"{path} at {commit[:12]} is a run's report with no {NAME} beside it: commit the"
+        f" record the driver wrote with it, and its seeds in `used_seeds`"
+    ]
 
 
 def problems(repo: Path, base: str | None = None) -> list[str]:
@@ -96,6 +129,9 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
             )  # fmt: skip
             for path in _records(added.stdout):
                 found += check_record(repo, commit, path)
+            for path in added.stdout.splitlines():
+                if path == REPORT or path.endswith("/" + REPORT):
+                    found += unrecorded_report(repo, commit, path)
     tree = _git(repo, "ls-tree", "-r", "--name-only", "HEAD")
     if tree.returncode != 0:
         return [*found, f"can't list HEAD's tree: {tree.stderr.strip()}"]
