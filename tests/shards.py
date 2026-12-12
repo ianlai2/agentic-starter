@@ -3,8 +3,9 @@ TEST_SHARD (see .github/workflows/ci.yml), so the shards run in parallel on each
 leg runs into its limit as the suite grows.
 
 A test file goes to the shard FILES names (the slowest files, measured on Windows), the
-tests of `GRAPH_FILE` are dealt between the two graph shards and the mutants between the three
-mutants shards by measured time, and every other test goes to `rest`: so each test is in
+tests of `GRAPH_FILE` are dealt between the two graph shards and the mutants between the four
+mutants shards by measured time (a fourth since steering's word of 12 Dec: mutants-3 took 24.1
+minutes on Windows in run 48999180151), and every other test goes to `rest`: so each test is in
 exactly one shard. tests/test_tooling.py lists what each shard
 runs and fails when, on a system, their union is not the whole suite.
 
@@ -32,13 +33,15 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-SHARDS = ("graph-1", "graph-2", "live", "rest", "mutants-1", "mutants-2", "mutants-3")
+SHARDS = (
+    "graph-1", "graph-2", "live", "rest", "mutants-1", "mutants-2", "mutants-3", "mutants-4",
+)  # fmt: skip
 FILES = {"tests/graph/test_live_run.py": "live"}
 GRAPH_FILE = "tests/graph/test_experiment_graph.py"
 GRAPH_SHARDS = ("graph-1", "graph-2")
 GRAPH_SECONDS_FILE = Path(__file__).with_name("graph_seconds.json")
 MUTANTS_FILE = "tests/test_mutants.py"
-MUTANT_SHARDS = ("mutants-1", "mutants-2", "mutants-3")
+MUTANT_SHARDS = ("mutants-1", "mutants-2", "mutants-3", "mutants-4")
 SECONDS_FILE = Path(__file__).with_name("mutant_seconds.json")
 
 

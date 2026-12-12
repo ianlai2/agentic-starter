@@ -7,3 +7,4 @@
 
 - [x] 2.1 The agent-governance spec, the AGENTS ci-limit row, `notes.md`; the run before a push; CI on attempt 1 with the Windows times.
 - [x] 2.2 `MEASURED` and the test job's limit re-based on that run by the rule, in a commit naming it; one report with head, run and the times.
+- [x] 2.3 Steering's word of 12 Dec: a fourth mutant shard; the test job's measured time the largest of the last three green runs, by run id; red first (43 against 24.1), a mutant; the limit 49 until three green four-shard runs.

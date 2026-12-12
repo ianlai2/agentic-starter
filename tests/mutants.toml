@@ -1617,6 +1617,13 @@ replace = "            continue"
 test = "tests/graph/test_findings.py::test_a_malformed_table_row_is_reported_and_the_rest_still_shown"
 
 [[mutant]]
+name = "the test job's measured time is the latest green run's, not the largest of the last three (steering, 12 Dec)"
+file = "tests/test_tooling.py"
+find = "    return {system: max(t[system] for t in runs.values() if system in t) for system in systems}\n"
+replace = "    return {system: [t[system] for t in runs.values() if system in t][-1] for system in systems}\n"
+test = "tests/test_tooling.py::test_the_test_jobs_time_is_the_largest_of_the_last_three_green_runs"
+
+[[mutant]]
 name = "every graph test goes to the first graph shard (steering's item 2, 2026-12-12)"
 file = "tests/shards.py"
 find = "        load[where[tests[n]]] += took[tests[n]]\n"

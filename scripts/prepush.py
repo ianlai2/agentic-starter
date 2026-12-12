@@ -38,6 +38,7 @@ GROUPS: tuple[tuple[str, ...], ...] = (
     ("graph-1", "mutants-3"),
     ("live", "rest", "mutants-2"),
     ("graph-2", "mutants-1"),
+    ("mutants-4",),
 )
 ZERO = "0" * 40
 HOOK = (

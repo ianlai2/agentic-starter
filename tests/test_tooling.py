@@ -198,14 +198,46 @@ def unlisted(args: list[str]) -> list[str]:
 # took 19.1 on Windows (mutants-2), the slowest, and 10.9 on Linux (mutants-3); graph-1 11.2
 # and graph-2 12.1 on Windows. The test values were that run's, as for the mutants' split;
 # then run 48993811380 (at 52f441a) took 21.4 on Windows (mutants-3, green), longer.
+# Since steering's word of 12 Dec, the test job's time is the largest of the last three green
+# runs, kept by run id below. A green run is a CI run in which every leg of the test job (each
+# shard on each system) ended in success on attempt 1: a leg that failed or was re-run may
+# have stopped early, so its time says nothing about the limit. Each value is the slowest
+# leg's minutes on that system, from the job's start to its end. Add each new green run and
+# drop the oldest; the times of the three-shard runs stay until three green runs of four
+# mutant shards replace them.
+TEST_RUNS: dict[str, dict[str, float]] = {
+    "48918771110": {"ubuntu-latest": 12.2, "windows-latest": 21.9},  # 9b5f07e
+    "48988809079": {"ubuntu-latest": 10.9, "windows-latest": 19.1},  # 1e4a109
+    "48999180151": {"ubuntu-latest": 10.6, "windows-latest": 24.1},  # 77fb5b5
+}
+
+
+def largest(runs: dict[str, dict[str, float]]) -> dict[str, float]:
+    """Per system, the largest minutes any of `runs` took: never only the latest run's."""
+    systems = {system for times in runs.values() for system in times}
+    return {system: max(t[system] for t in runs.values() if system in t) for system in systems}
+
+
 MARGIN = 2
 MEASURED: dict[str, float | dict[str, float]] = {
     "changes": 0.1,
     "openspec": 0.2,
     "lint": 0.7,
     "graph": 10.7,
-    "test": {"ubuntu-latest": 10.9, "windows-latest": 21.4},
+    "test": largest(TEST_RUNS),
 }
+
+
+@pytest.mark.scenario("The test job's measured time is the largest of the last three green runs")
+def test_the_test_jobs_time_is_the_largest_of_the_last_three_green_runs() -> None:
+    """Steering, 12 Dec: one run's time set the limit, and the next run took longer (21.4
+    then 24.1 minutes on Windows). The test job's measured time is the largest of the last
+    three green runs, kept by run id, never the latest alone."""
+    assert len(TEST_RUNS) == 3, "keep exactly the last three green runs"
+    assert all(run.isdigit() for run in TEST_RUNS), list(TEST_RUNS)
+    assert MEASURED["test"] == largest(TEST_RUNS)
+    older, latest = {"ubuntu-latest": 12.0}, {"ubuntu-latest": 10.0}
+    assert largest({"1": older, "2": latest}) == {"ubuntu-latest": 12.0}
 
 
 def _pytest_steps(job: Any) -> list[tuple[list[str], dict[str, Any]]]:
@@ -444,8 +476,8 @@ WINDOWS_DROPPED = {
         " .jobs.test.steps[5].if",
     ),
     "continue-on-error": (
-        "    timeout-minutes: 43\n",
-        "    timeout-minutes: 43\n    continue-on-error: true\n",
+        "    timeout-minutes: 49\n",
+        "    timeout-minutes: 49\n    continue-on-error: true\n",
         "no continue-on-error (a failure must fail the run): .jobs.test",
     ),
     "runs-on-ubuntu": (
@@ -456,10 +488,13 @@ WINDOWS_DROPPED = {
 }
 
 
+MATRIX = (
+    "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3, mutants-4]\n"
+)
 SHARDS_BROKEN = {
     "a-shard-dropped": (
-        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3]\n",
-        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2]\n",
+        MATRIX,
+        MATRIX.replace(", mutants-4]", "]"),
         "on windows-latest no job runs",
     ),
     "a-shard-written-inline": (
@@ -473,8 +508,8 @@ SHARDS_BROKEN = {
         "job test: a TEST_SHARD this check cannot read",
     ),
     "an-unknown-shard": (
-        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3]\n",
-        "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3, extra]\n",
+        MATRIX,
+        MATRIX.replace("mutants-4]", "mutants-4, extra]"),
         "job test: shards ['extra'] aren't in tests/shards.py",
     ),
     "a-filter-beside-the-shard": (
@@ -513,9 +548,9 @@ SHARDS_BROKEN = {
         "job test: its pytest step sets PYTEST_ADDOPTS",
     ),
     "the-test-limit-under-twice-its-time": (
-        "    timeout-minutes: 43\n",
-        "    timeout-minutes: 42\n",
-        "job test on windows-latest: timeout 42 min is under 2x its measured 21.4 min",
+        "    timeout-minutes: 49\n",
+        "    timeout-minutes: 48\n",
+        "job test on windows-latest: timeout 48 min is under 2x its measured 24.1 min",
     ),
     "the-graph-limit-under-twice-its-time": (
         "    timeout-minutes: 22\n",
