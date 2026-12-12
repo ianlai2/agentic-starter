@@ -1314,9 +1314,18 @@ test = "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_f
 [[mutant]]
 name = "the probe's record of the session's end is not compared with the exit code (codex, PR 5 second round, row 2)"
 file = "tests/test_mutants.py"
-find = "    elif ends != [done.returncode]:\n"
+find = "    elif ends != [returncode]:\n"
 replace = "    elif False:\n"
 test = "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_for_nothing"
+
+[[mutant]]
+name = "the harness ends nothing a run leaves (steering, after a local run left 37 processes)"
+file = "tests/test_mutants.py"
+find = """    tree.kill()
+    tree.close()
+    marked = _marked(token)"""
+replace = """    marked: list[int] = []"""
+test = "tests/test_mutants.py::test_a_tests_children_dont_outlive_the_harnesss_run"
 
 [[mutant]]
 name = "the vacuity rule passes having read no test files (codex, PR 5 second round, row 7)"

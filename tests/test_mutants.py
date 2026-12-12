@@ -24,17 +24,22 @@ target that asserts on a child's exit code counts the child's failure whatever i
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import tomllib
+import uuid
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import pytest
+import waits
 
 ROOT = Path(__file__).resolve().parent.parent
 MUTANTS: list[dict[str, Any]] = tomllib.loads(
@@ -174,29 +179,85 @@ class Probe(list[dict[str, Any]]):
 NORMAL = (0, 1)  # all passed; some failed. Interrupted, internal error, usage: not normal.
 
 
+REAP = "MUTANT_RUN"  # each run's processes carry MUTANT_RUN=<the run's token>
+
+
+def _marked(token: str) -> list[int]:
+    """Linux: the processes whose environment holds this run's marker, never this one.
+    Elsewhere: none (no `/proc` to read)."""
+    proc = Path("/proc")
+    if sys.platform != "linux" or not proc.is_dir():
+        return []
+    entry = f"{REAP}={token}".encode()
+    found = []
+    for path in proc.iterdir():
+        if not path.name.isdigit() or int(path.name) == os.getpid():
+            continue
+        try:
+            environ = (path / "environ").read_bytes()
+        except OSError:  # gone, or not ours to read
+            continue
+        if entry in environ.split(b"\0"):
+            found.append(int(path.name))
+    return found
+
+
+def _reap(tree: Any, token: str) -> None:
+    """End what a run left: its process group or job, then (Linux) each process still
+    carrying the run's marker, which finds one that started a session of its own; wait
+    until each is gone."""
+    from agentgraph.runners.procs import pid_alive
+
+    tree.kill()
+    tree.close()
+    marked = _marked(token)
+    for pid in marked:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+    waits.until_sync(
+        "every process the run left is gone", lambda: not any(pid_alive(p) for p in marked)
+    )
+
+
 def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
+    from agentgraph.runners.procs import ProcessTree, leader_exited
+
     out.unlink(missing_ok=True)
     # No bytecode: a mutant of the same size written in the same second as the last run
     # would load the stale .pyc, the code without the mistake (seen in the harness test).
-    env = dict(os.environ, MUTANT_PROBE=str(out), PYTHONDONTWRITEBYTECODE="1")
+    token = uuid.uuid4().hex
+    env = dict(os.environ, MUTANT_PROBE=str(out), PYTHONDONTWRITEBYTECODE="1", **{REAP: token})
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (str(copy / "tests"), env.get("PYTHONPATH", "")) if p
     )
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "mutant_probe"]
-    done = subprocess.run(
-        [*cmd, *tests], cwd=copy, env=env, capture_output=True, text=True, timeout=timeout
-    )
+    # An owned tree (a new session on POSIX, a job on Windows), waited for without reaping
+    # its leader, so the group it leads is still its own when what it left is ended.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        tree = ProcessTree(
+            [*cmd, *tests], cwd=str(copy), env=env, stdin=subprocess.DEVNULL,
+            stdout=stdout, stderr=stderr,
+        )  # fmt: skip
+        leader: subprocess.Popen[bytes] = tree.proc  # type: ignore[has-type]  # set in a branch upstream
+        try:
+            waits.until_sync(
+                f"pytest ended within {timeout} s", lambda: leader_exited(leader),
+                polls=int(timeout / waits.POLL),
+            )  # fmt: skip
+        finally:
+            _reap(tree, token)
+    returncode = leader.returncode
     lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
     found = [json.loads(x) for x in lines if x]
     rows = Probe(r for r in found if "session" not in r)
     ends = [r["session"] for r in found if "session" in r]
-    if done.returncode not in NORMAL:
-        rows.problem = f"pytest exited {done.returncode}"
-    elif ends != [done.returncode]:
+    if returncode not in NORMAL:
+        rows.problem = f"pytest exited {returncode}"
+    elif ends != [returncode]:
         rows.problem = (
-            f"pytest exited {done.returncode} without finishing its session"
+            f"pytest exited {returncode} without finishing its session"
             if not ends
-            else f"pytest exited {done.returncode}, but its session ended {ends}"
+            else f"pytest exited {returncode}, but its session ended {ends}"
         )
     return rows
 
@@ -515,3 +576,62 @@ def test_an_expect_that_could_go_soft_is_refused() -> None:
     assert expect_problems({**ok, "expect": ["NameError"]})
     assert expect_problems({**ok, "expect": []})
     assert expect_problems({**ok, "test": "t.py::test_the_budget_goes_nowhere"})
+
+
+LEAVES = """
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HOLD = [sys.executable, "-c", "import threading; threading.Event().wait()"]
+QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+APART = (
+    {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    if sys.platform == "win32"
+    else {"start_new_session": True}
+)
+
+
+def test_leaves_children():
+    same = subprocess.Popen(HOLD, **QUIET)
+    apart = subprocess.Popen(HOLD, **QUIET, **APART)
+    Path(os.environ["LEFT_PIDS"]).write_text(f"{same.pid} {apart.pid}", encoding="utf-8")
+"""
+
+
+def _end(pid: int) -> None:
+    """Stop a process this test started and the harness left running (the red run)."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)
+    else:
+        os.kill(pid, 9)
+
+
+@pytest.mark.scenario("A test's children don't outlive the harness's run")
+def test_a_tests_children_dont_outlive_the_harnesss_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local run before a push left 37 processes running over a day: a mutant broke the
+    live-run driver's tree kill, and the kill test's grandchild outlived the harness's run.
+    A target test here starts two children and returns, one in its process group and one
+    in a session (a process group on Windows) of its own, as the driver's child is; once
+    the harness's run of it ends, neither is running."""
+    from agentgraph.runners.procs import pid_alive
+
+    (tmp_path / "tests").mkdir()
+    shutil.copy(ROOT / "tests" / "mutant_probe.py", tmp_path / "tests" / "mutant_probe.py")
+    (tmp_path / "tests" / "test_leaves.py").write_text(LEAVES, encoding="utf-8")
+    left = tmp_path / "pids.txt"
+    monkeypatch.setenv("LEFT_PIDS", str(left))
+    rows = _probe(tmp_path, ["tests/test_leaves.py"], tmp_path / "p.jsonl", timeout=120)
+    pids = [int(p) for p in left.read_text(encoding="utf-8").split()]
+    try:
+        assert [r["outcome"] for r in rows] == ["passed"], rows
+        assert len(pids) == 2, pids
+        running = [p for p in pids if pid_alive(p)]
+        assert running == [], f"left running after the harness's run: {running}"
+    finally:
+        for pid in pids:
+            if pid_alive(pid):
+                _end(pid)
