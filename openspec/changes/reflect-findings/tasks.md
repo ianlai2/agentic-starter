@@ -15,4 +15,4 @@
 
 ## 4. Records
 
-- [ ] 4.1 The spec, AGENTS rows, `notes.md` (the weekly run recorded as not built); the run before a push; one report with head and run.
+- [x] 4.1 The spec, AGENTS rows, `notes.md` (the weekly run recorded as not built); the run before a push; one report with head and run.

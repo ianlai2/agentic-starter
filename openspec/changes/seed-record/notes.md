@@ -34,3 +34,8 @@
 - Done: tasks 1.1 to 2.3, test-first with three mutants.
 - Next: 3.1 (the run before a push, the report), then 5d.
 - Watch out: a live run's evidence folder committed to this repository now needs its seeds in the toy's `used_seeds` in the same commit.
+
+## 2026-12-12 — Claude Code (agentic-starter cloud session), the report
+- Done: the last task, pushed at 9b5f07e (CI run 48918771110 green on every job and step, attempt 1; 1392 collected in the run before the push); the report sent to steering with head and run.
+- Next: steering's word on the report; the change stays in progress, not archived, until then.
+- Watch out: nothing open from this push.

@@ -157,7 +157,8 @@ jobs:
     # mutants, mutants-1 took 27.4 min on Windows and 11.5 on Linux (run 48888289116). With
     # the mutants in three shards, the slowest took 16.4 min on Windows (graph) and 10.3 on
     # Linux (run 48904420443); then 21.6 on Windows (graph) and 12.7 on Linux (run
-    # 48913580586). The limit is twice the slowest, rounded up, and
+    # 48913580586), and 21.8 on Windows (mutants-2, run 48918771110). The limit is twice the
+    # slowest, rounded up, and
     # tests/test_tooling.py fails when a limit is under twice the measured time (MEASURED).
     timeout-minutes: 44
     defaults:

@@ -20,4 +20,4 @@
 
 ## 5. Records
 
-- [ ] 5.1 The specs, AGENTS rows, `notes.md`; the run before a push; one report with head and run.
+- [x] 5.1 The specs, AGENTS rows, `notes.md`; the run before a push; one report with head and run.

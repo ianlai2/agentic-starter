@@ -11,4 +11,4 @@
 
 ## 3. Records
 
-- [ ] 3.1 The experiment-graph spec, an AGENTS row, `notes.md`; the run before a push; one report with head and run.
+- [x] 3.1 The experiment-graph spec, an AGENTS row, `notes.md`; the run before a push; one report with head and run.

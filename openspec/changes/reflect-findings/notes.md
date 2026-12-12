@@ -40,3 +40,8 @@
 - Done: tasks 1-3 built test-first (findings table and signing, the finisher's, driver's and proposer gate's calls, the brief's section, the banned lint, the proposal's repeats), five mutants, the AGENTS row.
 - Next: the mutant run on the commit, task 4.1 (the run before a push, one report with head and run).
 - Watch out: agentgraph cuts a record's detail at 500 characters; the brief never shows a line of 500.
+
+## 2026-12-12 — Claude Code (agentic-starter cloud session), the report
+- Done: the last task, pushed at 9b5f07e (CI run 48918771110 green on every job and step, attempt 1; 1392 collected in the run before the push); the report sent to steering with head and run.
+- Next: steering's word on the report; the change stays in progress, not archived, until then.
+- Watch out: nothing open from this push.

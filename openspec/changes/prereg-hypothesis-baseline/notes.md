@@ -38,3 +38,8 @@
 - Next: task 5.1: the local run before a push on the head that carries this change, then the push, CI on both systems, and one report with head and run.
 - Watch out: every pre-registration now needs `hypothesis` and `baseline`; a block without them is refused at once (steering's condition), so a project or test that writes one by hand must add both lines.
 
+
+## 2026-12-12 — Claude Code (agentic-starter cloud session), the report
+- Done: the last task, pushed at 9b5f07e (CI run 48918771110 green on every job and step, attempt 1; 1392 collected in the run before the push); the report sent to steering with head and run.
+- Next: steering's word on the report; the change stays in progress, not archived, until then.
+- Watch out: nothing open from this push.

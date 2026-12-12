@@ -191,14 +191,15 @@ def unlisted(args: list[str]) -> list[str]:
 # slowest; on Linux graph 10.3, the slowest. The test values were that run's, as steering asked
 # once the mutants were split; otherwise update a value when a run takes longer. Run
 # 48913580586 (PR 5 at 1937f092) took longer: the graph job 10.7, the graph shard 21.6 on
-# Windows and 12.7 on Linux, the slowest of each.
+# Windows and 12.7 on Linux, the slowest of each; then run 48918771110 (at 9b5f07e) took
+# 21.8 on Windows (mutants-2).
 MARGIN = 2
 MEASURED: dict[str, float | dict[str, float]] = {
     "changes": 0.1,
     "openspec": 0.2,
     "lint": 0.7,
     "graph": 10.7,
-    "test": {"ubuntu-latest": 12.7, "windows-latest": 21.6},
+    "test": {"ubuntu-latest": 12.7, "windows-latest": 21.8},
 }
 
 
@@ -509,7 +510,7 @@ SHARDS_BROKEN = {
     "the-test-limit-under-twice-its-time": (
         "    timeout-minutes: 44\n",
         "    timeout-minutes: 43\n",
-        "job test on windows-latest: timeout 43 min is under 2x its measured 21.6 min",
+        "job test on windows-latest: timeout 43 min is under 2x its measured 21.8 min",
     ),
     "the-graph-limit-under-twice-its-time": (
         "    timeout-minutes: 22\n",
