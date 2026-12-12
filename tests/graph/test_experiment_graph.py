@@ -1946,12 +1946,12 @@ def test_a_patch_that_isnt_utf8_is_named_not_shown_or_mangled(tmp_path: Path) ->
     tgit(repo, "add", "-A")
     tgit(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "b")
     base = tgit(repo, "rev-parse", "HEAD")
-    (repo / "a.txt").write_bytes("caf\u00e9\n".encode("latin-1"))
+    (repo / "a.txt").write_bytes("quixotic caf\u00e9\n".encode("latin-1"))
     tgit(repo, "add", "-A")
     tgit(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c")
     shown = gates.verifier_diff(repo, base, tgit(repo, "rev-parse", "HEAD"))
     assert "a.txt" in shown and "isn't UTF-8" in shown and "fail" in shown, shown
-    assert "caf" not in shown, shown
+    assert "quixotic" not in shown, shown  # no hex word: commit ids in the text hold any
 
 
 @pytest.mark.scenario("The verifier judges the change only")

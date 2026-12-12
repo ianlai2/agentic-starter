@@ -714,6 +714,50 @@ def test_the_bash_rule_catches_the_windows_mistake() -> None:
     assert bare_bash_calls(past) == [2]
 
 
+HEX_ONLY = re.compile(r"[0-9a-fA-F]+")
+
+
+def hex_absence_checks(source: str) -> list[int]:
+    """Lines that assert a string of fewer than 40 hex digits is absent: text that names a
+    commit holds 40 hex digits that change with every run, so such a string turns up in it
+    now and then and the test fails at random. Assert on a word with a letter past `f`."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Compare) or not isinstance(node.left, ast.Constant):
+            continue
+        left = node.left.value
+        if (
+            isinstance(left, str)
+            and len(left) < 40
+            and HEX_ONLY.fullmatch(left)
+            and any(isinstance(op, ast.NotIn) for op in node.ops)
+        ):
+            found.append(node.lineno)
+    return found
+
+
+def test_no_test_asserts_a_short_hex_string_is_absent() -> None:
+    """[nondeterminism] `assert "caf" not in shown` failed in CI on both systems (run
+    48906545755): each run's commit ids held `caf`. This fails on any such check."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in hex_absence_checks(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, (
+        f"a short hex string asserted absent at {found}: commit ids in the text can hold it;"
+        " assert on a word with a letter past `f`"
+    )
+
+
+def test_the_hex_absence_rule_catches_the_ci_mistake() -> None:
+    """The check as it was committed, and one the rule must leave alone."""
+    assert hex_absence_checks('assert "caf" not in shown, shown\n') == [1]
+    assert hex_absence_checks('assert "quixotic" not in shown, shown\n') == []
+
+
 DOTGIT_WRITE = re.compile(r"""["']\.git["']\)\.write_(?:text|bytes)\(""")
 NEW_FILE = "# a new file, not one git made"
 
