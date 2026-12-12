@@ -214,8 +214,10 @@ def test_ci_runs_the_seed_record_check() -> None:
 
 # The driver's reports committed before the check existed, which it doesn't hold to the rule
 # (no `seeds-used.json` beside them), and the seeds each run's job ran: None where the job
-# never ran a seed. Read from each run's own files (its state's `seeds = [...]`, the third
-# attempt's below-threshold `evidence.json`, the judge's "over 5 seeds").
+# never ran a seed. Read from each run's own files (the job runs the project's `seeds`: the
+# state's `seeds = [3, 4, 5, 6, 7]`, the judge's "over 5 seeds"); the third attempt's
+# below-threshold pre-registered seeds 1 to 8, but its `evidence.json` holds 3 to 7 only and
+# its gate said the baseline is None for seeds 1, 2 and 8: they never ran.
 LIVE = "openspec/changes/archive/2026-12-09-experiment-graph/live-run/"
 EXEMPT: dict[str, list[int] | None] = {
     LIVE + "2026-12-11-fourth-attempt/below-threshold": [3, 4, 5, 6, 7],
