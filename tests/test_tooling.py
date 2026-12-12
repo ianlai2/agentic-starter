@@ -186,14 +186,17 @@ def unlisted(args: list[str]) -> list[str]:
 # 48783284709 and 48785210651 (PRs 3, 4 and 5 at d77382e, dad79a2 and e81f303): the slowest
 # shard on Linux took 9.2 min (graph, PR 3), on Windows 16.5 (graph, PR 5). Then run
 # 48888289116 (PR 5 at 25c8b43, 168 mutants): mutants-1 took 11.5 on Linux and 27.4 on
-# Windows. Update a value when a run takes longer.
+# Windows. Then the mutants in three shards, run 48904420443 (PR 5 at 66b97ee): on Windows
+# mutants-1 12.8, mutants-2 14.2, mutants-3 15.1, live 12.9, rest 15.9 and graph 16.4, the
+# slowest; on Linux graph 10.3, the slowest. The test values are that run's, as steering asked
+# once the mutants were split; otherwise update a value when a run takes longer.
 MARGIN = 2
 MEASURED: dict[str, float | dict[str, float]] = {
     "changes": 0.1,
     "openspec": 0.2,
     "lint": 0.7,
     "graph": 10.5,
-    "test": {"ubuntu-latest": 11.5, "windows-latest": 27.4},
+    "test": {"ubuntu-latest": 10.3, "windows-latest": 16.4},
 }
 
 
@@ -433,8 +436,8 @@ WINDOWS_DROPPED = {
         " .jobs.test.steps[5].if",
     ),
     "continue-on-error": (
-        "    timeout-minutes: 55\n",
-        "    timeout-minutes: 55\n    continue-on-error: true\n",
+        "    timeout-minutes: 33\n",
+        "    timeout-minutes: 33\n    continue-on-error: true\n",
         "no continue-on-error (a failure must fail the run): .jobs.test",
     ),
     "runs-on-ubuntu": (
@@ -502,9 +505,9 @@ SHARDS_BROKEN = {
         "job test: its pytest step sets PYTEST_ADDOPTS",
     ),
     "the-test-limit-under-twice-its-time": (
-        "    timeout-minutes: 55\n",
-        "    timeout-minutes: 54\n",
-        "job test on windows-latest: timeout 54 min is under 2x its measured 27.4 min",
+        "    timeout-minutes: 33\n",
+        "    timeout-minutes: 32\n",
+        "job test on windows-latest: timeout 32 min is under 2x its measured 16.4 min",
     ),
     "the-graph-limit-under-twice-its-time": (
         "    timeout-minutes: 22\n",

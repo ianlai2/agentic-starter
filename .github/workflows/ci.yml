@@ -153,10 +153,11 @@ jobs:
     # Run whole, windows-latest took 50 min 43 s of 52 (run 48762984735), then ran into the 52 on
     # PRs 4 and 5 (runs 48767720915, 48767725175). In shards, the slowest took 16.5 min on
     # Windows and 9.2 on Linux (runs 48781300640, 48783284709, 48785210651); with 168
-    # mutants, mutants-1 took 27.4 min on Windows and 11.5 on Linux (run 48888289116). The
-    # limit is twice the slowest, rounded up, and tests/test_tooling.py fails when a limit
-    # is under twice the measured time (MEASURED).
-    timeout-minutes: 55
+    # mutants, mutants-1 took 27.4 min on Windows and 11.5 on Linux (run 48888289116). With
+    # the mutants in three shards, the slowest took 16.4 min on Windows (graph) and 10.3 on
+    # Linux (run 48904420443). The limit is twice the slowest, rounded up, and
+    # tests/test_tooling.py fails when a limit is under twice the measured time (MEASURED).
+    timeout-minutes: 33
     defaults:
       run:
         shell: bash  # Git Bash on Windows, matching how adopt.sh is run there
