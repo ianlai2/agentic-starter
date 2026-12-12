@@ -875,8 +875,8 @@ test = "tests/graph/test_live_run.py::test_the_below_threshold_case_ends_at_the_
 [[mutant]]
 name = "the verifier isn't told to judge the change only"
 file = "experiment_graph/graph.py"
-find = "Read the diff and the gate. Judge the\nchange only: whether"
-replace = "Read the diff and the gate. Judge the\nrun: whether"
+find = "diff and the gate. Judge the change only: whether"
+replace = "diff and the gate. Judge the run: whether"
 test = "tests/graph/test_experiment_graph.py::test_the_verifier_is_told_to_judge_the_change_only"
 
 [[mutant]]

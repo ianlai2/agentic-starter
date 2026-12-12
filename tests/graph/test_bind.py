@@ -94,9 +94,12 @@ def test_evidence_against_another_baseline_is_refused(
         data=[],
         baselines={"default": "python b.py", "majority": "python m.py"},
         preregistration=["threshold.toml"],
+        run_timeout=60,
     )
     monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
     monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
+    # a re-run at the base that agrees with the evidence: only the name can refuse it
+    monkeypatch.setattr(ml_verify, "_seed_metrics", lambda *a: {"accuracy": 0.5})
     block: dict[str, object] = {"per_seed": {"3": {"accuracy": 0.5}}}
     if named is not None:
         block["name"] = named
