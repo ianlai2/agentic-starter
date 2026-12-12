@@ -756,6 +756,33 @@ def test_value(held, tmp_path):
 """
 
 
+def test_a_child_under_two_harnesses_records_its_failure_once(tmp_path: Path) -> None:
+    """The sweep's run before a push at 11aa07e7: the harness runs its own tests inside a copy,
+    so a child there has two `mutant_child` folders on `PYTHONPATH`, the copy's and the outer
+    run's. Each hook ran the other as the `sitecustomize` it shadows, back and forth, and each
+    load added a hook: one child's failure was written 245 times. A child's failure is written
+    once, and the hook never runs another copy of itself."""
+    outer, inner = tmp_path / "outer", tmp_path / "inner"
+    for d in (outer, inner):
+        shutil.copytree(ROOT / "tests" / "mutant_child", d / "mutant_child")
+    other = tmp_path / "system"
+    other.mkdir()
+    (other / "sitecustomize.py").write_text(
+        "import os\nopen(os.environ['MUTANT_CHILD'] + '.system', 'a').write('ran\\n')\n",
+        encoding="utf-8",
+    )
+    record = tmp_path / "children"
+    path = os.pathsep.join(str(d) for d in (inner / "mutant_child", outer / "mutant_child", other))
+    env = {**os.environ, "MUTANT_CHILD": str(record), "PYTHONPATH": path}
+    code = "raise ValueError('once')"
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert done.returncode == 1 and "ValueError: once" in done.stderr, done.stderr
+    rows = [json.loads(x) for x in record.read_text(encoding="utf-8").splitlines()]
+    assert [r["exception"] for r in rows] == ["ValueError"], rows
+    # The system's own sitecustomize, shadowed by both, still runs, once.
+    assert Path(str(record) + ".system").read_text(encoding="utf-8") == "ran\n"
+
+
 UNCHANGED_FAILS = """
 def test_clones():
     raise RuntimeError("cloning the template failed: Failed to traverse parents of commit")

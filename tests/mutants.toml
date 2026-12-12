@@ -1791,3 +1791,10 @@ file = "tests/test_mutants.py"
 find = "    return str(c.get(\"file\")).replace(\"\\\\\", \"/\").rsplit(\"/\", 1)[-1]\n"
 replace = "    return str(c.get(\"file\"))\n"
 test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
+
+[[mutant]]
+name = "the child hook runs another copy of itself as the sitecustomize it shadows (child-probe sweep)"
+file = "tests/mutant_child/sitecustomize.py"
+find = "        if not entry or Path(entry).resolve().name == HERE.name:\n"
+replace = "        if not entry or Path(entry).resolve() == HERE:\n"
+test = "tests/test_mutants.py::test_a_child_under_two_harnesses_records_its_failure_once"

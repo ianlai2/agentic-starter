@@ -47,9 +47,11 @@ def _install() -> None:
 
 
 def _chain() -> None:
-    """Run the next `sitecustomize` on the path, the one this file shadows."""
+    """Run the next `sitecustomize` on the path, the one this file shadows, never another copy
+    of this hook: the harness runs its own tests in a copy, so a child there has two
+    `mutant_child` folders on its path, and each copy ran the other, back and forth."""
     for entry in sys.path:
-        if not entry or Path(entry).resolve() == HERE:
+        if not entry or Path(entry).resolve().name == HERE.name:
             continue
         found = Path(entry) / "sitecustomize.py"
         if found.is_file():
