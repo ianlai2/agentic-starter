@@ -519,6 +519,98 @@ def test_a_stall_between_the_drivers_snapshot_and_its_clock_ends_as_a_stall(
         until_sync(f"process {pid} is gone", _gone(int(pid)))
 
 
+@pytest.mark.scenario("The driver never asks the human about a run dead in its snapshot")
+def test_a_run_dead_after_the_drivers_snapshot_never_has_its_question_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The interleaving CI hit at 090f708 (run 49015229465, the `stalled` case): the run
+    stalls with a dead letter and an open question, in one commit, after the driver's
+    snapshot and before it reads the question. The driver decides from one read, so it
+    never puts a dead run's question to the human, and the case ends as dead."""
+    child = tmp_path / "child.py"
+    child.write_text(CHILD, encoding="utf-8")
+    pids = tmp_path / "pids.json"
+    evidence = tmp_path / "evidence"
+    real = live_run.read_run
+    flipped: list[bool] = []
+
+    def read_run(state: Path) -> live_run.Snapshot:
+        snap = real(state)
+        if not flipped and snap.status == "running":
+            db = sqlite3.connect(tmp_path / "mailbox.db")
+            with db:  # what agentgraph commits at once: the stall, its letter, the question
+                db.execute(
+                    "UPDATE runs SET status='stalled', result=?",
+                    ("no pending messages and no final answer (1 dead-lettered)",),
+                )
+                request = {"digest": "d" * 64, "code": "d" * 64, "run": "r1", "base": "a" * 40}
+                db.execute(
+                    "INSERT INTO artifacts VALUES ('r1', 'approval_request', ?)",
+                    (json.dumps(request),),
+                )
+                db.execute(
+                    "INSERT INTO messages VALUES ('r1', 'proposer', 'human', ?)",
+                    ("Approve this pre-registration? Reply `approve dddddddddddd` to start.",),
+                )
+            db.close()
+            flipped.append(True)
+        return snap
+
+    def release() -> None:
+        until_sync("the child wrote its pids", pids.exists)
+        (tmp_path / "go").touch()
+
+    monkeypatch.setattr(live_run, "read_run", read_run)
+    threading.Thread(target=release, daemon=True).start()
+    stop = live_run.supervise(
+        [sys.executable, str(child), str(tmp_path), "wall"],
+        state=tmp_path,
+        evidence=evidence,
+        clone_sha=SHA,
+        cwd=tmp_path,
+        clock=lambda: 10_000.0 if any(evidence.glob("request-*.md")) else 0.0,
+        poll=0.05,
+    )
+    assert flipped, "the run never ran"
+    assert stop.reason is None and stop.requests == [], stop
+    assert not any(evidence.glob("request-*.md")), "a dead run's question went to the human"
+
+
+@pytest.mark.scenario("A snapshot of the run is the run as of one commit")
+def test_one_snapshot_is_the_run_as_of_one_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second half of the race above: ``read_run`` reads the mailbox in several
+    queries, and agentgraph commits the stall and its question together. A commit that
+    lands between those queries is in all of the snapshot or none of it."""
+    db = sqlite3.connect(tmp_path / "mailbox.db")
+    db.execute("PRAGMA journal_mode=WAL")  # as agentgraph's store opens it
+    db.executescript(
+        "CREATE TABLE runs(id TEXT, status TEXT, calls INT, result TEXT);"
+        "CREATE TABLE artifacts(run_id TEXT, key TEXT, content TEXT);"
+        "CREATE TABLE messages(run_id TEXT, sender TEXT, recipient TEXT, content TEXT);"
+        "INSERT INTO runs VALUES ('r1', 'running', 1, NULL);"
+    )
+    db.commit()
+    real = live_run._rows
+    wrote: list[bool] = []
+
+    def rows(conn: sqlite3.Connection | None, sql: str, *args: object) -> list[sqlite3.Row]:
+        got = real(conn, sql, *args)
+        if sql == "SELECT * FROM runs" and not wrote:
+            with db:  # the stall and its question, in one commit, after the first query
+                db.execute("UPDATE runs SET status='stalled', result='(1 dead-lettered)'")
+                db.execute("INSERT INTO messages VALUES ('r1', 'proposer', 'human', 'ask')")
+            wrote.append(True)
+        return got
+
+    monkeypatch.setattr(live_run, "_rows", rows)
+    snap = live_run.read_run(tmp_path)
+    db.close()
+    assert wrote, "the commit never landed between the queries"
+    assert (snap.status, snap.asks) in [("running", ()), ("stalled", (("r1", "ask"),))], snap
+
+
 def test_a_child_that_trips_its_limit_before_publishing_its_pids_loses_them(
     tmp_path: Path,
 ) -> None:

@@ -1720,3 +1720,17 @@ file = "scripts/governance.py"
 find = "    if not head.strip() or not _git_ok(\n"
 replace = "    if False and _git_ok(\n"
 test = "tests/test_empty_and_unparseable.py::test_fails_on_empty_and_unparseable_input[governance.cited_commit_problems:empty]"
+
+[[mutant]]
+name = "the driver reads the question to the human in a second read after its snapshot (wait-runs-out 1.4)"
+file = "experiment_graph/live_run.py"
+find = "            ask = None if closing else ask_of(snap)\n"
+replace = "            ask = None if closing else human_ask(state)\n"
+test = "tests/graph/test_live_run.py::test_a_run_dead_after_the_drivers_snapshot_never_has_its_question_asked"
+
+[[mutant]]
+name = "the driver reads the mailbox in several transactions, so a snapshot mixes two commits (wait-runs-out 1.4)"
+file = "experiment_graph/live_run.py"
+find = "            mailbox.execute(\"BEGIN\")\n"
+replace = "            pass\n"
+test = "tests/graph/test_live_run.py::test_one_snapshot_is_the_run_as_of_one_commit"

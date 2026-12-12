@@ -188,6 +188,7 @@ class Snapshot:
     records: list[dict[str, Any]]
     approvals: list[str]  # every message the human sent the proposer, in order
     result: str | None = None  # why the run ended, as agentgraph wrote it (the dead letter)
+    asks: tuple[tuple[str, str], ...] = ()  # (run, text) of each message to the human, in order
 
 
 @dataclass(frozen=True)
@@ -242,9 +243,14 @@ def _rows(db: sqlite3.Connection | None, sql: str, *args: Any) -> list[sqlite3.R
 
 
 def read_run(state: Path) -> Snapshot:
-    """The run in ``state``'s databases (``mailbox.db``, ``runs.db``), read-only."""
+    """The run in ``state``'s databases (``mailbox.db``, ``runs.db``), read-only. The
+    mailbox is read in one transaction, so a snapshot is the run as of one commit: a stall,
+    its dead letter and an open question that agentgraph commits together are seen together
+    or not at all (CI at 090f708 saw the run alive in one read and the question in another)."""
     mailbox, records = _ro(state / "mailbox.db"), _ro(state / "runs.db")
     try:
+        if mailbox is not None:
+            mailbox.execute("BEGIN")
         runs = _rows(mailbox, "SELECT * FROM runs")
         if len(runs) > 1:
             raise LiveRunRefused(f"{len(runs)} runs in {state}: the driver watches one")
@@ -260,10 +266,12 @@ def read_run(state: Path) -> Snapshot:
         approvals = [str(r["content"]) for r in _rows(mailbox, q, run_id, HUMAN)]
         q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
         rows = [dict(r) for r in _rows(records, q, run_id)]
+        q = "SELECT run_id, content FROM messages WHERE recipient=? ORDER BY rowid"
+        asks = tuple((str(r["run_id"]), str(r["content"])) for r in _rows(mailbox, q, HUMAN))
         status, result = runs[0]["status"], dict(runs[0]).get("result")
         return Snapshot(
             run_id, None if status is None else str(status), int(runs[0]["calls"] or 0),
-            artifacts, rows, approvals, None if result is None else str(result),
+            artifacts, rows, approvals, None if result is None else str(result), asks,
         )  # fmt: skip
     finally:
         for db in (mailbox, records):
@@ -273,22 +281,21 @@ def read_run(state: Path) -> Snapshot:
 
 def human_ask(state: Path) -> Ask | None:
     """The newest approval question to the human, if it has no answer yet."""
-    mailbox = _ro(state / "mailbox.db")
-    try:
-        q = "SELECT run_id, content FROM messages WHERE recipient=? ORDER BY rowid"
-        asks = _rows(mailbox, q, HUMAN)
-    finally:
-        if mailbox is not None:
-            mailbox.close()
-    snap = read_run(state)
+    return ask_of(read_run(state))
+
+
+def ask_of(snap: Snapshot) -> Ask | None:
+    """The newest approval question to the human in one snapshot, if it has no answer yet:
+    the driver decides from one read whether the run is dead and whether it asks."""
+    asks = snap.asks
     if not asks or len(asks) <= len(snap.approvals):
         return None
     request = _json(snap.artifacts.get(APPROVAL_REQUEST)) or {}
     digest, code = str(request.get("digest") or ""), str(request.get("code") or "")
     if not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in (digest, code)):
         return None  # asked, but the request isn't on the board yet
-    run_id, base = str(asks[-1]["run_id"]), str(request.get("base") or "")
-    return Ask(run_id, len(asks), digest, str(asks[-1]["content"]), code, base)
+    (run_id, text), base = asks[-1], str(request.get("base") or "")
+    return Ask(run_id, len(asks), digest, text, code, base)
 
 
 # --- the human gate: steering's reply, entered as it is ---------------------------------
@@ -379,7 +386,7 @@ def supervise(
                 snap.artifacts.get(OUTCOME) is not None or snap.status in ENDED or dead(snap)
             ):
                 break
-            ask = None if closing else human_ask(state)
+            ask = None if closing else ask_of(snap)
             if ask is not None:
                 asked = now = clock()
                 requests.append(write_request(ask, evidence, clone_sha).name)
