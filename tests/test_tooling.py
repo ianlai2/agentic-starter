@@ -1590,3 +1590,139 @@ def test_the_confirmation_check_catches_a_gone_test_and_a_missing_row(tmp_path: 
     assert "line 6: tests/test_a.py::test_gone doesn't exist" in confirmation_problems(
         head + table, tmp_path
     )
+
+
+# LLM SDKs by module: the template makes no LLM API call itself (steering's audit, item 3).
+# A module counts as the SDK when it is one of these or under one; `langchain_*` too.
+LLM_SDKS = (
+    "anthropic", "openai", "google.genai", "google.generativeai", "mistralai", "cohere",
+    "ollama", "langchain", "litellm", "groq", "claude_agent_sdk", "vertexai", "together",
+)  # fmt: skip
+# The same SDKs by the distribution name a pyproject.toml depends on (normalised).
+LLM_DISTS = (
+    "anthropic", "openai", "google-genai", "google-generativeai", "mistralai", "cohere",
+    "ollama", "langchain", "litellm", "groq", "claude-agent-sdk", "google-cloud-aiplatform",
+    "together",
+)  # fmt: skip
+SDK_FLOOR = 150  # Python files the rule reads at least (184 tracked when it was written)
+
+
+def _is_sdk(module: str) -> bool:
+    top = module.split(".")[0]
+    return top.startswith("langchain_") or any(
+        module == sdk or module.startswith(sdk + ".") for sdk in LLM_SDKS
+    )
+
+
+def llm_sdk_imports(source: str) -> list[str]:
+    """`<line>: <module>` for each LLM SDK the source imports: `import`, an absolute
+    `from ... import` (`from google import genai` is `google.genai`), and
+    `importlib.import_module` or `__import__` with a literal first argument."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+        elif isinstance(node, ast.Call) and node.args:
+            f, first = node.func, node.args[0]
+            loads = (isinstance(f, ast.Name) and f.id == "__import__") or (
+                isinstance(f, ast.Attribute) and f.attr == "import_module"
+            )
+            if loads and isinstance(first, ast.Constant) and isinstance(first.value, str):
+                names = [first.value]
+        hit = next((n for n in names if _is_sdk(n)), None)
+        if hit:
+            found.append((node.lineno, hit))
+    return [f"{line}: {name}" for line, name in sorted(found)]
+
+
+def llm_sdk_dependencies(pyproject: str) -> list[str]:
+    """Each requirement in `[project]` `dependencies` or `optional-dependencies` whose
+    distribution is an LLM SDK, as written."""
+    import tomllib
+
+    project = tomllib.loads(pyproject).get("project", {})
+    reqs = list(project.get("dependencies", []))
+    for group in project.get("optional-dependencies", {}).values():
+        reqs += group
+    found = []
+    for req in reqs:
+        name = re.match(r"[A-Za-z0-9._-]*", req)
+        dist = re.sub(r"[._-]+", "-", name.group(0) if name else "").lower()
+        if dist.startswith("langchain-") or dist in LLM_DISTS:
+            found.append(req)
+    return found
+
+
+def _tracked(root: Path) -> list[str]:
+    """The paths git tracks under root."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True
+    ).stdout.decode("utf-8")
+    return [p for p in out.split("\0") if p]
+
+
+PLANTED_SDK = """
+import anthropic
+import openai as oa, json
+from google import genai
+from google.generativeai import types
+from langchain_openai import ChatOpenAI
+import importlib
+mod = importlib.import_module("mistralai")
+other = __import__("cohere")
+from claude_agent_sdk import query
+text = "import anthropic"  # a string: no import
+from . import openai  # relative: the package's own module
+"""
+
+PLANTED_DEPENDENCY = """
+[project]
+dependencies = ["requests", "anthropic>=0.40"]
+[project.optional-dependencies]
+dev = ["pytest", "OpenAI"]
+"""
+
+
+@pytest.mark.scenario("A planted SDK import fails the rule")
+def test_the_llm_sdk_rule_catches_a_planted_import() -> None:
+    """Steering's audit, item 3: nothing checked that the template makes no LLM API call
+    itself. Each spelling of an SDK import is named with its line; a string is not an
+    import, nor is a relative one; a dependency on one is named by distribution."""
+    assert llm_sdk_imports(PLANTED_SDK) == [
+        "2: anthropic",
+        "3: openai",
+        "4: google.genai",
+        "5: google.generativeai",
+        "6: langchain_openai",
+        "8: mistralai",
+        "9: cohere",
+        "10: claude_agent_sdk",
+    ]
+    assert llm_sdk_dependencies(PLANTED_DEPENDENCY) == ["anthropic>=0.40", "OpenAI"]
+
+
+def test_the_template_imports_no_llm_sdk() -> None:
+    """Steering's audit, item 3: no tracked Python file imports an LLM SDK and no tracked
+    `pyproject.toml` depends on one. Can't see: an API called over HTTP without an SDK, or
+    a module named only at run time."""
+    files = _tracked(REPO_ROOT)
+    sources = [f for f in files if f.endswith(".py")]
+    assert len(sources) >= SDK_FLOOR, f"read {len(sources)} Python files, under {SDK_FLOOR}"
+    found = [
+        f"{f}:{hit}"
+        for f in sources
+        for hit in llm_sdk_imports((REPO_ROOT / f).read_text(encoding="utf-8"))
+    ]
+    found += [
+        f"{f}: depends on {dep}"
+        for f in files
+        if f.endswith("pyproject.toml")
+        for dep in llm_sdk_dependencies((REPO_ROOT / f).read_text(encoding="utf-8"))
+    ]
+    assert not found, (
+        f"the template imports an LLM SDK: {found}; it makes no LLM API call itself (the "
+        "graph drives agent CLIs): remove the import or the dependency"
+    )

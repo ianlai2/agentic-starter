@@ -1678,3 +1678,10 @@ file = "scripts/vendor_graph.py"
 find = "    return (f\"origin/{branch}\", branch)"
 replace = "    return (\"origin/HEAD\", \"origin/main\", \"main\")"
 test = "tests/test_vendor_graph.py::test_a_pin_behind_its_own_branch_is_reported_with_the_real_distance"
+
+[[mutant]]
+name = "the LLM SDK rule misses an import by importlib or __import__ (steering's audit, item 3)"
+file = "tests/test_tooling.py"
+find = "            if loads and isinstance(first, ast.Constant) and isinstance(first.value, str):"
+replace = "            if False:"
+test = "tests/test_tooling.py::test_the_llm_sdk_rule_catches_a_planted_import"
