@@ -430,7 +430,10 @@ def test_the_reports_the_check_exempts_ran_only_seeds_used_seeds_names() -> None
         if driver and not (path.parent / su.NAME).exists():
             found.add(path.parent.relative_to(REPO_ROOT).as_posix())
     assert found == set(EXEMPT)
-    settings = tomllib.loads(_committed(SETTINGS) or "")["verify"]
+    # The settings as checked out, which is what the template ships: the evidence is read
+    # as committed, but a mutant of the settings is made in the working tree (CI's run
+    # before a push at 5f2e940 found that mutant uncaught when this read HEAD too).
+    settings = tomllib.loads((REPO_ROOT / SETTINGS).read_text(encoding="utf-8"))["verify"]
     ran = {seed for folder in EXEMPT for seed in seeds_ran(_committed, folder)}
     assert ran, "no exempted run ran a seed: the evidence is out of date"
     assert ran <= set(settings["used_seeds"]), sorted(ran - set(settings["used_seeds"]))

@@ -162,6 +162,9 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("routing.signed_arm", "empty"): NOTHING_IS_FINE + " (no approval signed: no arm)",
     ("routing.signed_arm", "unparseable"): "takes rows read_ledger already verified",
     ("routing.signed_runs", "empty"): NOTHING_IS_FINE + " (no ledger before the first run)",
+    ("registry.checked_findings", "empty"): NOTHING_IS_FINE + " (no findings before the first run)",
+    ("registry.read_key", "unparseable"): "a key is raw bytes, nothing to parse: any 32 or more"
+    " are a key, and fewer are refused (the empty case)",
     ("routing.main", "empty"): CLI,
     ("routing.main", "unparseable"): CLI,
     ("registry.work_tree_of", "empty"): "takes a path, not content: an empty path is the"
@@ -774,6 +777,20 @@ CASES: dict[str, dict[str, Case]] = {
             registry.LedgerError,
             "can't be read",
             lambda t: registry.read_ledger(_file(t, "runs.db", "not a database"), _key(t)),
+        ),
+    },
+    "registry.read_key": {
+        "empty": raises(
+            registry.LedgerError,
+            "has 0 bytes",
+            lambda t: registry.read_key(_file(t, "k.key", "")),
+        ),
+    },
+    "registry.checked_findings": {
+        "unparseable": raises(
+            registry.LedgerError,
+            "can't be read",
+            lambda t: registry.checked_findings(_file(t, "runs.db", "not a database"), None),
         ),
     },
     "routing.signed_runs": {
