@@ -1634,7 +1634,7 @@ def llm_sdk_imports(source: str) -> list[str]:
                 names = [first.value]
         hit = next((n for n in names if _is_sdk(n)), None)
         if hit:
-            found.append((node.lineno, hit))
+            found.append((getattr(node, "lineno", 0), hit))
     return [f"{line}: {name}" for line, name in sorted(found)]
 
 

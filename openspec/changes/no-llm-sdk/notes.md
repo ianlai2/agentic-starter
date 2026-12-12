@@ -1,6 +1,7 @@
 ## Corrections
 
 - [missing-test] Steering's audit, item 3: the template says it makes no LLM API call itself, and nothing checked it → a lint test over every tracked Python file and `pyproject.toml` (`test_the_template_imports_no_llm_sdk`), proven on a planted file (`test_the_llm_sdk_rule_catches_a_planted_import`), a floor of 150 files, a mutant.
+- [masked-failure] 1.1 and 1.2 were committed without mypy, which then failed: `tests/test_tooling.py:1637: error: "AST" has no attribute "lineno"` → the line is read with `getattr`; mypy is one of the checks before every push, and it ran before this one.
 
 ## Proofs that checks fail
 
