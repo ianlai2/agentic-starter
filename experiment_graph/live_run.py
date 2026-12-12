@@ -591,11 +591,18 @@ def seeds_record(snap: Snapshot, state: Path, clone: Path, base: str) -> dict[st
         try:
             if listed.returncode != 0:
                 raise ValueError(listed.stderr.strip())
-            used = tomllib.loads(listed.stdout).get("verify", {}).get("used_seeds") or []
-            line = sorted({int(s) for s in used} | set(record["seeds"]))
+            verify = tomllib.loads(listed.stdout).get("verify", {})
+            if not isinstance(verify, dict):
+                raise ValueError(f"`verify` is a {type(verify).__name__}, not a table")
+            used = verify.get("used_seeds", [])
+            if not isinstance(used, list) or not all(type(s) is int for s in used):
+                raise ValueError(f"`used_seeds` is {used!r}, not a list of integers")
+            line = sorted(set(used) | set(record["seeds"]))
             record["used_seeds_line"] = f"used_seeds = {line}"
         except (ValueError, TypeError, tomllib.TOMLDecodeError) as e:
             record["problem"] = f"{SETTINGS} at the base can't be read: {e}"
+        except Exception as e:  # never raises: what it can't read is its problem
+            record["problem"] = f"{SETTINGS} at the base can't be read: {type(e).__name__}: {e}"
     return record
 
 

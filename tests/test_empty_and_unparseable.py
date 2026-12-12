@@ -228,6 +228,15 @@ def reports(run: Callable[[Path], Any]) -> Case:
     return Case(run, REPORTS)
 
 
+def _named_test(tmp: Path, text: str) -> list[str]:
+    """A test file holding `text`, asked for its test `test_x` (`governance.test_defs` read
+    through the one check that uses it): an empty or unparseable file names no test."""
+    (tmp / "tests").mkdir(exist_ok=True)
+    (tmp / "tests" / "test_e.py").write_text(text, encoding="utf-8")
+    found = governance._missing_test(tmp, "tests/test_e.py::test_x")
+    return [found] if found else []
+
+
 def _notes_evidence_file(tmp: Path, text: str) -> object:
     """Evidence is read as committed, so the file is committed first."""
     (tmp / "evidence.json").write_text(text, encoding="utf-8")
@@ -537,6 +546,10 @@ CASES: dict[str, dict[str, Case]] = {
     "governance.vendor_of": {
         "empty": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("")),
         "unparseable": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("—")),
+    },
+    "governance.test_defs": {
+        "empty": reports(lambda t: _named_test(t, "")),
+        "unparseable": reports(lambda t: _named_test(t, "def test_x(:\n")),
     },
     "governance.ci_jobs": {
         "empty": raises(ValueError, "no jobs", lambda t: _ci(t, "")),

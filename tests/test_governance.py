@@ -53,6 +53,59 @@ def test_table_tests_exist(tmp_path: Path) -> None:
     assert "Rule C" in problems[0] and "test_missing" in problems[0]
 
 
+GHOSTS = (
+    'GHOST = """\ndef test_in_a_string():\n    pass\n"""\n\n\n'
+    "def helper() -> None:\n    def test_nested() -> None:\n        pass\n\n\n"
+    "class Helpers:\n    def test_in_a_class_pytest_skips(self) -> None:\n        pass\n\n\n"
+    "class TestCase:\n    def test_method(self) -> None:\n        pass\n\n\n"
+    "def test_real() -> None:\n    pass\n\n\n"
+    'if sys.platform != "win32":\n\n    def test_on_one_system() -> None:\n        pass\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("test_id", "found"),
+    [
+        ("tests/test_x.py::test_real", True),
+        ("tests/test_x.py::TestCase::test_method", True),
+        ("tests/test_x.py::test_on_one_system", True),
+        ("tests/test_x.py::test_in_a_string", False),
+        ("tests/test_x.py::test_nested", False),
+        ("tests/test_x.py::test_in_a_class_pytest_skips", False),
+        ("tests/test_x.py::Helpers::test_in_a_class_pytest_skips", False),
+        ("tests/helpers.py::test_in_a_file_pytest_skips", False),
+    ],
+    ids=["a-test", "a-method", "under-an-if", "in-a-string", "nested", "a-class-method-by-its-name",
+         "a-class-pytest-skips", "a-file-pytest-skips"],
+)  # fmt: skip
+@pytest.mark.scenario("A test named only in a string is no test")
+def test_a_named_test_counts_only_when_pytest_would_collect_it(
+    tmp_path: Path, test_id: str, found: bool
+) -> None:
+    """Codex, row 7 of the review of bbf9dc2..995264c: an enforcing test was found by a
+    text search for `def <name>(`, so a file holding the name only in a string satisfied
+    it. A named test must be one pytest collects: a top-level `test*` function, or a
+    `test*` method of a `Test*` class, in a `test_*.py` or `*_test.py` file, read from
+    the parsed definitions. The AGENTS table and the banned entries share this check."""
+    root = _repo(tmp_path, GOOD_ROW)
+    (root / "tests" / "test_x.py").write_text(GHOSTS, encoding="utf-8")
+    (root / "tests" / "helpers.py").write_text(
+        "def test_in_a_file_pytest_skips() -> None:\n    pass\n", encoding="utf-8"
+    )
+    assert (g._missing_test(root, test_id) is None) is found, g._missing_test(root, test_id)
+
+
+def test_a_scenario_marker_in_a_string_names_no_test(tmp_path: Path) -> None:
+    """Row 7's sweep: a scenario names its test only by a marker on a test pytest
+    collects, never by the marker's text in a string or on a helper."""
+    body = (
+        f'TEXT = """\n{MARKED}"""\n\n\n'
+        '@pytest.mark.scenario("Evidence at a later commit")\ndef helper() -> None:\n    pass\n'
+    )
+    problems = g.check_scenarios(_spec_repo(tmp_path, body))
+    assert len(problems) == 1 and "Evidence at a later commit" in problems[0], problems
+
+
 def test_table_must_exist(tmp_path: Path) -> None:
     (tmp_path / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
     assert "no rule → enforcement table" in g.check_table(tmp_path)[0]

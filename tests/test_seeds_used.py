@@ -107,7 +107,7 @@ def test_the_same_commit_with_its_seeds_passes(repo: tuple[Path, str]) -> None:
                 EVIDENCE: _record([8], settings="threshold.toml"),
                 "threshold.toml": "[verify]\nused_seeds = [8]\n",
             },
-            "must name the project's experiments/verify.toml",
+            "must name examples/toy-experiment/experiments/verify.toml",
         ),
         (
             {EVIDENCE: json.dumps({"settings": SETTINGS, "seeds": [], "problem": "locked"})},
@@ -145,8 +145,8 @@ def test_a_driver_report_committed_without_its_seed_record_fails(repo: tuple[Pat
     report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
     adding = _commit(root, {REPORT: report, "docs/report.json": "{}"}, "evidence, no record")
     found = su.problems(root, base=base)
-    assert len(found) == 1 and REPORT in found[0] and adding[:12] in found[0], found
-    assert "seeds-used.json" in found[0], found
+    assert len(found) == 2 and all(REPORT in p and "seeds-used.json" in p for p in found), found
+    assert adding[:12] in found[0] and "HEAD" in found[1], found  # the range, then the head
     fixed = _commit(
         root,
         {REPORT.replace("control", "leaky"): report,
@@ -177,6 +177,64 @@ def test_a_report_committed_before_the_check_existed_is_not_held_to_it(
     found = su.problems(root, base=base)
     assert any(late[:12] in p for p in found), found
     assert not any(early[:12] in p or rule[:12] in p for p in found), found
+
+
+@pytest.mark.scenario("A record naming another project's settings fails")
+def test_a_record_is_bound_to_the_settings_of_the_project_that_ran(
+    repo: tuple[Path, str],
+) -> None:
+    """Codex, row 1 of the review of bbf9dc2..995264c: a record could name any path ending
+    in `/experiments/verify.toml`, so a decoy settings file holding the run's seeds passed
+    while the project's own list stayed as it was. The record must name the settings of the
+    project the driver builds its run from, `examples/toy-experiment` (the driver's
+    `TEMPLATE_TOY`), and no other."""
+    root, base = repo
+    decoy = "decoy/experiments/verify.toml"
+    _commit(
+        root, {EVIDENCE: _record([8], settings=decoy), decoy: _settings([0, 8])}, "a decoy"
+    )  # fmt: skip
+    found = su.problems(root, base=base)
+    assert any(decoy in p and su.OWN in p for p in found), found
+
+
+def test_the_check_and_the_driver_name_the_same_project() -> None:
+    from experiment_graph import live_run
+    from experiment_graph.gates import SETTINGS
+
+    assert f"{live_run.TEMPLATE_TOY}/{SETTINGS}" == su.OWN
+
+
+@pytest.mark.scenario("A run's report added by a merge is inspected")
+def test_a_report_added_in_a_merge_is_inspected(repo: tuple[Path, str]) -> None:
+    """Codex, row 2: a driver's report added by a merge was not inspected (`diff-tree`
+    shows a merge nothing). A branch forked before the check adds a run's report with no
+    record; merged after the check, the merge adds it to the line that has the check, and
+    the merge is held to the rule against each parent."""
+    root, base = repo
+    report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
+    _git(root, "checkout", "-q", "-b", "side")
+    _commit(root, {REPORT: report}, "a run's report on a branch from before the check")
+    _git(root, "checkout", "-q", "-")
+    _commit(root, {"scripts/seeds_used.py": "# the check\n"}, "the check")
+    _git(root, "merge", "-q", "--no-ff", "-m", "merge the branch", "side")
+    merge = _git(root, "rev-parse", "HEAD")
+    found = su.problems(root, base=base)
+    assert any(REPORT in p and merge[:12] in p for p in found), found
+
+
+def test_the_head_scan_fails_a_driver_report_with_no_record(repo: tuple[Path, str]) -> None:
+    """Codex, row 2: the scan of HEAD checked records only, so with no base (a push that
+    opens a branch) a run's report with no record passed. It fails now, unless the report
+    came onto HEAD's first-parent line before the check did."""
+    root, _ = repo
+    report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
+    early = REPORT.replace("control", "early")
+    _commit(root, {early: report}, "a report from before the rule")
+    _commit(root, {"scripts/seeds_used.py": "# the check\n"}, "the check")
+    assert su.problems(root) == []
+    _commit(root, {REPORT: report}, "a run's report, no record")
+    found = su.problems(root)
+    assert len(found) == 1 and REPORT in found[0] and "HEAD" in found[0], found
 
 
 def test_a_range_it_cant_list_fails_closed(repo: tuple[Path, str]) -> None:

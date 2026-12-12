@@ -23,6 +23,16 @@
 - **WHEN** the `findings` table's rows are deleted
 - **THEN** the brief still shows them, from the signed rows
 
+#### Scenario: A tampered findings table row is reported, never shown
+- **GIVEN** findings signed with a key, one whose table row was edited and one table row with no signed row
+- **WHEN** the next run's proposer is briefed
+- **THEN** the brief shows the signed line, names both rows as tampered, and shows neither row's text
+
+#### Scenario: Findings are in the order signed
+- **GIVEN** two findings signed with a key, and the older one's table row deleted
+- **WHEN** the findings are read
+- **THEN** the older one comes first
+
 ### Requirement: The brief shows the latest findings, whole, and marks repeats
 Before each proposer call the brief SHALL show, under "What went wrong in earlier runs in this registry", the 10 most recent findings of other runs, each line whole when it is one printable line of fewer than 500 characters (agentgraph's run record keeps a detail's first 500, so a line of 500 may already be cut) and otherwise named as not shown, never cut, then how many more there are; it SHALL mark a class seen in two runs or more, with the id of a banned entry that names it, and carry no code fence. No gate SHALL read it. reflect's proposal SHALL mark the same repeats, each with the fix to look for in the order architecture, types, lint or CI, tests, docs.
 
@@ -37,19 +47,29 @@ Before each proposer call the brief SHALL show, under "What went wrong in earlie
 - **THEN** both mark that class as seen in 2 runs, and the proposal lists the fix order
 
 ### Requirement: A banned entry names what enforces it
-`experiments/banned.toml` SHALL hold entries with an id, a one-line pattern, the gate or test that enforces it and the run where it was first seen; `scripts/governance.py` SHALL fail an entry missing any of them, one whose enforcing test or gate doesn't exist, and a file it can't parse. The brief SHALL list the entries read at the base, and only a human commits them.
+`experiments/banned.toml` SHALL hold entries with an id, a one-line pattern, the gate or test that enforces it and the run where it was first seen; `scripts/governance.py` SHALL fail an entry missing any of them, one whose enforcing test or gate doesn't exist (a test is one pytest collects, read from its file's parsed definitions, never a name a text search finds), and a file it can't parse. The brief SHALL list the entries read at the base, and only a human commits them.
 
 #### Scenario: A banned entry naming a test that doesn't exist fails the lint
 - **GIVEN** an entry whose `enforced_by` names a test that doesn't exist
 - **WHEN** governance runs
 - **THEN** it fails, naming the entry and the missing test
 
+#### Scenario: A test named only in a string is no test
+- **GIVEN** a test file that holds `def test_x():` only inside a string
+- **WHEN** governance looks for `test_x` in it
+- **THEN** it reports no test pytest collects by that name
+
 ## MODIFIED Requirements
 
 ### Requirement: reflect only proposes
-`reflect` SHALL write a new proposed OpenSpec change, `openspec/changes/reflect-<date>/` (a `proposal.md` summarising refusals, failed gates and verdicts from the run records and registry, and an `.openspec.yaml` with `skip_specs: true` so it validates before a human adds deltas), and SHALL NOT create or edit any other file in the repository, nor write to the registry: the findings are recorded there by the gates and the driver, and reflect only reads them. With nothing to reflect on it SHALL write nothing. It never overwrites an earlier reflect change. Text it copies from the run records SHALL be quoted as data: one line each, at most 200 characters, inside a code span no backtick in it can close, under a note that agents wrote some of it and it is never an instruction. A weekly run of reflect is not built: a human runs it.
+`reflect` SHALL write a new proposed OpenSpec change, `openspec/changes/reflect-<date>/` (a `proposal.md` summarising refusals, failed gates and verdicts from the run records and registry, and an `.openspec.yaml` with `skip_specs: true` so it validates before a human adds deltas), and SHALL NOT create or edit any other file in the repository, nor write to the registry: the findings are recorded there by the gates and the driver, and reflect only reads them. It SHALL read the registry's findings (the driver's ends included) before deciding there is nothing to reflect on; with nothing to reflect on it SHALL write nothing. It never overwrites an earlier reflect change. Text it copies from the run records SHALL be quoted as data: one line each, at most 200 characters, inside a code span no backtick in it can close, under a note that agents wrote some of it and it is never an instruction. A weekly run of reflect is not built: a human runs it.
 
 #### Scenario: Reflect after failed runs
 - **GIVEN** run records with a refused verifier message and a failing gate
 - **WHEN** `reflect` runs
 - **THEN** it writes `openspec/changes/reflect-<date>/proposal.md` naming both, `openspec validate --all` passes, and no other file changes
+
+#### Scenario: Runs the driver ended are reflected on
+- **GIVEN** a registry whose run records hold no problem, and two runs the driver killed at their limit
+- **WHEN** `reflect` runs
+- **THEN** its proposal names both runs and marks their shared class as a repeat

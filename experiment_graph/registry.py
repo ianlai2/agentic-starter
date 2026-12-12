@@ -491,14 +491,22 @@ class Registry:
             return cur.rowcount == 1
 
     def findings(self) -> list[dict[str, Any]]:
-        """Every recorded finding, in the order recorded (the table's, then any only the
-        ledger still holds, in ledger order), so deleting the table's rows hides nothing a
-        key signed. Insertion order, not the clock, which can tie. A ledger that fails its
-        check raises LedgerError."""
-        found: dict[str, dict[str, Any]] = {}
+        """The findings `checked_findings` shows."""
+        return self.checked_findings()[0]
+
+    def checked_findings(self) -> tuple[list[dict[str, Any]], list[str]]:
+        """Every recorded finding, oldest first, and what was wrong with the table.
+
+        With a key the signed rows are the findings, in the order signed, whichever store
+        still holds them: deleting the table's rows hides nothing and moves nothing. A
+        table row that differs from its signed row, or that has none, is tampered: it is
+        named in the second list and its text is never returned. A ledger that fails its
+        check raises LedgerError. With no key, the table's rows, in the order recorded
+        (insertion order, not the clock, which can tie)."""
+        table: dict[str, dict[str, Any]] = {}
         with self._connect() as db:
             for r in db.execute("SELECT * FROM findings ORDER BY rowid"):
-                found[str(r["source"])] = {
+                table[str(r["source"])] = {
                     "source": str(r["source"]),
                     "run_id": str(r["run_id"]),
                     "agent": str(r["agent"]),
@@ -506,23 +514,38 @@ class Registry:
                     "line": str(r["line"]),
                     "ts": float(r["ts"]),
                 }
-        if self._key is not None:
-            for e in _read_signed(self.path, self._key):
-                if e.event != "finding" or not e.run_id.startswith(FINDING):
-                    continue
-                source = str(e.detail.get("source"))
-                found.setdefault(
-                    source,
-                    {
-                        "source": source,
-                        "run_id": e.run_id.removeprefix(FINDING),
-                        "agent": str(e.detail.get("agent")),
-                        "classes": e.detail.get("classes") or [],
-                        "line": str(e.detail.get("line")),
-                        "ts": e.ts,
-                    },
+        if self._key is None:
+            return list(table.values()), []
+        signed: dict[str, dict[str, Any]] = {}
+        for e in _read_signed(self.path, self._key):
+            if e.event != "finding" or not e.run_id.startswith(FINDING):
+                continue
+            source = str(e.detail.get("source"))
+            signed.setdefault(
+                source,
+                {
+                    "source": source,
+                    "run_id": e.run_id.removeprefix(FINDING),
+                    "agent": str(e.detail.get("agent")),
+                    "classes": e.detail.get("classes") or [],
+                    "line": str(e.detail.get("line")),
+                    "ts": e.ts,
+                },
+            )
+        tampered = []
+        for source, row in table.items():
+            mine = signed.get(source)
+            if mine is None:
+                tampered.append(
+                    f"finding {source} of run {row['run_id']} is in the findings table with no"
+                    " signed row: tampered, not shown"
                 )
-        return list(found.values())
+            elif any(row[k] != mine[k] for k in ("run_id", "agent", "classes", "line")):
+                tampered.append(
+                    f"finding {source} of run {mine['run_id']}: its table row differs from its"
+                    " signed row: tampered; the signed row is shown"
+                )
+        return list(signed.values()), tampered
 
     def take(self, run_id: str, kind: str, limit: float) -> bool:
         """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,

@@ -1135,6 +1135,42 @@ def test_the_end_of_a_run_records_the_seeds_its_job_used(tmp_path: Path) -> None
     assert live_run.seeds_line(none) == "no seeds were used: the run's registry recorded none"
 
 
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ("verify = 1\n", "`verify` is a int, not a table"),
+        ("[verify]\nused_seeds = 3\n", "`used_seeds` is 3, not a list of integers"),
+        ("[verify]\nused_seeds = [\"a\"]\n", "`used_seeds` is ['a'], not a list of integers"),
+        ("[verify]\nused_seeds = [true]\n", "`used_seeds` is [True], not a list of integers"),
+        ("verify = [1, 2]\n", "`verify` is a list, not a table"),
+    ],
+    ids=["verify-not-a-table", "used-seeds-not-a-list", "a-string-seed", "a-bool-seed",
+         "verify-a-list"],
+)  # fmt: skip
+@pytest.mark.scenario("The record never raises on settings of any shape")
+def test_a_seed_record_never_raises_on_settings_of_any_shape(
+    tmp_path: Path, settings: str, named: str
+) -> None:
+    """Codex, row 6 of the review of bbf9dc2..995264c: settings whose `verify` isn't a
+    table raised inside the block that never raises, and the report wasn't written. What
+    the record can't read, of any shape, is its `problem`."""
+    state = tmp_path / "state"
+    Registry(state / "runs.db").use_seeds("r1", [8])
+    clone = tmp_path / "clone"
+    (clone / "experiments").mkdir(parents=True)
+    (clone / "experiments" / "verify.toml").write_text(settings, encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(clone)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "settings"], check=True)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    record = live_run.seeds_record(_ended("r1", None), state, clone, base)
+    assert record["seeds"] == [8] and record["used_seeds_line"] is None, record
+    assert "can't be read" in record["problem"] and named in record["problem"], record
+
+
 def test_a_seed_record_it_cant_read_never_costs_the_report(tmp_path: Path) -> None:
     """The record is read after the run, so a failure there (the base's settings can't be
     read) is written into the record and the report's line, never raised: the report is the

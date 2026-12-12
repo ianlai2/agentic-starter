@@ -115,6 +115,31 @@ def test_nothing_to_reflect_on_writes_nothing(tmp_path: Path) -> None:
     assert _status(repo) == []
 
 
+@pytest.mark.scenario("Runs the driver ended are reflected on")
+def test_runs_the_driver_ended_are_reflected_on_with_no_run_record_of_theirs(
+    tmp_path: Path,
+) -> None:
+    """Codex, row 5 of the review of bbf9dc2..995264c: `reflect` returned before it read
+    the findings table when the run records held no problem, so two runs the driver killed
+    produced no proposal. It reads the findings first: both runs are named, and the class
+    they share is marked as a repeat."""
+    repo = _repo(tmp_path)
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    _append(records, "proposer", "ok")
+    records.close()  # type: ignore[no-untyped-call]
+    reg = Registry(path)
+    from experiment_graph import reflect as reflect_module
+
+    for run in ("killed1", "killed2"):
+        assert reflect_module.record(reg, end=(run, "killed at its limit", "DEAD: wall")) == []
+    proposal = reflect(repo, path, None, date=DATE)
+    assert proposal is not None
+    text = proposal.read_text(encoding="utf-8")
+    assert "run `killed1`, `driver`" in text and "run `killed2`, `driver`" in text, text
+    assert "`run killed at its limit` (seen in 2 runs)" in text, text
+
+
 def test_reflect_refuses_missing_records(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     with pytest.raises(FileNotFoundError, match=r"runs\.db"):

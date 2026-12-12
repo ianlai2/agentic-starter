@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+import governance
 from paths import REPO_ROOT
 
 
@@ -1381,8 +1382,8 @@ def confirmation_problems(text: str, root: Path) -> list[str]:
     """What's wrong with a notes file's `## Confirmations by test id` table: a correction
     (a `- [class]` line under `## Corrections`) with no row, a row for a line that is no
     correction, a row that names no test and doesn't say "none", or a test that doesn't
-    exist (no `def <name>(` in its file). It can't see whether a named test holds the fix:
-    that was read, and the row says so."""
+    exist (none pytest collects by that name: `governance.test_defs`, codex row 7). It
+    can't see whether a named test holds the fix: that was read, and the row says so."""
     lines = text.split("\n")
     if "## Corrections" not in lines:
         return ["the notes have no `## Corrections`"]
@@ -1408,13 +1409,7 @@ def confirmation_problems(text: str, root: Path) -> list[str]:
         if not ids and cells[2] != "none":
             problems.append(f"line {line}: names no test and doesn't say none")
         for file, name in ids:
-            path = root / file
-            found = path.is_file() and re.search(
-                rf"^\s*(?:async\s+)?def {re.escape(name)}\(",
-                path.read_text(encoding="utf-8"),
-                re.MULTILINE,
-            )
-            if not found:
+            if name not in (governance.test_defs(root / file) or {}):
                 problems.append(f"line {line}: {file}::{name} doesn't exist")
     problems += [f"line {n}: a correction with no row" for n in sorted(wanted - seen)]
     return problems
@@ -1447,3 +1442,10 @@ def test_the_confirmation_check_catches_a_gone_test_and_a_missing_row(tmp_path: 
     assert confirmation_problems(head, tmp_path) == [
         "the notes have no `## Confirmations by test id` rows"
     ]
+    # Codex, row 7's sweep: a name held only in a string is no test.
+    (tmp_path / "tests" / "test_a.py").write_text(
+        'X = """\ndef test_gone():\n    pass\n"""\ndef test_here():\n    pass\n', "utf-8"
+    )
+    assert "line 6: tests/test_a.py::test_gone doesn't exist" in confirmation_problems(
+        head + table, tmp_path
+    )

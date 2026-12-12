@@ -32,10 +32,8 @@ import corrections
 TABLE_HEADING = "## Rule → enforcement"
 CODE = re.compile(r"`([^`]+)`")
 SCENARIO = re.compile(r"^#{2,6}\s*Scenario:\s*(.+?)\s*$", re.M)
-# A name ends only at the quote that opened it, so "the gate's check" is one name.
-PY_MARKER = re.compile(
-    r"""^\s*@pytest\.mark\.scenario\(\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*\)""", re.M
-)
+# pytest's default `python_files`: the files it collects tests from.
+TEST_FILE = re.compile(r"^(?:test_.*|.*_test)\.py$")
 CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
@@ -186,19 +184,52 @@ def check_table(root: Path) -> list[str]:
     return problems
 
 
+Def = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def test_defs(path: Path) -> dict[str, Def] | None:
+    """The tests pytest collects from `path` by its default rules, read from the parsed
+    definitions (codex, row 7 of the review of bbf9dc2..995264c: never a text search, which
+    a name in a string satisfies): `name` for a top-level `test*` function, `Class::name`
+    for a `test*` method of a top-level `Test*` class with no `__init__` (top level counts
+    either branch of a module-level `if`, as for a test one system runs). None when `path`
+    is no file pytest collects tests from (`test_*.py`, `*_test.py`) or doesn't parse.
+    Can't see: a test made at import time (assigned, imported or generated)."""
+    if not TEST_FILE.match(path.name) or not path.is_file():
+        return None
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, ValueError):
+        return None
+    found: dict[str, Def] = {}
+    body = list(tree.body)
+    while any(isinstance(n, ast.If) for n in body):  # a test pytest collects on some system
+        body = [m for n in body for m in ([*n.body, *n.orelse] if isinstance(n, ast.If) else [n])]
+    for node in body:
+        if isinstance(node, Def) and node.name.startswith("test"):
+            found[node.name] = node
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            methods = [m for m in node.body if isinstance(m, Def)]
+            if any(m.name == "__init__" for m in methods):
+                continue  # pytest skips a test class with an __init__
+            found |= {f"{node.name}::{m.name}": m for m in methods if m.name.startswith("test")}
+    return found
+
+
 def _missing_test(root: Path, test_id: str) -> str | None:
     """Why `path::test_name` names no test under `root`, or None when it does: the one
-    check the AGENTS table and `experiments/banned.toml` share."""
+    check the AGENTS table and `experiments/banned.toml` share (`test_defs`)."""
     file, _, name = test_id.partition("::")
     test_file = root / file
     if not name:
         return f"`{test_id}` names a file but no test; write it as `path::test_name`"
     if not test_file.is_file():
         return f"`{test_id}`: {file} does not exist"
-    if not re.search(
-        rf"^\s*(?:async\s+)?def {re.escape(name)}\(", test_file.read_text(encoding="utf-8"), re.M
-    ):
-        return f"`{test_id}`: no test named {name}"
+    defs = test_defs(test_file)
+    if defs is None:
+        return f"`{test_id}`: pytest collects no tests from {file}"
+    if name not in defs:
+        return f"`{test_id}`: no test pytest collects is named {name}"
     return None
 
 
@@ -315,10 +346,28 @@ def _spec_files(root: Path, include_unfinished: bool) -> list[Path]:
     return files
 
 
+def _scenario_marks(node: Def) -> set[str]:
+    """The names in a test's `@pytest.mark.scenario("<name>")` decorators."""
+    names = set()
+    for d in node.decorator_list:
+        if (
+            isinstance(d, ast.Call)
+            and ast.unparse(d.func) == "pytest.mark.scenario"
+            and len(d.args) == 1
+            and isinstance(d.args[0], ast.Constant)
+            and isinstance(d.args[0].value, str)
+        ):
+            names.add(d.args[0].value)
+    return names
+
+
 def _markers(root: Path) -> set[str]:
+    """Each scenario a test pytest collects is marked with (`test_defs`), and each one a CI
+    step's `# scenario:` comment names."""
     found: set[str] = set()
     for path in sorted((root / "tests").glob("**/*.py")):
-        found |= {a or b for a, b in PY_MARKER.findall(path.read_text(encoding="utf-8"))}
+        for node in (test_defs(path) or {}).values():
+            found |= _scenario_marks(node)
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         found |= set(CI_MARKER.findall(path.read_text(encoding="utf-8")))
     return found

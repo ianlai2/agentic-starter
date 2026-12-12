@@ -1393,7 +1393,7 @@ test = "tests/test_seeds_used.py::test_a_driver_report_committed_without_its_see
 [[mutant]]
 name = "a seed record may name any file as the one that judges it (steering's item 5b, review)"
 file = "scripts/seeds_used.py"
-find = '    if settings != SETTINGS and not settings.endswith("/" + SETTINGS):'
+find = '    if settings != OWN:'
 replace = '    if False:'
 test = "tests/test_seeds_used.py::test_a_record_or_settings_it_cant_read_fails_closed"
 
@@ -1487,3 +1487,73 @@ file = "experiment_graph/reflect.py"
 find = "    repeated = {c: r for c, r in runs.items() if len(r) >= 2}"
 replace = "    repeated = {c: r for c, r in runs.items() if len(r) >= 3}"
 test = "tests/graph/test_reflect.py::test_the_proposal_marks_a_repeated_class_with_the_fix_order"
+
+[[mutant]]
+name = "a seed record may name any project's settings file (codex, row 1 of the review of bbf9dc2..995264c)"
+file = "scripts/seeds_used.py"
+find = "    if settings != OWN:\n"
+replace = "    if settings != SETTINGS and not settings.endswith(\"/\" + SETTINGS):\n"
+test = "tests/test_seeds_used.py::test_a_record_is_bound_to_the_settings_of_the_project_that_ran"
+
+[[mutant]]
+name = "a merge's added files are not inspected (codex, row 2 of the review of bbf9dc2..995264c)"
+file = "scripts/seeds_used.py"
+find = "                repo, \"diff-tree\", \"-m\", \"--root\","
+replace = "                repo, \"diff-tree\", \"--root\","
+test = "tests/test_seeds_used.py::test_a_report_added_in_a_merge_is_inspected"
+
+[[mutant]]
+name = "the head scan checks records only (codex, row 2 of the review of bbf9dc2..995264c)"
+file = "scripts/seeds_used.py"
+find = "    for path in tree.stdout.splitlines():\n        if _is_report(path):\n"
+replace = "    for path in tree.stdout.splitlines():\n        if _is_report(path) and False:\n"
+test = "tests/test_seeds_used.py::test_the_head_scan_fails_a_driver_report_with_no_record"
+
+[[mutant]]
+name = "a seed record reads `verify` of any shape as a table (codex, row 6 of the review of bbf9dc2..995264c)"
+file = "experiment_graph/live_run.py"
+find = "            if not isinstance(verify, dict):\n"
+replace = "            if False:\n"
+test = "tests/graph/test_live_run.py::test_a_seed_record_never_raises_on_settings_of_any_shape"
+
+[[mutant]]
+name = "a finding's table row wins over its signed row (codex, row 3 of the review of bbf9dc2..995264c)"
+file = "experiment_graph/registry.py"
+find = "        return list(signed.values()), tampered\n"
+replace = "        return [table.get(s, r) for s, r in signed.items()], tampered\n"
+test = "tests/graph/test_findings.py::test_a_findings_table_row_that_differs_from_its_signed_row_is_reported_not_shown"
+
+[[mutant]]
+name = "findings only the ledger holds come after the table's (codex, row 4 of the review of bbf9dc2..995264c)"
+file = "experiment_graph/registry.py"
+find = "        return list(signed.values()), tampered\n"
+replace = "        return sorted(signed.values(), key=lambda f: f[\"source\"] not in table), tampered\n"
+test = "tests/graph/test_findings.py::test_findings_are_in_the_order_signed_whichever_store_holds_them"
+
+[[mutant]]
+name = "reflect reads no finding the driver recorded (codex, row 5 of the review of bbf9dc2..995264c)"
+file = "experiment_graph/reflect.py"
+find = "    driver = _driver_findings(runs_db)\n"
+replace = "    driver: list[Finding] = []\n"
+test = "tests/graph/test_reflect.py::test_runs_the_driver_ended_are_reflected_on_with_no_run_record_of_theirs"
+
+[[mutant]]
+name = "an enforcing test is found by a text search again (codex, row 7 of the review of bbf9dc2..995264c)"
+file = "scripts/governance.py"
+find = '    if name not in defs:'
+replace = '    if not re.search(rf"^\s*(?:async\s+)?def {re.escape(name)}\(", test_file.read_text(encoding="utf-8"), re.M):'
+test = "tests/test_governance.py::test_a_named_test_counts_only_when_pytest_would_collect_it"
+
+[[mutant]]
+name = "a scenario marker on any definition names a test (codex, row 7's sweep)"
+file = "scripts/governance.py"
+find = '        for node in (test_defs(path) or {}).values():'
+replace = '        for node in [n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, Def)]:'
+test = "tests/test_governance.py::test_a_scenario_marker_in_a_string_names_no_test"
+
+[[mutant]]
+name = "a confirmation's test is found by a text search again (codex, row 7's sweep)"
+file = "tests/test_tooling.py"
+find = '            if name not in (governance.test_defs(root / file) or {}):'
+replace = '            if f"def {name}(" not in (root / file).read_text(encoding="utf-8"):'
+test = "tests/test_tooling.py::test_the_confirmation_check_catches_a_gone_test_and_a_missing_row"

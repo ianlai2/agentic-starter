@@ -9,9 +9,12 @@ leaves any of its seeds out of `used_seeds`. With `--base`, every commit in `bas
 that adds one is checked at that commit; the tree at HEAD is always checked. A record, a
 settings file or a list it can't read fails, never passes.
 
-A commit in the range that adds a driver's `report.json` with no record beside it fails
-too: the evidence committed without its seeds. Folders committed before this check (the
-live runs of 11 Dec) have none and are not in any later range.
+A record must name the settings of the project the driver builds its run from (`OWN`),
+never another file of that name (a decoy holding the seeds). A commit in the range that adds
+a driver's `report.json` with no record beside it fails too, merges included (each against
+each parent), and so does such a report in HEAD's tree: the evidence committed without its
+seeds. Reports that came onto HEAD's first-parent line before this check (the live runs of
+10 and 11 Dec) aren't held to it.
 
 Can't see: a run whose evidence folder is never committed, or one not started by the
 driver (it writes no `seeds-used.json`).
@@ -32,6 +35,9 @@ from typing import Any, TypeGuard
 NAME = "seeds-used.json"
 REPORT = "report.json"  # the driver's report, written beside the record
 SETTINGS = "experiments/verify.toml"
+# The project the live-run driver builds every run from (`live_run.TEMPLATE_TOY`): the one
+# settings file a record may name.
+OWN = f"examples/toy-experiment/{SETTINGS}"
 NO_BASE = ("", "0" * 40)  # a push that opens a branch has no previous commit
 
 
@@ -71,8 +77,11 @@ def check_record(repo: Path, commit: str, path: str) -> list[str]:
             " add every seed the run pre-registered to `used_seeds` and replace this record"
             " with one that names them"
         ]
-    if settings != SETTINGS and not settings.endswith("/" + SETTINGS):
-        return [f"{where} names {settings}: it must name the project's {SETTINGS}"]
+    if settings != OWN:
+        return [
+            f"{where} names {settings}: it must name {OWN}, the settings of the project the"
+            " driver builds its run from"
+        ]
     text = _git(repo, "show", f"{commit}:{settings}")
     if text.returncode != 0:
         return [f"{where} names {settings}, which isn't committed there"]
@@ -92,6 +101,10 @@ def check_record(repo: Path, commit: str, path: str) -> list[str]:
     return []
 
 
+def _is_report(path: str) -> bool:
+    return path == REPORT or path.endswith("/" + REPORT)
+
+
 def unrecorded_report(repo: Path, commit: str, path: str) -> list[str]:
     """A driver's report (naming its case and its clone) added at `commit` with no record
     beside it: the run's evidence committed without its seeds."""
@@ -106,8 +119,9 @@ def unrecorded_report(repo: Path, commit: str, path: str) -> list[str]:
     if _git(repo, "cat-file", "-e", f"{commit}:{beside}").returncode == 0:
         return []
     return [
-        f"{path} at {commit[:12]} is a run's report with no {NAME} beside it: commit the"
-        f" record the driver wrote with it, and its seeds in `used_seeds`"
+        f"{path} at {'HEAD' if commit == 'HEAD' else commit[:12]} is a run's report with no"
+        f" {NAME} beside it: commit the record the driver wrote with it, and its seeds in"
+        " `used_seeds`"
     ]
 
 
@@ -129,10 +143,23 @@ def _before(repo: Path, rule: str | None, commit: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", rule, commit).returncode != 0
 
 
+def _came_on(repo: Path, path: str) -> str | None:
+    """The commit that brought `path` onto HEAD's first-parent line (a merge, for a file a
+    branch added), or None when git can't say."""
+    log = _git(
+        repo, "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
+        "--format=%H", "--name-only", "HEAD", "--", path,
+    )  # fmt: skip
+    ids = [x for x in log.stdout.split() if len(x) == 40 and set(x) <= set("0123456789abcdef")]
+    return ids[-1] if log.returncode == 0 and ids else None
+
+
 def problems(repo: Path, base: str | None = None) -> list[str]:
     """Every record a commit in `base..HEAD` added, checked at that commit (with a base),
-    and every record in HEAD's tree, checked at HEAD. A driver's report added in a commit
-    from before the check was in the history (`_rule_from`) isn't held to need a record."""
+    and every record in HEAD's tree, checked at HEAD; a merge counts what it adds against
+    each parent. A driver's report needs a record beside it, in the range and in HEAD's
+    tree, unless it came in a commit from before the check was in the history (`_rule_from`;
+    at HEAD, the commit that brought it onto the first-parent line)."""
     found: list[str] = []
     if base is not None and base not in NO_BASE:
         listed = _git(repo, "rev-list", "--reverse", f"{base}..HEAD")
@@ -144,21 +171,26 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
         rule = _rule_from(repo)
         for commit in listed.stdout.split():
             added = _git(
-                repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
+                repo, "diff-tree", "-m", "--root", "--no-commit-id", "--name-only", "-r",
                 "--diff-filter=A", commit,
             )  # fmt: skip
-            for path in _records(added.stdout):
+            names = "\n".join(dict.fromkeys(added.stdout.splitlines()))
+            for path in _records(names):
                 found += check_record(repo, commit, path)
-            for path in added.stdout.splitlines():
-                if (path == REPORT or path.endswith("/" + REPORT)) and not _before(
-                    repo, rule, commit
-                ):
+            for path in names.splitlines():
+                if _is_report(path) and not _before(repo, rule, commit):
                     found += unrecorded_report(repo, commit, path)
     tree = _git(repo, "ls-tree", "-r", "--name-only", "HEAD")
     if tree.returncode != 0:
         return [*found, f"can't list HEAD's tree: {tree.stderr.strip()}"]
     for path in _records(tree.stdout):
         found += check_record(repo, "HEAD", path)
+    head_rule = _rule_from(repo)
+    for path in tree.stdout.splitlines():
+        if _is_report(path):
+            came = _came_on(repo, path)
+            if came is None or not _before(repo, head_rule, came):
+                found += unrecorded_report(repo, "HEAD", path)
     return found
 
 
