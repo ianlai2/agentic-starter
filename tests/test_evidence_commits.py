@@ -6,6 +6,7 @@ no branch)."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -21,9 +22,19 @@ REPORTS_FLOOR = 8  # the driver reports committed when the index got its table
 FULL = re.compile(r"\b[0-9a-f]{40}\b")
 
 
+# Fixed dates, so the commits a test makes have the same ids on every run and system: a
+# random id's 12-digit prefix holds no letter about once in 280 runs, and a short id with
+# no letter is no commit id to the body check.
+DATES = {"GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True, encoding="utf-8", check=True
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+        env={**os.environ, **DATES},
     ).stdout.strip()
 
 
@@ -76,6 +87,8 @@ def test_a_cited_commit_the_head_cant_reach_fails_the_body_check(
     _git(repo, "checkout", "-q", "main")
     _git(repo, "branch", "-qD", "gone")
     absent = "0123456789abcdef0123456789abcdef01234567"
+    for cited in (held[:12], dangling[:12]):  # what the body check reads as a short id
+        assert re.search("[a-f]", cited) and re.search("[0-9]", cited), cited
     body = "\n".join(
         [
             f"- ran at `{held[:12]}`, the head's own; its tree `{tree}`; run 48999180151",
