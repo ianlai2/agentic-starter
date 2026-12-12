@@ -11,6 +11,7 @@
 - Task 1's tests against the code before it (2026-12-12): `7 failed` (`module 'experiment_graph.reflect' has no attribute 'record'`).
 - Task 2's tests before the brief's section: `5 failed, 7 passed` (the seven passing are task 1's); the five failed on the missing heading, three of them first on the outcome `error`, which agentgraph refuses.
 - Task 3's tests before the lint, the banned list and the proposal's repeats: `17 failed` (15 on `governance` having no `check_banned`, 2 on the brief's missing banned list and tag) and the proposal test `1 failed, 8 passed` (no "seen in 2 runs").
+- The five mutants, under the strict harness at 867e28f1 (2026-12-12): the finisher's FAIL path recording nothing, the driver calling a run killed at its call limit dead, the brief showing a line of 500, the lint passing an entry whose test is gone, and the proposal marking only classes seen in three runs: each caught by its test's assertion (`10 passed` with the two re-anchored mutants and three others the filter matched).
 
 ## Spec gaps not closed
 
