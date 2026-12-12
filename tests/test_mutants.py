@@ -616,7 +616,8 @@ def test_a_tests_children_dont_outlive_the_harnesss_run(
     live-run driver's tree kill, and the kill test's grandchild outlived the harness's run.
     A target test here starts two children and returns, one in its process group and one
     in a session (a process group on Windows) of its own, as the driver's child is; once
-    the harness's run of it ends, neither is running."""
+    the harness's run of it ends, neither is running (waited for within a bounded number
+    of polls, since Windows ends a job's processes asynchronously)."""
     from agentgraph.runners.procs import pid_alive
 
     (tmp_path / "tests").mkdir()
@@ -629,8 +630,12 @@ def test_a_tests_children_dont_outlive_the_harnesss_run(
     try:
         assert [r["outcome"] for r in rows] == ["passed"], rows
         assert len(pids) == 2, pids
-        running = [p for p in pids if pid_alive(p)]
-        assert running == [], f"left running after the harness's run: {running}"
+        # Bounded: on Windows the job's termination is asynchronous, so "gone" may follow
+        # the run's end by a moment; a child the harness left running is never gone.
+        waits.until_sync(
+            f"the children {pids} the run left are gone",
+            lambda: not any(pid_alive(p) for p in pids),
+        )
     finally:
         for pid in pids:
             if pid_alive(pid):
