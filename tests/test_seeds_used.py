@@ -156,6 +156,29 @@ def test_a_driver_report_committed_without_its_seed_record_fails(repo: tuple[Pat
     assert not any(fixed[:12] in p for p in su.problems(root, base=base))
 
 
+def test_a_report_committed_before_the_check_existed_is_not_held_to_it(
+    repo: tuple[Path, str],
+) -> None:
+    """CI at 1937f092: the PR's range held live runs' reports committed on 11 Dec, before
+    `scripts/seeds_used.py` was in the history, and the check failed each one. A report is
+    held to the rule from the earliest commit that added the check: one added before it is
+    not, one added after is, and deleting and re-adding the check moves nothing."""
+    root, base = repo
+    report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
+    early = _commit(root, {REPORT: report}, "a live run's evidence, before the rule")
+    rule = _commit(root, {"scripts/seeds_used.py": "# the check\n"}, "the check")
+    assert not any(early[:12] in p for p in su.problems(root, base=base))
+    _git(root, "rm", "-q", "scripts/seeds_used.py")
+    _git(root, "commit", "-qm", "drop the check")
+    late = _commit(
+        root, {REPORT.replace("control", "leaky"): report}, "evidence after the rule, no record"
+    )
+    _commit(root, {"scripts/seeds_used.py": "# again\n"}, "the check again")
+    found = su.problems(root, base=base)
+    assert any(late[:12] in p for p in found), found
+    assert not any(early[:12] in p or rule[:12] in p for p in found), found
+
+
 def test_a_range_it_cant_list_fails_closed(repo: tuple[Path, str]) -> None:
     root, _ = repo
     found = su.problems(root, base="b" * 40)

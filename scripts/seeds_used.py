@@ -111,9 +111,28 @@ def unrecorded_report(repo: Path, commit: str, path: str) -> list[str]:
     ]
 
 
+CHECK = "scripts/seeds_used.py"
+
+
+def _rule_from(repo: Path) -> str | None:
+    """The earliest commit reachable from HEAD that added this check, or None when the
+    history never added it. A report committed before it was made before the rule existed
+    and isn't held to it; deleting and re-adding the check later moves nothing."""
+    added = _git(repo, "log", "--diff-filter=A", "--reverse", "--format=%H", "HEAD", "--", CHECK)
+    first = added.stdout.split()
+    return first[0] if added.returncode == 0 and first else None
+
+
+def _before(repo: Path, rule: str | None, commit: str) -> bool:
+    if rule is None:
+        return False
+    return _git(repo, "merge-base", "--is-ancestor", rule, commit).returncode != 0
+
+
 def problems(repo: Path, base: str | None = None) -> list[str]:
     """Every record a commit in `base..HEAD` added, checked at that commit (with a base),
-    and every record in HEAD's tree, checked at HEAD."""
+    and every record in HEAD's tree, checked at HEAD. A driver's report added in a commit
+    from before the check was in the history (`_rule_from`) isn't held to need a record."""
     found: list[str] = []
     if base is not None and base not in NO_BASE:
         listed = _git(repo, "rev-list", "--reverse", f"{base}..HEAD")
@@ -122,6 +141,7 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
                 f"can't list the commits {base[:12]}..HEAD ({listed.stderr.strip()}): the check"
                 " needs the whole history (fetch-depth: 0)"
             ]
+        rule = _rule_from(repo)
         for commit in listed.stdout.split():
             added = _git(
                 repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
@@ -130,7 +150,9 @@ def problems(repo: Path, base: str | None = None) -> list[str]:
             for path in _records(added.stdout):
                 found += check_record(repo, commit, path)
             for path in added.stdout.splitlines():
-                if path == REPORT or path.endswith("/" + REPORT):
+                if (path == REPORT or path.endswith("/" + REPORT)) and not _before(
+                    repo, rule, commit
+                ):
                     found += unrecorded_report(repo, commit, path)
     tree = _git(repo, "ls-tree", "-r", "--name-only", "HEAD")
     if tree.returncode != 0:

@@ -6,6 +6,7 @@
 - [masked-failure] Same review: an evidence folder committed without its `seeds-used.json` passed the check, the plain way around it → a commit that adds a driver's `report.json` (one naming its case and clone) with no record beside it fails; `test_a_driver_report_committed_without_its_seed_record_fails`, a mutant.
 - [masked-failure] Same review: the record named the settings file that judges it, any file → it must name the project's `experiments/verify.toml`; a case in `test_a_record_or_settings_it_cant_read_fails_closed`, a mutant. `seeds_used` joins the empty-and-unparseable meta-test's modules.
 - [wrong-command] The build (51a23916) ran the seed-record tests but not `tests/graph/test_gate_reads.py`, whose lint names every read site: the record's `git show` of `verify.toml` at the run's base had no entry in `SOURCES` and failed it, seen in a later run of the gate files → the entry says where the input comes from (the run's base, read from the driver's clone). The lint caught it as written; the local run before a push runs every shard, so it could not have been pushed.
+- [wrong-command] CI's `lint` job at 1937f092 (run 48913580586, attempt 1) failed the check on eight live-run reports committed on 11 Dec, before the check existed: they are inside PR 5's range, where these notes had said they were in no later range, and the local run before the push runs the test shards, not CI's lint step on the PR's range → a report is held to the rule only from the earliest commit reachable from HEAD that added `scripts/seeds_used.py` (`test_a_report_committed_before_the_check_existed_is_not_held_to_it`, red first; deleting and re-adding the check moves nothing); the check run on PR 5's range from its base now passes. The local checks before a push of this branch include `scripts/seeds_used.py --base <the PR's base>`; CI's lint job stays the check that counts (a test can't run it: the test jobs check out one commit).
 
 ## Proofs that checks fail
 
@@ -13,11 +14,12 @@
 
 - Before the build, against stubs (`problems` returning nothing, `seeds_record` an empty dict): 12 of the 13 new tests failed by assertion, among them `test_a_commit_adding_evidence_without_its_seeds_in_used_seeds_fails` (no problem reported for the commit adding seeds [8, 9]), `test_ci_runs_the_seed_record_check` (the lint job's checkout had no `fetch-depth: 0`), and `test_the_end_of_a_run_records_the_seeds_its_job_used` (`assert {} == {'run_id': 'r1', ...}`). The one that passed is the gate's, which states what the gate already does: an evidence folder's seeds stay fresh to it.
 - Mutants, each caught by an assertion: the check reads only the last commit of the range, so a later fix excuses the commit that added the evidence; the check passes a record it can't read; the end of a run records every run's seeds as its own.
+- The rule's start, before the fix (2026-12-12): `test_a_report_committed_before_the_check_existed_is_not_held_to_it` failed with `assert not True` (the report committed before the check was reported); CI's own failure is in run 48913580586's lint job, eight reports named.
 
 ## Spec gaps not closed
 
 - A run not started by the driver (a launcher calling `graph.build` itself) writes no `seeds-used.json`: its seeds are used in its registry only. An evidence folder never committed is not seen either. A report renamed or edited so it no longer names its case and clone is not taken for a driver's report.
-- The live-run folders committed before this check (11 Dec) have reports with no record; they are in no later range, so they stay as they are.
+- The live-run folders committed before this check (11 Dec) have reports with no record. They are in PR 5's own range, not in no later one, as first written here; the check holds a report to the rule only from the earliest commit that added the check, so they stay as they are, and their seeds are not in `used_seeds` by this check.
 - The check trusts the settings path the record names; a wrong path fails as missing, never passes.
 - The record reads the registry's `seeds` table, read-only and without the ledger key (the driver doesn't hold it): a row deleted from the table before the end would be missing from the record, while the signed row, with a key, still counts it as used for the gate.
 

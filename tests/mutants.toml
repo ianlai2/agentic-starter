@@ -1386,6 +1386,13 @@ replace = '    if False:'
 test = "tests/test_seeds_used.py::test_a_record_or_settings_it_cant_read_fails_closed"
 
 [[mutant]]
+name = "every report is taken for one committed before the seed check existed (CI at 1937f092)"
+file = "scripts/seeds_used.py"
+find = '    return _git(repo, "merge-base", "--is-ancestor", rule, commit).returncode != 0'
+replace = "    return True"
+test = "tests/test_seeds_used.py::test_a_report_committed_before_the_check_existed_is_not_held_to_it"
+
+[[mutant]]
 name = "a hypothesis of two lines passes the proposer gate (steering's item 5d)"
 file = "experiment_graph/gates.py"
 find = "    if len(text.splitlines()) != 1 or not text.isprintable():"

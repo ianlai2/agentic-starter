@@ -18,7 +18,7 @@ The job records the approved seeds as used in the registry (`seeds` table, and w
 ## Ends the record can't see
 
 - A run not started by the driver writes no `seeds-used.json`: its seeds are in its registry only.
-- An evidence folder never committed: the check sees only committed folders. One committed without its record is refused: a commit in the range that adds a driver's `report.json` with no `seeds-used.json` beside it fails.
+- An evidence folder never committed: the check sees only committed folders. One committed without its record is refused: a commit in the range that adds a driver's `report.json` with no `seeds-used.json` beside it fails, from the earliest commit that added the check on: a report committed before the check was in the history isn't held to it (the live runs of 11 Dec), and deleting and re-adding the check moves nothing.
 - A `used_seeds` entry removed in a later commit: the check reads each adding commit and the head, so the head's tree catches a removal while the folder is there.
 
 ## Risks
