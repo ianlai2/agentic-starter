@@ -23,7 +23,7 @@
 - No code checks that a change tests its hypothesis: the verifier agent is asked to, and its verdict is the only record of that judgment (the stated limit, in the spec and the question's wording).
 - The hypothesis is checked for form only (one printable line, 1 to 300 characters after trimming); its content is the proposer's words, which the human reads and approves.
 - A project that registers no baseline can't pass the proposer gate at all: the brief says so and tells the proposer to tell the finisher.
-- Seen while building this, outside it: the mutant harness doesn't reap a process a mutant leaves behind. A mutant that breaks the driver's tree kill leaves the kill test's grandchild (`python -c "import threading; threading.Event().wait()"`) running with no parent; in CI the runner is discarded, but a local run before a push left 37 of them over a day, stopped by hand by pid. Not fixed here.
+- Seen while building this, outside it: the mutant harness doesn't reap a process a mutant leaves behind. A mutant that breaks the driver's tree kill leaves the kill test's grandchild (`python -c "import threading; threading.Event().wait()"`) running with no parent; in CI the runner is discarded, but a local run before a push left 37 of them over a day, stopped by hand by pid. Not fixed here; fixed in `mutant-reaping` (the harness ends what each run leaves).
 
 ## Decisions made while user away
 
