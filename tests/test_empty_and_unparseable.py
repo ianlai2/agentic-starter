@@ -334,6 +334,23 @@ def _step(name: str, toml: str) -> Callable[[Path], Any]:
     return run
 
 
+def _settings(baselines: dict[str, str]) -> verify.Settings:
+    """Settings as load_settings returns them, registering `baselines`."""
+    return verify.Settings(
+        smoke="s",
+        eval="e",
+        seeds=[1],
+        baselines=baselines,
+        launch_timeout=1.0,
+        run_timeout=1.0,
+        data=[],
+        config=None,
+        cleanup=[],
+        required_packages=[],
+        preregistration=[],
+    )
+
+
 def _settings_cases(step: str) -> dict[str, Case]:
     """Steps that start by reading verify.toml."""
     return {
@@ -447,6 +464,30 @@ CASES: dict[str, dict[str, Case]] = {
             verify.VerifyError,
             "not valid TOML",
             lambda t: verify.load_settings(_verify_repo(t, BAD_TOML)),
+        ),
+    },
+    "verify.read_baselines": {
+        "empty": raises(
+            verify.VerifyError,
+            "names no baseline",
+            lambda t: verify.read_baselines({"baselines": {}}),
+        ),
+        "unparseable": raises(
+            verify.VerifyError,
+            "needs command =",
+            lambda t: verify.read_baselines({"baselines": {"default": "python b.py {seed}"}}),
+        ),
+    },
+    "verify.choose_baseline": {
+        "empty": raises(
+            verify.VerifyError,
+            "registers baselines []",
+            lambda t: verify.choose_baseline(_settings({}), ""),
+        ),
+        "unparseable": raises(
+            verify.VerifyError,
+            "pass --baseline NAME",
+            lambda t: verify.choose_baseline(_settings({"a": "a {seed}", "b": "b {seed}"}), None),
         ),
     },
     "verify.validate_evidence": {
