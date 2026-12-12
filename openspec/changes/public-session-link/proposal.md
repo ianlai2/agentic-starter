@@ -4,7 +4,7 @@ The repository and its PR bodies are public. A PR body here carried the address 
 
 ## What Changes
 
-- **`scripts/public_text.py`** fails on a coding agent's session-page address (`claude.ai/code/session_...`, or a bare `session_01...` id) and on a line that names an operating system with a version (`Linux 6.18`, `Windows 11`, `macOS 15.2`, ...) beside the word "machine". It reads PR bodies (the PR-body workflow's `--body`) and a PR's added lines (`--diff`), as it does today.
+- **`scripts/public_text.py`** fails on a coding agent's session-page address (`claude.ai/code/session_...`, or a bare `session_01...` id) and on a line that names an operating system followed by its version number (Linux, Windows, macOS, a kernel and others) beside the word "machine". It reads PR bodies (the PR-body workflow's `--body`) and a PR's added lines (`--diff`), as it does today.
 - **Red first**: each rule fails on its own case, and the check run on the body as it was (the session-page line in place) fails, before the rule exists and after; the output in `notes.md`, the session id masked. A mutant of each rule.
 
 ## Out of scope

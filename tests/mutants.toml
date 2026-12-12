@@ -1734,3 +1734,17 @@ file = "experiment_graph/live_run.py"
 find = "            mailbox.execute(\"BEGIN\")\n"
 replace = "            pass\n"
 test = "tests/graph/test_live_run.py::test_one_snapshot_is_the_run_as_of_one_commit"
+
+[[mutant]]
+name = "the public-text check lets a session page through (public-session-link)"
+file = "scripts/public_text.py"
+find = "        re.compile(r\"claude\\.ai/code/session_\\w+|\\bsession_01[A-Za-z0-9]{16,}\"),\n"
+replace = "        re.compile(r\"(?!)\"),\n"
+test = "tests/test_public_text.py::test_the_body_as_it_was_with_its_session_line_fails"
+
+[[mutant]]
+name = "the public-text check lets a system version beside \"machine\" through (public-session-link)"
+file = "scripts/public_text.py"
+find = "        if MACHINE.search(line):\n"
+replace = "        if False:\n"
+test = "tests/test_public_text.py::test_public_text_finds_what_should_not_be_public[system version beside0]"
