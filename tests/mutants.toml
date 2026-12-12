@@ -1321,10 +1321,12 @@ test = "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_f
 [[mutant]]
 name = "the harness ends nothing a run leaves (steering, after a local run left 37 processes)"
 file = "tests/test_mutants.py"
-find = """    tree.kill()
-    tree.close()
-    marked = _marked(token)"""
-replace = """    marked: list[int] = []"""
+find = """    held = _held(token)
+    in_job = _job_pids(tree)
+    tree.kill()
+    tree.close()"""
+replace = """    held: dict[int, int] = {}
+    in_job: list[int] = []"""
 test = "tests/test_mutants.py::test_a_tests_children_dont_outlive_the_harnesss_run"
 
 [[mutant]]
@@ -1578,6 +1580,13 @@ file = "tests/test_seeds_used.py"
 find = '        return {int(seed) for seed in json.loads(evidence)["seeds"]}'
 replace = '        return set()'
 test = "tests/test_seeds_used.py::test_an_exempted_run_whose_evidence_ran_a_seed_used_seeds_lacks_is_found"
+
+[[mutant]]
+name = "the reaper signals a pid its scan found without checking the process it now names (codex, row 3 of the review of 995264c..77fb5b5)"
+file = "tests/test_mutants.py"
+find = '        if _carries(pid, token):'
+replace = '        if True:'
+test = "tests/test_mutants.py::test_the_reaper_never_signals_a_pid_that_no_longer_carries_the_runs_marker"
 
 [[mutant]]
 name = "every graph test goes to the first graph shard (steering's item 2, 2026-12-12)"

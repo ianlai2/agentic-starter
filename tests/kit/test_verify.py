@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -1025,21 +1026,24 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
         )
         until_sync("the smoke command wrote its pid", pid_file.exists)
         child = int(pid_file.read_text())
+        # A handle on the smoke command while it is known to run (it holds until signalled):
+        # it names that process for as long as it lives, so the check and the clean-up never
+        # reach a process that reused its pid (codex, row 3's sweep, 995264c..77fb5b5).
+        handle = os.pidfd_open(child)
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=20) is not None  # bounded wait for the exit
 
         def gone() -> bool:
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                return True
-            return False
+            poller = select.poll()
+            poller.register(handle, select.POLLIN)
+            return bool(poller.poll(0))  # a pidfd reads ready once its process has exited
 
         try:
             until_sync("the smoke command stopped after verify got SIGTERM", gone, polls=200)
         finally:
             if not gone():
-                os.kill(child, signal.SIGKILL)
+                signal.pidfd_send_signal(handle, signal.SIGKILL)
+            os.close(handle)
 
 
 # --- steering batch-2 review ---------------------------------------------------------

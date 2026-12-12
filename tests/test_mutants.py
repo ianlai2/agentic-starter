@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -174,6 +175,7 @@ class Probe(list[dict[str, Any]]):
     the same)."""
 
     problem = ""
+    reaped: list[int]  # the processes the run left that the harness found, then ended
 
 
 NORMAL = (0, 1)  # all passed; some failed. Interrupted, internal error, usage: not normal.
@@ -182,41 +184,150 @@ NORMAL = (0, 1)  # all passed; some failed. Interrupted, internal error, usage: 
 REAP = "MUTANT_RUN"  # each run's processes carry MUTANT_RUN=<the run's token>
 
 
-def _marked(token: str) -> list[int]:
-    """Linux: the processes whose environment holds this run's marker, never this one.
-    Elsewhere: none (no `/proc` to read)."""
+def _carries(pid: int, token: str) -> bool:
+    """Linux: whether the process now at `pid` holds this run's marker in its environment.
+    Elsewhere: never (no `/proc` to read it from)."""
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:  # gone, a zombie, or not ours to read
+        return False
+    return f"{REAP}={token}".encode() in environ.split(b"\0")
+
+
+def _scan(token: str) -> list[int]:
+    """Linux: the pids whose process holds this run's marker, never this one. Elsewhere:
+    none (no `/proc` to read). A pid is only a number: what it names can change before it
+    is used, so `_held` takes a handle on each before anything is signalled."""
     proc = Path("/proc")
     if sys.platform != "linux" or not proc.is_dir():
         return []
-    entry = f"{REAP}={token}".encode()
-    found = []
-    for path in proc.iterdir():
-        if not path.name.isdigit() or int(path.name) == os.getpid():
-            continue
+    return [
+        int(path.name)
+        for path in proc.iterdir()
+        if path.name.isdigit() and int(path.name) != os.getpid() and _carries(int(path.name), token)
+    ]
+
+
+class _Handles:
+    """A handle on a process that names it for as long as it lives, so a pid reused later is
+    never signalled through it: a pidfd on Linux (`os.pidfd_open`, kernel 5.3 and later), a
+    process handle on Windows (`OpenProcess`). None where neither is open to the harness."""
+
+    def open(self, pid: int) -> int | None:
+        if sys.platform == "win32":
+            import ctypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+            k32.OpenProcess.restype = ctypes.c_void_p
+            # PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+            handle = k32.OpenProcess(0x0001 | 0x00100000 | 0x1000, False, pid)
+            return int(handle) if handle else None
+        pidfd_open = getattr(os, "pidfd_open", None)
+        if pidfd_open is None:
+            return None
         try:
-            environ = (path / "environ").read_bytes()
-        except OSError:  # gone, or not ours to read
+            return int(pidfd_open(pid))
+        except OSError:  # gone since the scan
+            return None
+
+    def kill(self, handle: int) -> None:
+        if sys.platform == "win32":
+            import ctypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+            k32.TerminateProcess(ctypes.c_void_p(handle), 1)
+            return
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            signal.pidfd_send_signal(handle, signal.SIGKILL)
+
+    def exited(self, handle: int) -> bool:
+        if sys.platform == "win32":
+            import ctypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+            return bool(k32.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0)
+        poller = select.poll()
+        poller.register(handle, select.POLLIN)
+        return bool(poller.poll(0))  # a pidfd reads ready once its process has exited
+
+    def close(self, handle: int) -> None:
+        if sys.platform == "win32":
+            import ctypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+            k32.CloseHandle(ctypes.c_void_p(handle))
+            return
+        os.close(handle)
+
+
+HANDLES = _Handles()
+
+
+def _held(token: str) -> dict[int, int]:
+    """A handle on each process the scan found, kept only when the process the handle names
+    still carries the run's marker, checked after the handle was opened (codex, row 3 of the
+    review of 995264c..77fb5b5): a pid the scan found that has since ended and been reused
+    is never signalled. Windows can't read another process's environment, so nothing is
+    held there (the job's handle ends the run's processes); with no handle to open (a Linux
+    kernel before 5.3), nothing is held: no process is signalled by its number alone."""
+    found: dict[int, int] = {}
+    for pid in _scan(token):
+        handle = HANDLES.open(pid)
+        if handle is None:
             continue
-        if entry in environ.split(b"\0"):
-            found.append(int(path.name))
+        if _carries(pid, token):
+            found[pid] = handle
+        else:
+            HANDLES.close(handle)
     return found
 
 
-def _reap(tree: Any, token: str) -> None:
-    """End what a run left: its process group or job, then (Linux) each process still
-    carrying the run's marker, which finds one that started a session of its own; wait
-    until each is gone."""
-    from agentgraph.runners.procs import pid_alive
+def _job_pids(tree: Any) -> list[int]:
+    """Windows: the processes in the run's job, read through the job's handle before it is
+    ended (`QueryInformationJobObject`, `JobObjectBasicProcessIdList`). Elsewhere, or with
+    no job: none."""
+    job = getattr(tree, "job", None)
+    if sys.platform != "win32" or job is None:
+        return []
+    import ctypes
 
+    class IdList(ctypes.Structure):
+        _fields_ = [
+            ("assigned", ctypes.c_ulong),
+            ("listed", ctypes.c_ulong),
+            ("ids", ctypes.c_size_t * 256),
+        ]
+
+    ids = IdList()
+    if not job.k32.QueryInformationJobObject(
+        job.handle, 3, ctypes.byref(ids), ctypes.sizeof(ids), None
+    ):
+        return []
+    return [int(ids.ids[i]) for i in range(ids.listed)]
+
+
+def _reap(tree: Any, token: str) -> list[int]:
+    """End what a run left and say what that was: the processes still running once pytest
+    ended, found by the run's marker (Linux, held by pidfd) or in its job (Windows), then the
+    process group or job ended, then each held process signalled through its pidfd, which
+    ends one that started a session of its own; it waits until each held one has exited.
+    Returns the pids it found. On Windows the job's handle names its processes, so no pid is
+    signalled by number; on macOS only the group is ended."""
+    held = _held(token)
+    in_job = _job_pids(tree)
     tree.kill()
     tree.close()
-    marked = _marked(token)
-    for pid in marked:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(pid, signal.SIGKILL)
-    waits.until_sync(
-        "every process the run left is gone", lambda: not any(pid_alive(p) for p in marked)
-    )
+    try:
+        for handle in held.values():
+            HANDLES.kill(handle)
+        waits.until_sync(
+            "every process the run left is gone",
+            lambda: all(HANDLES.exited(h) for h in held.values()),
+        )
+    finally:
+        for handle in held.values():
+            HANDLES.close(handle)
+    return sorted({*held, *in_job})
 
 
 def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
@@ -245,11 +356,12 @@ def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
                 polls=int(timeout / waits.POLL),
             )  # fmt: skip
         finally:
-            _reap(tree, token)
+            reaped = _reap(tree, token)
     returncode = leader.returncode
     lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
     found = [json.loads(x) for x in lines if x]
     rows = Probe(r for r in found if "session" not in r)
+    rows.reaped = reaped
     ends = [r["session"] for r in found if "session" in r]
     if returncode not in NORMAL:
         rows.problem = f"pytest exited {returncode}"
@@ -608,6 +720,41 @@ def _end(pid: int) -> None:
         os.kill(pid, 9)
 
 
+class _NoTree:
+    """A process tree with nothing in it: the reaper's group and job steps do nothing."""
+
+    job = None
+
+    def kill(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.scenario("The reaper never signals a pid that no longer carries the run's marker")
+def test_the_reaper_never_signals_a_pid_that_no_longer_carries_the_runs_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex, row 3 of the review of 995264c..77fb5b5: the reaper signalled the pids its
+    scan found later, by number, and a pid can be reused. A pid the scan found that now
+    belongs to a process without the run's marker (here, one that never had it) is left
+    alone: the reaper takes a handle on the process (a pidfd on Linux, a process handle on
+    Windows) and checks the marker again once it holds it, and signals only through that
+    handle. The scan is stood in for, so the same claim is checked on both systems."""
+    other = subprocess.Popen(
+        [sys.executable, "-c", "import threading; threading.Event().wait()"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    try:
+        monkeypatch.setattr(sys.modules[__name__], "_scan", lambda token: [other.pid])
+        assert _reap(_NoTree(), uuid.uuid4().hex) == []
+        assert other.poll() is None, "the reaper ended a process that wasn't the run's"
+    finally:
+        other.kill()
+        other.wait()
+
+
 @pytest.mark.scenario("A test's children don't outlive the harness's run")
 def test_a_tests_children_dont_outlive_the_harnesss_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -630,6 +777,11 @@ def test_a_tests_children_dont_outlive_the_harnesss_run(
     try:
         assert [r["outcome"] for r in rows] == ["passed"], rows
         assert len(pids) == 2, pids
+        # Codex, row 4 of the review of 995264c..77fb5b5: a state, not a wait running out.
+        # The reaper records each process the run left that it found alive once pytest
+        # ended (Linux: by the run's marker; Windows: in the run's job), then ends it.
+        if sys.platform in ("linux", "win32"):
+            assert set(pids) <= set(rows.reaped), (pids, rows.reaped)
         # Bounded: on Windows the job's termination is asynchronous, so "gone" may follow
         # the run's end by a moment; a child the harness left running is never gone.
         waits.until_sync(
