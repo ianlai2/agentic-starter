@@ -19,6 +19,8 @@ Expected red before each fix, measured on 2026-12-11 at `ea6e1bd` in a scratch c
 
 ## Decisions made while user away
 
+- 2026-12-12, steering's audit item 4: the proposal names no commit until steering sends one (`ea6e1bd` stays only where it is where the breaks were measured), and lists agentgraph's registry lock (`registry-os-lock`) as change 6, read from that change's proposal on agentgraph's `runner-hardening`; text only, no `graph/` or pin change.
+
 - 2026-12-11: the proposal is committed on stats-verdict, the top of the stack, so that nothing below it moves before the owner's word; it moves to experiment-graph, where `graph/` is vendored, with task 1.3.
 
 ## 2026-12-11 — Claude Code (agentic-starter cloud session)
