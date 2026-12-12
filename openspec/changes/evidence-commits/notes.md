@@ -24,3 +24,8 @@
 
 - The phrases are fixed words ("not reachable from the head", "not a commit of this repository"), so a body can't satisfy the check by any wording that mentions a commit.
 - An id the checkout lacks is treated as not reachable, not ignored: in CI a commit on no branch is never fetched, so ignoring unknown ids would let exactly the restacked evidence commits through.
+
+## 2026-12-12 — Claude Code (Anthropic)
+- Done (unpushed, on top of `77fb5b5`): codex's eight rows on `995264c..77fb5b5`, the fourth mutant shard (limit 49), and the six audit changes (`wait-runs-out` with its 1.3 sweep, `vendor-distance`, `no-llm-sdk`, `graph-second-revendor` text, `evidence-commits`, `template-gardener`), each test-first with a mutant. Stopped at the usage stop-line.
+- Next: read the run before a push of `090f7083` (`.git/prepush/<sha>.json`); push only a commit it records green. Before the push, edit the live PR 5 body so its cited ids pass the new check (`56005bb` lines: "not a commit of this repository"; `bf61b54`: "not reachable from the head"), because the PR-body workflow runs on `synchronize` with the pushed head's governance. Check the body from a clone holding only the head's history, swap its footer for the current one, then the full body for this round, CI attempt 1 on both systems, and one report.
+- Watch out: the two tree-kill mutants' failures at `954adf83` were read as a wait running out from the harness's new rule; their reason line wasn't recorded, so read it (`-rA`) before reporting it as fact. The Windows branches of the wait-reaching tests are unswept until CI's Windows legs run. The report's item-34 comparison still needs the canonical 35-item list's text.
