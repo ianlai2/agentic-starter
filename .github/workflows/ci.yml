@@ -113,7 +113,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 10.5 min at most (runs 48762984735, 48767720915, 48767725175). Twice that, and
+    # Measured: 10.7 min at most (runs 48762984735, 48767720915, 48767725175, 48913580586).
+    # Twice that, rounded up, and
     # tests/test_tooling.py fails when a limit is under twice its measured time.
     timeout-minutes: 22
     steps:
@@ -155,9 +156,10 @@ jobs:
     # Windows and 9.2 on Linux (runs 48781300640, 48783284709, 48785210651); with 168
     # mutants, mutants-1 took 27.4 min on Windows and 11.5 on Linux (run 48888289116). With
     # the mutants in three shards, the slowest took 16.4 min on Windows (graph) and 10.3 on
-    # Linux (run 48904420443). The limit is twice the slowest, rounded up, and
+    # Linux (run 48904420443); then 21.6 on Windows (graph) and 12.7 on Linux (run
+    # 48913580586). The limit is twice the slowest, rounded up, and
     # tests/test_tooling.py fails when a limit is under twice the measured time (MEASURED).
-    timeout-minutes: 33
+    timeout-minutes: 44
     defaults:
       run:
         shell: bash  # Git Bash on Windows, matching how adopt.sh is run there
