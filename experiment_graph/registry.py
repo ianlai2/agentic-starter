@@ -466,10 +466,21 @@ class Registry:
         self, source: str, run_id: str, agent: str, classes: list[str], line: str
     ) -> bool:
         """Record one finding (reflect-findings) unless its `source` is recorded already;
-        True when it is new. With a key, a new finding is also a signed ledger row, under
+        True when it is new. With a key, a new finding is first a signed ledger row, under
         the id ``finding:<run>``, which no run has: it is no stage of the run, so it moves
         neither the run's end marker nor its credit, and a sign that fails marks no run
-        unsigned. That failure raises LedgerError for the caller to report."""
+        unsigned. That failure raises LedgerError for the caller to report, before the
+        table holds the finding, so the next pass signs it again: a finding is never in
+        the table unsigned when there is a key. (Two passes at once may sign one twice;
+        `findings` reads one per source.)"""
+        with self._lock, self._connect() as db:
+            q = "SELECT 1 FROM findings WHERE source = ?"
+            if db.execute(q, (source,)).fetchone() is not None:
+                return False
+        if self._key is not None:
+            detail = {"source": source, "agent": agent, "classes": list(classes), "line": line}
+            if not self._write(FINDING + run_id, "finding", detail):
+                raise LedgerError(f"the finding {source} of run {run_id} couldn't be signed")
         row = (source, run_id, agent, json.dumps(list(classes)), line, time.time())
         with self._lock, self._connect() as db:
             cur = db.execute(
@@ -477,12 +488,7 @@ class Registry:
                 " VALUES(?, ?, ?, ?, ?, ?)",
                 row,
             )
-            new = cur.rowcount == 1
-        if new and self._key is not None:
-            detail = {"source": source, "agent": agent, "classes": list(classes), "line": line}
-            if not self._write(FINDING + run_id, "finding", detail):
-                raise LedgerError(f"the finding {source} of run {run_id} couldn't be signed")
-        return new
+            return cur.rowcount == 1
 
     def findings(self) -> list[dict[str, Any]]:
         """Every recorded finding, in the order recorded (the table's, then any only the

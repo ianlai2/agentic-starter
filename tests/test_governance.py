@@ -734,11 +734,15 @@ def test_a_banned_entry_that_names_what_enforces_it_passes(tmp_path: Path) -> No
 
 
 @pytest.mark.scenario("A banned entry naming a test that doesn't exist fails the lint")
-def test_a_banned_entry_naming_a_test_that_doesnt_exist_fails(tmp_path: Path) -> None:
+def test_a_banned_entry_naming_a_test_that_doesnt_exist_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     root = _banned_repo(tmp_path, _entry(enforced_by="tests/test_x.py::test_gone"))
     problems = g.check_banned(root)
     assert any("no-hypothesis" in p and "test_gone" in p for p in problems), problems
     assert g.main(["governance", str(root)]) == 1
+    said = capsys.readouterr().err  # governance's run names the entry, not only some failure
+    assert "experiments/banned.toml no-hypothesis" in said and "test_gone" in said, said
 
 
 @pytest.mark.parametrize(

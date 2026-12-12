@@ -103,8 +103,12 @@ def classes(
     if outcome != "ok":
         text = (detail or "").removeprefix("InvalidAction: ")
         terms = []
-        if text.startswith("write ") and "; why:" in text:
-            fixes = text[len("write ") : text.index("; why:")]
+        if text.startswith("write "):
+            # agentgraph keeps a detail's first 500 characters: when the fixes run past
+            # them, the `; why:` is cut off, and the terms before the cut still count (a
+            # term cut before its ` = ` doesn't match TERM).
+            end = text.find("; why:")
+            fixes = text[len("write ") : end if end != -1 else len(text)]
             terms = list(dict.fromkeys(TERM.findall(fixes)))
         found += [f"{agent} {outcome}: {t}" for t in terms] or [f"{agent} {outcome}"]
     if gate_result not in (None, "pass"):
@@ -363,14 +367,16 @@ def _repeated(runs: dict[str, list[str]]) -> list[str]:
         "governance fails an entry whose test or gate doesn't exist. reflect commits none.",
         "",
     ]
+    entry = (
+        '`[[banned]] id = "<id>", pattern = "<one line>",'
+        ' enforced_by = "<the test or gate that enforces it>"`'
+    )
     for c, r in repeated.items():
-        entry = (
-            f'[[banned]] id = "<id>", pattern = "<one line>",'
-            f' enforced_by = "<the test or gate that enforces it>", first_seen = "{r[0]}",'
-            f' classes = ["{c}"]'
-        )
+        # Only the class and the run id come from the run records: each quoted, within
+        # the spec's 200 characters; the entry's form is code's own text.
         lines.append(
-            f"- {quoted(c, 120)} (seen in {len(r)} runs): {FIX_ORDER}. Entry: {quoted(entry, 400)}"
+            f"- {quoted(c, 120)} (seen in {len(r)} runs): {FIX_ORDER}. Entry: {entry},"
+            f" first_seen = {quoted(r[0], 60)}, classes = [{quoted(c, 120)}]"
         )
     return [*lines, ""]
 

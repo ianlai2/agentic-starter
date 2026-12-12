@@ -7,6 +7,7 @@ record leaves nothing to read (the design lists the ends reflect can't see).
 
 from __future__ import annotations
 
+import ast
 import re
 import sqlite3
 from pathlib import Path
@@ -15,7 +16,12 @@ import pytest
 from agentgraph.core.records import RunRecords
 from runs_fixture import FakeRun, key_file, write_planned
 from test_experiment_graph import (
+    BASELINE,
+    HYPOTHESIS,
+    PREREG,
+    SEEDS,
     _approve_when_asked,
+    _refused_before_the_human,
     _weaken,
     cooperative,
     implement,
@@ -151,6 +157,12 @@ def test_a_finding_signed_or_not_moves_no_credit(
     assert problems and "late" in problems[0], problems
     assert not reg._went_unsigned("late") and not any(reg._went_unsigned(i) for i in ids)
     monkeypatch.setattr(Registry, "_write", real)
+    assert (routing.rewards(db, key), ablate.compare(db, key)) == before
+    assert reflect.record(reg) == []  # the next pass signs what failed to sign
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM findings")
+    conn.close()
+    assert "late" in {f.run_id for f in reflect.recorded(reg)}  # signed, so not hidden
     assert (routing.rewards(db, key), ablate.compare(db, key)) == before
 
 
@@ -388,3 +400,67 @@ def test_a_registry_the_driver_cant_open_costs_nothing_but_a_line(tmp_path: Path
         state, snap, live_run.End("DEAD", "x"), live_run.Stop(None, 1.0, 3)
     )
     assert problems and "couldn't be recorded" in problems[0], problems
+
+
+def test_every_signed_end_of_the_finisher_records_the_findings() -> None:
+    """Steering's condition a, on each of the finisher's end paths (FAIL, inconclusive,
+    not isolated, PASS): each `self.sign(ctx, "end")` in `FinisherGate.after` is followed
+    at once by `reflect.record(self.registry)`. The FAIL path is also run end to end
+    (`test_the_finisher_records_the_runs_findings_at_its_end`)."""
+    tree = ast.parse(Path(gates.__file__).read_text(encoding="utf-8"))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FinisherGate")
+    after = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "after")
+
+    def is_call(stmt: ast.stmt | None, text: str) -> bool:
+        return isinstance(stmt, ast.Expr) and ast.unparse(stmt.value) == text
+
+    ends, followed = 0, 0
+    for node in ast.walk(after):
+        for field in ("body", "orelse", "finalbody"):
+            stmts = getattr(node, field, None)
+            if not isinstance(stmts, list):
+                continue
+            for i, stmt in enumerate(stmts):
+                if is_call(stmt, "self.sign(ctx, 'end')"):
+                    ends += 1
+                    after_it = stmts[i + 1] if i + 1 < len(stmts) else None
+                    followed += is_call(after_it, "reflect.record(self.registry)")
+    assert ends == 4, ends  # the four end paths; a new one must be added here
+    assert followed == ends, f"{ends - followed} signed end(s) record no findings"
+
+
+def test_the_class_parse_holds_to_the_gates_own_refusal(
+    toy: Project,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """The design's risk: a class is parsed from the proposer gate's `write <fixes>; why:`
+    form, so the parse is held to a refusal the gate itself wrote, as agentgraph stored
+    it (cut at 500 characters): one class per term it names."""
+    wrong = (
+        PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05")
+        .replace(f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]")
+        .replace(HYPOTHESIS, "")
+        .replace(BASELINE, "")
+    )
+    _refused_before_the_human(toy, tmp_path, wrong, "max_calls = 30", "max_calls = 30", 12)
+    reg = Registry(tmp_path / "runs.db")
+    assert reflect.record(reg) == []
+    found = {c for f in reflect.recorded(reg) if f.agent == "proposer" for c in f.classes}
+    terms = ("min_improvement", "seeds", "max_calls", "hypothesis", "baseline")
+    assert found == {f"proposer invalid_action: {t}" for t in terms}, found
+
+
+def test_a_refusal_cut_before_its_why_still_names_its_terms(tmp_path: Path) -> None:
+    """agentgraph keeps a detail's first 500 characters: when the fixes run past them, the
+    `; why:` is cut off, and the terms before the cut still make the classes."""
+    db = tmp_path / "runs.db"
+    long_fix = (
+        f"InvalidAction: write seeds = {list(range(200))},"
+        ' hypothesis = "<one line>"; why: [pre-registration] ...'
+    )
+    _record(db, "cut", "proposer", "invalid_action", long_fix)
+    reg = Registry(db)
+    assert reflect.record(reg) == []
+    (found,) = reflect.recorded(reg)
+    assert len(found.line) == 500 and "; why:" not in found.line, found.line
+    assert found.classes == ("proposer invalid_action: seeds",), found

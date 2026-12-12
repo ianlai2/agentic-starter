@@ -702,6 +702,7 @@ def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
     assert report["expected"] == "as expected", (report, log[-2000:])
     assert code == 0
     assert report["template_sha"] == template_head(), report
+    assert report["findings"] == "recorded", report  # reflect-findings: the driver's end
     preflight = json.loads((evidence / "preflight.json").read_text(encoding="utf-8"))
     assert preflight["problems"] == [] and preflight["check_graph"] == "passes", preflight
     assert {c["version"] for c in preflight["cli"].values()} == {"2.1.340"}, preflight
