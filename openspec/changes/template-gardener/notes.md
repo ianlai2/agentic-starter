@@ -5,6 +5,7 @@
 ## Proofs that checks fail
 
 - The log test, run before the code existed (2026-12-12): `test_the_templates_banned_pattern_log_names_only_tests_that_exist` failed with `AttributeError: module 'governance' has no attribute 'BANNED_PATTERNS'`; with the code and the file, `16 passed` for `-k banned`.
+- The two mutants (governance leaves the log unchecked; the check reads `experiments/banned.toml` whatever file it is given), at the WIP commit: `2 passed`, each caught by the log test; `test_governance.py` and `test_adopt.py`: `158 passed` (the adopted AGENTS.md keeps no Gardener section: it is template-only).
 
 ## The one test defined for one system
 
