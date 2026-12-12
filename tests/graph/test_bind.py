@@ -57,13 +57,52 @@ def test_a_baseline_that_is_not_an_object_is_a_problem(
     being reported; malformed evidence is a problem bind names, never a crash."""
     (tmp_path / "threshold.toml").write_text(THRESHOLD)
     settings = SimpleNamespace(
-        data=[], baseline="python baseline.py", preregistration=["threshold.toml"]
+        data=[], baselines={"default": "python baseline.py"}, preregistration=["threshold.toml"]
     )
     monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
     monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
     evidence = {"data_hash": "h", "baseline": baseline}
-    found = bind.problems(tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True)
+    found = bind.problems(
+        tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True, 0.05, "default"
+    )
     assert found == ["the evidence has no per-seed baseline"], found
+
+
+@pytest.mark.scenario("Evidence against another baseline is refused")
+@pytest.mark.parametrize(
+    ("named", "approved", "said"),
+    [
+        ("other", "default", "the evidence ran baseline 'other', but the approved"),
+        (None, "majority", "the evidence ran baseline 'default', but the approved"),
+        ("default", "prior", "the approved baseline 'prior' isn't registered"),
+        ("default", None, "no approved baseline name"),
+    ],
+    ids=["another-name", "unnamed-reads-default", "unregistered", "none-approved"],
+)
+def test_evidence_against_another_baseline_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    named: str | None,
+    approved: str | None,
+    said: str,
+) -> None:
+    """Steering's item 5d: the evidence must name the baseline the approved
+    pre-registration names (unnamed, from before names, it ran `default`); bind refuses
+    it before running anything, and refuses an approved name the base doesn't register."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    settings = SimpleNamespace(
+        data=[],
+        baselines={"default": "python b.py", "majority": "python m.py"},
+        preregistration=["threshold.toml"],
+    )
+    monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
+    monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
+    block: dict[str, object] = {"per_seed": {"3": {"accuracy": 0.5}}}
+    if named is not None:
+        block["name"] = named
+    evidence = {"data_hash": "h", "baseline": block}
+    found = bind.problems(tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True, 0.05, approved)
+    assert len(found) == 1 and said in found[0], found
 
 
 @pytest.mark.scenario("The binding compares no seed")
@@ -72,7 +111,7 @@ def test_an_empty_seed_list_is_a_problem(tmp_path: Path, monkeypatch: pytest.Mon
     nothing, so a binding that checked nothing read as bound."""
     (tmp_path / "threshold.toml").write_text(THRESHOLD)
     settings = SimpleNamespace(
-        data=[], baseline="python baseline.py", preregistration=["threshold.toml"]
+        data=[], baselines={"default": "python baseline.py"}, preregistration=["threshold.toml"]
     )
     monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
     monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
@@ -93,7 +132,7 @@ def test_cli_fails_on_empty_or_unparseable_evidence(
     evidence = tmp_path / "evidence.json"
     evidence.write_text(text)
     argv = ["--base", str(tmp_path), "--evidence", str(evidence), "--metric", "accuracy"]
-    assert bind.main([*argv, "--seeds", "3"]) == 1
+    assert bind.main([*argv, "--seeds", "3", "--baseline", "default"]) == 1
     assert "✗" in capsys.readouterr().out
 
 
@@ -109,6 +148,7 @@ def _run_bind(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProces
     argv, _ = gates.trusted_python(
         sys.executable, REPO_ROOT, "experiment_graph.bind",
         "--base", str(tmp_path), "--evidence", str(evidence), "--metric", "m", "--seeds", "3",
+        "--baseline", "default",
     )  # fmt: skip
     kit = str(REPO_ROOT / "kits" / "ml")  # an adopted project has ml_checks at its root
     env = {**env, "PYTHONPATH": os.pathsep.join([env["PYTHONPATH"], kit])}

@@ -1,7 +1,7 @@
 """bind: is the evidence about the approved base commit's data and baseline?
 
     python -P -m experiment_graph.bind --base <checkout> --evidence <evidence.json>
-        --metric accuracy --seeds 3 4 5
+        --metric accuracy --seeds 3 4 5 --baseline default
 
 The implementer can edit any file the gate doesn't protect, including the baseline's
 code and the data. So the verifier gate runs this from the trusted project tree,
@@ -9,8 +9,10 @@ against a read-only checkout of the commit the human approved (`--base`):
 
 - the evidence's ``data_hash`` must equal the hash of the data that ``verify.toml``
   at the base lists, as it is at the base;
-- the baseline command from the base's ``verify.toml``, run at the base, must give
-  the evidence's baseline value of the metric for every seed.
+- the evidence must name the baseline the approved pre-registration names
+  (``--baseline``; a block without a name, from before named baselines, ran
+  ``default``), and that baseline's command from the base's ``verify.toml``, run at the
+  base, must give the evidence's baseline value of the metric for every seed.
 
 - the approved metric, bar and direction must match every pre-registration file the
   base's ``verify.toml`` lists: a TOML file directly, a Markdown file through its
@@ -138,7 +140,11 @@ def problems(
     bar: float | None = None,
     higher: bool | None = None,
     alpha: float = DEFAULT_ALPHA,
+    baseline: str | None = None,
 ) -> list[str]:
+    """What keeps `evidence` from being about the approved base: its data, its baseline
+    (`baseline`, the name the approved pre-registration gives; none is a problem, failing
+    closed) and the committed pre-registration."""
     if not isinstance(evidence, dict):
         return ["the evidence is not a JSON object"]
     if not seeds:  # nothing compared is not bound (codex, PR 3 row 5)
@@ -158,17 +164,33 @@ def problems(
             "the evidence's data hash differs from the data at the approved base commit:"
             " the data was changed after approval"
         )
-    if not settings.baseline:
+    if not settings.baselines:
         return [*found, "verify.toml at the approved base has no baseline command"]
-    baseline = evidence.get("baseline")
-    recorded = baseline.get("per_seed") if isinstance(baseline, dict) else None
+    if baseline is None:
+        return [*found, "no approved baseline name to compare the evidence's baseline with"]
+    command = settings.baselines.get(baseline)
+    if command is None:
+        return [
+            *found,
+            f"the approved baseline {baseline!r} isn't registered at the approved base, which"
+            f" registers {sorted(settings.baselines)}",
+        ]
+    block = evidence.get("baseline")
+    recorded = block.get("per_seed") if isinstance(block, dict) else None
     if not isinstance(recorded, dict):
         return [*found, "the evidence has no per-seed baseline"]
+    ran = block.get("name", verify.DEFAULT_BASELINE)  # unnamed: evidence from before names
+    if ran != baseline:
+        return [
+            *found,
+            f"the evidence ran baseline {ran!r}, but the approved pre-registration names"
+            f" {baseline!r}: evidence against another baseline says nothing about this one",
+        ]
     for seed in seeds:
         try:
             out = verify._seed_metrics(
                 base,
-                settings.baseline,
+                command,
                 seed,
                 scratch / f"baseline-seed-{seed}.json",
                 settings.run_timeout,
@@ -202,6 +224,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--alpha", type=float, default=DEFAULT_ALPHA, help="the approved significance level"
     )
+    parser.add_argument(
+        "--baseline", required=True, help="the baseline the approved pre-registration names"
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as err:  # argparse exits 2 on bad arguments: a failure, not inconclusive
@@ -224,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
             args.min_improvement,
             higher,
             args.alpha,
+            args.baseline,
         )
     for problem in found:
         print(f"✗ {problem}")

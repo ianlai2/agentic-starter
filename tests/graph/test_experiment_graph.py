@@ -12,6 +12,7 @@ import dataclasses
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import tomllib
@@ -41,8 +42,13 @@ from experiment_graph.registry import Registry
 SEEDS = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))[
     "verify"
 ]["seeds"]
+# Steering's item 5d: every pre-registration states its hypothesis and names its baseline.
+HYPOTHESIS = 'hypothesis = "C=0.5 lifts accuracy over the majority baseline by the bar"\n'
+BASELINE = 'baseline = "default"\n'
 PREREG = (
-    f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
+    HYPOTHESIS
+    + BASELINE
+    + f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
     "[budget]\nmax_calls = 30\n"
 )
 
@@ -553,8 +559,11 @@ def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> Non
     and the gate refused the budget, then the terms, then the seeds, one per retry. A
     proposal wrong in all three now gets one refusal that names each, so one retry can fix
     them all."""
-    wrong = PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05").replace(
-        f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]"
+    wrong = (
+        PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05")
+        .replace(f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]")
+        .replace(HYPOTHESIS, "")  # steering's item 5d: and neither statement
+        .replace(BASELINE, "")
     )
     refused = _refused_before_the_human(
         toy, tmp_path, wrong, "max_calls = 30", "max_calls = 30", max_calls=12
@@ -562,7 +571,10 @@ def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> Non
     first = refused[0]
     # agentgraph keeps only the first 500 characters of a refusal (the seeds' reason falls
     # past them here), so every fix comes first, in that span.
-    fixes = f"write min_improvement = 0.15, seeds = {SEEDS}, max_calls at most 12; why:"
+    fixes = (
+        f"write min_improvement = 0.15, seeds = {SEEDS}, max_calls at most 12,"
+        ' hypothesis = "<one line, at most 300 characters>", baseline = "default"; why:'
+    )
     assert fixes in first[:500], first
     for said in (
         "max_calls = 30, above the run's bound of 12 agent calls",
@@ -570,6 +582,95 @@ def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> Non
     ):
         assert said in first, first
     assert len(set(refused)) == 1, refused  # the same proposal, the same single refusal
+
+
+STATEMENT_CASES = {
+    "no-hypothesis": (HYPOTHESIS, "", 'hypothesis = "<one line'),
+    "empty-hypothesis": (HYPOTHESIS, 'hypothesis = "  "\n', "hypothesis is empty"),
+    "two-lines": (HYPOTHESIS, 'hypothesis = "it lifts\\naccuracy"\n', "one line"),
+    "line-separator": (HYPOTHESIS, 'hypothesis = "it lifts\\u2028accuracy"\n', "one line"),
+    "too-long": (HYPOTHESIS, f'hypothesis = "{"x" * 301}"\n', "301 characters, at most 300"),
+    "not-text": (HYPOTHESIS, "hypothesis = 3\n", 'hypothesis = "<one line'),
+    "no-baseline": (BASELINE, "", 'baseline = "default"'),
+    "unregistered-baseline": (BASELINE, 'baseline = "other"\n', "registers baselines ['default']"),
+}
+
+
+@pytest.mark.scenario("A pre-registration without its hypothesis or baseline is refused")
+@pytest.mark.parametrize("case", list(STATEMENT_CASES), ids=list(STATEMENT_CASES))
+def test_a_preregistration_must_state_its_hypothesis_and_baseline(
+    toy: Project, tmp_path: Path, case: str
+) -> None:
+    """Steering's item 5d: a pre-registration states what the change should show (one line,
+    at most 300 characters; a TOML escape that breaks the line counts) and the baseline it
+    is compared against, by a name the base registers. Each problem is refused before the
+    human is asked, led by its fix."""
+    old, new, said = STATEMENT_CASES[case]
+    refused = _refused_before_the_human(toy, tmp_path, PREREG, old, new)
+    first = refused[0]
+    assert first.removeprefix("InvalidAction: ").startswith("write ") and said in first, first
+    assert first.index("; why:") < 500, first
+
+
+@pytest.mark.scenario("A baseline the base doesn't register is refused")
+def test_a_baseline_registered_only_in_the_working_copy_is_refused(
+    toy: Project, tmp_path: Path
+) -> None:
+    """The baselines are read at the base with `git show`, never from a working copy: one
+    added to experiments/verify.toml without a commit is not registered."""
+    project = copy_project(toy, tmp_path / "p")
+    settings = project.root / "experiments" / "verify.toml"
+    text = settings.read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("baseline = "))
+    command = line.split("=", 1)[1].strip()
+    moved = text.replace(line + "\n", "") + f"\n[verify.baselines.other]\ncommand = {command}\n"
+    settings.write_text(moved, encoding="utf-8")  # valid settings, never committed
+    reg = gates.registered_terms(project.root, project.git("rev-parse", "HEAD").strip())
+    assert reg.baselines == {"default": "python train.py --baseline --seed {seed} --out {out}"}
+    proposer = gates.ProposerGate(None, [], project.root)
+    other = gates.parse_preregistration(PREREG.replace(BASELINE, 'baseline = "other"\n'))
+    with pytest.raises(InvalidAction, match=re.escape("registers baselines ['default']")):
+        proposer._registered(other, "this-run")
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ('baseline = "b --seed {seed}"\n', {"default": "b --seed {seed}"}),
+        ('[verify.baselines.majority]\ncommand = "m --seed {seed}"\n'
+         '[verify.baselines.prior]\ncommand = "p {seed}"\n',
+         {"majority": "m --seed {seed}", "prior": "p {seed}"}),
+        ("", {}),
+        ('baseline = "b {seed}"\n[verify.baselines.x]\ncommand = "x {seed}"\n', "both"),
+        ("[verify.baselines]\n", "names no baseline"),
+        ("[verify.baselines.x]\nrun = 1\n", "command"),
+        ('[verify.baselines.x]\ncommand = "x"\n', "{seed}"),
+    ],
+    ids=["old-form", "named", "none", "both-forms", "empty-table", "no-command", "no-seed"],
+)  # fmt: skip
+def test_the_base_registers_baselines_by_name(
+    tmp_path: Path, settings: str, expected: dict[str, str] | str
+) -> None:
+    """`[verify.baselines.<name>] command = "..."`, or the old `baseline = "..."` read as `default`;
+    both at once, an empty table, a name without a command or a command without `{seed}` is
+    refused, naming the fix."""
+    repo = tmp_path / "repo"
+    (repo / "experiments").mkdir(parents=True)
+    head = '[verify]\npreregistration = ["t.toml"]\nseeds = [1]\n'
+    (repo / "experiments" / "verify.toml").write_text(head + settings, encoding="utf-8")
+    (repo / "t.toml").write_text(
+        'metric = "a"\nmin_improvement = 0.1\nhigher_is_better = true\n', encoding="utf-8"
+    )
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    base = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    if isinstance(expected, dict):
+        assert gates.registered_terms(repo, base.stdout.strip()).baselines == expected
+    else:
+        with pytest.raises(ValueError, match=re.escape(expected)):
+            gates.registered_terms(repo, base.stdout.strip())
 
 
 @pytest.mark.scenario("Code hands the proposer the registered terms")
@@ -591,7 +692,8 @@ def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Pa
         block = re.search(r"```toml\n(.*?)```", inp.system, re.S)
         if block is None:  # nothing to copy: decline, so the run ends at once
             return act(send=[("finisher", "the input offers no pre-registration")])
-        return act(artifacts={"preregistration": block.group(1)})
+        # The brief asks for the hypothesis in the proposer's words (steering's item 5d).
+        return act(artifacts={"preregistration": HYPOTHESIS + block.group(1)})
 
     async def approve_if_offered(orc: Orchestrator, run_id: str) -> None:
         await until("the proposer was called", lambda: bool(briefs))
@@ -616,12 +718,119 @@ def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Pa
         "alpha = 0.05",  # this branch compares alpha too; unstated, it is the default
         f"seeds = {SEEDS}",
         "max_calls = 12",
+        'baseline = "default"',
+        "- baselines (experiments/verify.toml), name: command at the base: default: python"
+        " train.py --baseline --seed {seed} --out {out}",
+        "A pre-registration the gate accepts once you add its hypothesis line",
     ):
         assert line in brief, (line, brief)
+    assert "hypothesis =" not in brief.split("```toml")[1], brief  # the proposer's own words
     assert "used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]" in brief
     assert "fresh: none, so leave confirmatory out" in brief, brief
     assert errors == [""], errors  # accepted on the first try
     assert run.artifact("approval") is not None
+
+
+@pytest.mark.scenario("A pre-registration without its hypothesis or baseline is refused")
+@pytest.mark.scenario("Code hands the proposer the registered terms")
+def test_a_verbatim_copy_of_the_brief_is_refused_once_with_the_hypothesis_fix(
+    toy: Project, tmp_path: Path
+) -> None:
+    """The brief's block carries no hypothesis (steering's item 5d: the proposer states it
+    in its own words); a proposer that copies the block as it stands is refused once, and
+    the refusal leads with the one line to add."""
+    project = copy_project(toy, tmp_path / "p")
+    base = gates._git(project.root, "rev-parse", "HEAD")
+    found = re.search(r"```toml\n(.*?)```", gates.proposer_brief(project.root, base, 12), re.S)
+    assert found is not None
+    proposer = gates.ProposerGate(None, [], project.root)
+    with pytest.raises(InvalidAction) as refused:
+        proposer._registered(gates.parse_preregistration(found.group(1)), "this-run")
+    assert str(refused.value).startswith(f"write {gates.HYPOTHESIS_FIX}; why:"), refused.value
+    proposer._registered(gates.parse_preregistration(HYPOTHESIS + found.group(1)), "this-run")
+
+
+@pytest.mark.scenario("The question shows the hypothesis and the baseline's command at the base")
+def test_the_question_shows_the_hypothesis_and_the_baselines_command_at_the_base(
+    toy: Project, tmp_path: Path
+) -> None:
+    """Steering's item 5d: the human approves what the change should show and what it is
+    compared with, so the question says both before the terms: the hypothesis, the
+    baseline's name and its command as registered at the base (read there, never in a
+    working copy), and the limit: no code checks that the change tests the hypothesis."""
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    ask = _human_asks(run.orc, run.run_id)[0]
+    base = project.git("rev-parse", "HEAD").strip()[:12]
+    command = "python train.py --baseline --seed {seed} --out {out}"
+    said = [
+        "Hypothesis: C=0.5 lifts accuracy over the majority baseline by the bar",
+        f"Baseline: default, registered at {base} as: {command}",
+        "The verifier is asked to check that the change tests this hypothesis; no code checks it.",
+        f"The proposal beside what the base {base} registers:",
+    ]
+    at = [ask.rfind(line) for line in said]
+    assert all(i >= 0 for i in at) and at == sorted(at), (at, ask)
+
+
+@pytest.mark.scenario("The verifier is handed the approved hypothesis")
+def test_the_verifier_is_handed_the_approved_hypothesis_whole(toy: Project, tmp_path: Path) -> None:
+    """Steering's item 5d: the verifier is asked to fail a change that doesn't test the
+    approved hypothesis, so code hands it that hypothesis, whole, read from the approved
+    pre-registration, and says no code checks it."""
+    project = copy_project(toy, tmp_path / "p")
+    long = "x" * 120 + " the change lifts accuracy " + "y" * 150  # 296 characters, one line
+    prereg = PREREG.replace(HYPOTHESIS, f'hypothesis = "{long}"\n')
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=proposing(prereg)), _approve_when_asked()
+    )
+    assert run.agents["verifier"].calls, "the verifier was never reached"
+    shown = run.agents["verifier"].calls[0].system
+    assert f"> {long}\n" in shown, shown[-3000:]
+    assert "Fail a change whose diff doesn't test this hypothesis" in shown, shown[-3000:]
+    assert "No code checks that" in shown, shown[-3000:]
+    assert shown.index("## The approved hypothesis") < shown.index("## The change you judge")
+
+
+@pytest.mark.scenario("Evidence against another baseline is refused")
+def test_the_job_runs_the_approved_baseline_by_name(toy: Project, tmp_path: Path) -> None:
+    """Steering's item 5d: with two baselines registered at the base, the job runs the one
+    the approved pre-registration names (an unnamed drive is refused when several are
+    registered), the evidence records it, and bind holds the evidence to it."""
+    project = copy_project(toy, tmp_path / "p")
+    path = project.root / "experiments" / "verify.toml"
+    text = path.read_text(encoding="utf-8")
+    old = next(x for x in text.splitlines() if x.startswith("baseline = "))
+    command = old.split("=", 1)[1].strip()
+    tables = "".join(
+        f"\n[verify.baselines.{n}]\ncommand = {command}\n" for n in ("majority", "prior")
+    )
+    path.write_text(text.replace(old + "\n", "") + tables, encoding="utf-8")
+    project.commit_all("two named baselines")
+    prereg = PREREG.replace(BASELINE, 'baseline = "prior"\n')
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=proposing(prereg)), _approve_when_asked()
+    )
+    record = json.loads(run.artifact("evidence") or "{}")
+    assert record, run.artifact("gate")
+    evidence = json.loads(project.git("show", f"{record['evidence_sha']}:{record['path']}"))
+    assert evidence["baseline"]["name"] == "prior", evidence["baseline"]
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate["bound_to_base"] != "fail", gate["bound_to_base_output"]
+
+
+def test_an_approved_block_without_its_statements_fails_every_consumer() -> None:
+    """Every consumer after approval refuses a pre-registration without a hypothesis or
+    baseline (it can't have passed the proposer gate): the job and bind through
+    `approved_statements`, the verifier's input by saying so and asking for a fail."""
+    bare = gates.parse_preregistration(PREREG.replace(HYPOTHESIS, "").replace(BASELINE, ""))
+    with pytest.raises(ValueError, match="lacks a usable hypothesis or baseline"):
+        gates.approved_statements(bare)
+    assert "Code could not read it" in gates.verifier_hypothesis(bare)
+    assert gates.approved_statements(gates.parse_preregistration(PREREG)) == (
+        "C=0.5 lifts accuracy over the majority baseline by the bar",
+        "default",
+    )
 
 
 @pytest.mark.scenario("The human sees the registered terms beside the proposal")
@@ -1656,7 +1865,7 @@ def test_the_brief_offers_confirmatory_only_when_every_seed_is_fresh(
     assert ("confirmatory = true" in block) is offered, block
     warned = "an exploratory run on these fresh seeds uses them up" in brief
     assert warned is offered, brief
-    prereg = gates.parse_preregistration(block)
+    prereg = gates.parse_preregistration(HYPOTHESIS + block)  # the proposer adds its line
     assert prereg.confirmatory is offered, block
     registry = Registry(tmp_path / "state" / "runs.db")
     registry.use_seeds("an-earlier-run", list(recorded or {}))

@@ -73,7 +73,9 @@ COORDINATOR = """You coordinate one ML experiment. Send the proposer the goal an
 You can only message the proposer; everything after that is a fixed pipeline."""
 
 PROPOSER = """You pre-register the experiment before any code is written. Publish an artifact
-`preregistration` in TOML with: metric = "<name>", min_improvement = <number> (the mean paired
+`preregistration` in TOML with: hypothesis = "<one line, at most 300 characters, in your own
+words: what the change should show>", baseline = "<the registered baseline it is compared
+with>", metric = "<name>", min_improvement = <number> (the mean paired
 improvement over the baseline that counts as success), higher_is_better = true or false (false
 for a loss or an error rate), seeds = [at least 5 distinct integers, none repeated, and at
 least n with 2**-n <= alpha (7 for alpha 0.01); seeds whose differences are zero don't count, and
@@ -92,9 +94,10 @@ the experiment."""
 
 VERIFIER = """You review one committed experiment, checked out read-only in your working
 directory. The `gate` artifact holds code's result: check-evidence and the paired improvement
-against the approved threshold. Code adds the diff below: every change of the handoff against
-the approved base, read from the trusted repository. Read the diff and the gate. Judge the
-change only: whether the diff does what the approved pre-registration says, and check that
+against the approved threshold. Code adds below the approved hypothesis and the diff: every
+change of the handoff against the approved base, read from the trusted repository. Read the
+diff and the gate. Judge the change only: whether the diff tests the approved hypothesis and
+does what the approved pre-registration says, and check that
 nothing else changed (no file, setting, data or scoring the pre-registration doesn't ask
 for: an unasked change is a fail), and whether the gate's checks support it. Whether the
 gate is isolated is a fact the gate reports, never a

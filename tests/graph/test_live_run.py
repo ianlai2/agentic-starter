@@ -598,6 +598,8 @@ def inspect_args(fn: Callable[..., Any]) -> list[str]:
 
 FROM_BRIEF = "FROM_BRIEF"  # the stand-in copies the pre-registration the gate's brief offers
 REHEARSAL_PREREG = (
+    'hypothesis = "the change lifts accuracy over the baseline by the bar"\n'
+    'baseline = "default"\n'
     f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
     "[budget]\nmax_calls = 12\n"
 )

@@ -20,6 +20,7 @@ from experiment_graph.graph import EDGES
 from experiment_graph.registry import Registry
 
 PREREG = (
+    'hypothesis = "the change lifts accuracy"\nbaseline = "default"\n'
     'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\n'
     "seeds = [3, 4, 5, 6, 7]\n"
     "[budget]\nmax_calls = 9\n"
