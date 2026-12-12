@@ -1,7 +1,7 @@
 """bind: is the evidence about the approved base commit's data and baseline?
 
     python -P -m experiment_graph.bind --base <checkout> --evidence <evidence.json>
-        --metric accuracy --seeds 3 4 5
+        --metric accuracy --seeds 3 4 5 --baseline default
 
 The implementer can edit any file the gate doesn't protect, including the baseline's
 code and the data. So the verifier gate runs this from the trusted project tree,
@@ -9,8 +9,10 @@ against a read-only checkout of the commit the human approved (`--base`):
 
 - the evidence's ``data_hash`` must equal the hash of the data that ``verify.toml``
   at the base lists, as it is at the base;
-- the baseline command from the base's ``verify.toml``, run at the base, must give
-  the evidence's baseline value of the metric for every seed.
+- the evidence must name the baseline the approved pre-registration names
+  (``--baseline``; a block without a name, from before named baselines, ran
+  ``default``), and that baseline's command from the base's ``verify.toml``, run at the
+  base, must give the evidence's baseline value of the metric for every seed.
 
 - the approved metric, bar and direction must match every pre-registration file the
   base's ``verify.toml`` lists: a TOML file directly, a Markdown file through its
@@ -36,6 +38,7 @@ from typing import Any, TypeGuard
 
 from ml_checks import verify
 
+DEFAULT_ALPHA = 0.05  # as gates.DEFAULT_ALPHA: the level when a file states none
 TOLERANCE = 1e-9  # the same seed at the same commit must give the same baseline
 INCONCLUSIVE = "inconclusive: "  # a problem that says nothing was checked, not that it failed
 TOML_BLOCK = re.compile(r"^```toml[ \t]*\r?\n(.*?)^```", re.M | re.S)
@@ -46,7 +49,7 @@ def _finite(v: object) -> TypeGuard[float]:
 
 
 def _committed_preregistration(
-    base: Path, prereg: list[str], metric: str, bar: float, higher: bool
+    base: Path, prereg: list[str], metric: str, bar: float, higher: bool, alpha: float = 0.05
 ) -> list[str]:
     """The approved text's metric, bar and direction must match every pre-registration
     file committed at the base: threshold.toml (which the project's judge reads) and the
@@ -110,6 +113,11 @@ def _committed_preregistration(
                 f"{rel} at the approved base says higher_is_better"
                 f" {committed['higher_is_better']!r}, the approved text {higher!r}"
             )
+        if committed.get("alpha", DEFAULT_ALPHA) != alpha:  # unstated is the default
+            found.append(
+                f"{rel} at the approved base says alpha {committed.get('alpha', DEFAULT_ALPHA)!r},"
+                f" the approved text {alpha!r}"
+            )
     if not found and compared == 0:
         found.append(INCONCLUSIVE + "no pre-registration file was compared with the approved text")
     return found
@@ -131,9 +139,16 @@ def problems(
     scratch: Path,
     bar: float | None = None,
     higher: bool | None = None,
+    alpha: float = DEFAULT_ALPHA,
+    baseline: str | None = None,
 ) -> list[str]:
+    """What keeps `evidence` from being about the approved base: its data, its baseline
+    (`baseline`, the name the approved pre-registration gives; none is a problem, failing
+    closed) and the committed pre-registration."""
     if not isinstance(evidence, dict):
         return ["the evidence is not a JSON object"]
+    if not seeds:  # nothing compared is not bound (codex, PR 3 row 5)
+        return ["no seeds to compare the baseline on: the approved seeds are empty"]
     try:
         settings = verify.load_settings(base)
         data_hash = verify._hash_paths(base, settings.data)
@@ -142,24 +157,40 @@ def problems(
     found = (
         [INCONCLUSIVE + "no approved threshold and direction to compare the pre-registration with"]
         if bar is None or higher is None
-        else _committed_preregistration(base, settings.preregistration, metric, bar, higher)
+        else _committed_preregistration(base, settings.preregistration, metric, bar, higher, alpha)
     )
     if evidence.get("data_hash") != data_hash:
         found.append(
             "the evidence's data hash differs from the data at the approved base commit:"
             " the data was changed after approval"
         )
-    if not settings.baseline:
+    if not settings.baselines:
         return [*found, "verify.toml at the approved base has no baseline command"]
-    baseline = evidence.get("baseline")
-    recorded = baseline.get("per_seed") if isinstance(baseline, dict) else None
-    if not isinstance(recorded, dict):
+    if baseline is None:
+        return [*found, "no approved baseline name to compare the evidence's baseline with"]
+    command = settings.baselines.get(baseline)
+    if command is None:
+        return [
+            *found,
+            f"the approved baseline {baseline!r} isn't registered at the approved base, which"
+            f" registers {sorted(settings.baselines)}",
+        ]
+    block = evidence.get("baseline")
+    if not isinstance(block, dict) or not isinstance(block.get("per_seed"), dict):
         return [*found, "the evidence has no per-seed baseline"]
+    recorded = block["per_seed"]
+    ran = block.get("name", verify.DEFAULT_BASELINE)  # unnamed: evidence from before names
+    if ran != baseline:
+        return [
+            *found,
+            f"the evidence ran baseline {ran!r}, but the approved pre-registration names"
+            f" {baseline!r}: evidence against another baseline says nothing about this one",
+        ]
     for seed in seeds:
         try:
             out = verify._seed_metrics(
                 base,
-                settings.baseline,
+                command,
                 seed,
                 scratch / f"baseline-seed-{seed}.json",
                 settings.run_timeout,
@@ -190,6 +221,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=["true", "false"],
         help="the approved direction (with --min-improvement)",
     )
+    parser.add_argument(
+        "--alpha", type=float, default=DEFAULT_ALPHA, help="the approved significance level"
+    )
+    parser.add_argument(
+        "--baseline", required=True, help="the baseline the approved pre-registration names"
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as err:  # argparse exits 2 on bad arguments: a failure, not inconclusive
@@ -211,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
             Path(scratch),
             args.min_improvement,
             higher,
+            args.alpha,
+            args.baseline,
         )
     for problem in found:
         print(f"✗ {problem}")

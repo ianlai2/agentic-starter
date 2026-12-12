@@ -1,0 +1,4 @@
+clone head: fa72c2b08286d365314843df9edfd996f728273b
+kit import, clone as trusted tree (ml_checks.verify --help): exit 0 | usage: python -m ml_checks.verify [-h] [--root ROOT] [--skip-data-hash]
+verify doctor on a checkout of the clone HEAD: exit 0 | ✓ ready to verify
+live_child.dry_job problems: []

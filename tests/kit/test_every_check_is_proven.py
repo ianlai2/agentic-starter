@@ -17,6 +17,7 @@ CHECK_MODULES = [
     "ml_checks.shapes",
     "ml_checks.config",
     "ml_checks.regression",
+    "ml_checks.stats",
 ]
 
 
@@ -229,4 +230,130 @@ def test_every_public_function_is_listed_in_checks() -> None:
     assert unlisted == {}, (
         f"public functions missing from CHECKS: {unlisted}. Add them to the module's CHECKS "
         "(then prove them), or make them private with a leading underscore."
+    )
+
+
+META_TESTS = [
+    KIT_TESTS / "test_fail_closed.py",
+    KIT_TESTS / "test_every_check_is_proven.py",
+    KIT_TESTS.parent / "test_empty_and_unparseable.py",
+]
+
+
+def _listed_modules(path: Path) -> list[str]:
+    """The CHECK_MODULES literal in a meta-test file, read without importing it."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "CHECK_MODULES" for t in node.targets)
+            and isinstance(node.value, ast.List)
+        ):
+            return [str(ast.literal_eval(e)) for e in node.value.elts]
+    raise AssertionError(f"{path.name} has no CHECK_MODULES list")
+
+
+def _module_names(paths: list[str], prefix: str) -> list[str]:
+    """Every module under `paths`, named with `prefix`: nested packages, and namespace
+    packages (a folder with no `__init__.py`, which Python imports all the same, and
+    `pkgutil.iter_modules` doesn't list; codex, PR 5 row 3), but no `__pycache__` and no
+    name Python can't import."""
+    names = []
+    for root in map(Path, paths):
+        for entry in sorted(root.iterdir()):
+            if entry.is_dir() and entry.name.isidentifier() and entry.name != "__pycache__":
+                names.append(prefix + entry.name)
+                names += _module_names([str(entry)], f"{prefix}{entry.name}.")
+            elif entry.suffix == ".py" and entry.stem.isidentifier() and entry.stem != "__init__":
+                names.append(prefix + entry.stem)
+    return names
+
+
+def _modules_with_checks() -> list[str]:
+    import ml_checks
+
+    names = _module_names(list(ml_checks.__path__), "ml_checks.")
+    return sorted(n for n in names if hasattr(importlib.import_module(n), "CHECKS"))
+
+
+def test_meta_tests_cover_every_check_module() -> None:
+    """A new module with CHECKS can't be left out of one of the meta-tests."""
+    found = _modules_with_checks()
+    assert "ml_checks.stats" in found and "ml_checks.verify" not in found
+    for path in META_TESTS:
+        assert sorted(_listed_modules(path)) == found, (
+            f"{path.name}: CHECK_MODULES must list every ml_checks module with CHECKS"
+        )
+
+
+# Modules with public functions that are not checks, and why. Every other ml_checks module
+# with a public function or class must register CHECKS, so the meta-tests above see it.
+NOT_CHECK_MODULES = {
+    "ml_checks.errors": "only the CheckFailed exception the checks raise",
+    "ml_checks.verify": "the verify CLI and its evidence helpers, tested in test_verify.py",
+    "ml_checks.examples.test_example_checks": "example tests a project copies, not checks",
+}
+
+
+def _unregistered(modules: dict[str, types.ModuleType]) -> list[str]:
+    """Modules that define a public function or class but no CHECKS and no exemption."""
+    return sorted(
+        name
+        for name, module in modules.items()
+        if not hasattr(module, "CHECKS")
+        and name not in NOT_CHECK_MODULES
+        and any(
+            not attr.startswith("_")
+            and callable(value)
+            and getattr(value, "__module__", None) == name
+            for attr, value in vars(module).items()
+        )
+    )
+
+
+def test_a_module_with_a_public_check_and_no_registration_is_found() -> None:
+    """Codex row 3 on PR 5: discovery listed only modules that already had CHECKS."""
+    fake = types.ModuleType("ml_checks.fake")
+    exec("def assert_new(): pass\n", fake.__dict__)
+    fake.assert_new.__module__ = "ml_checks.fake"
+    assert _unregistered({"ml_checks.fake": fake}) == ["ml_checks.fake"]
+
+
+@pytest.mark.scenario("A check in a nested package is found")
+def test_discovery_finds_a_module_in_a_nested_package(tmp_path: Path) -> None:
+    """Codex row 3 on PR 5: discovery listed only the top level, so a public check in
+    `ml_checks/extra/checks.py` escaped registration and the empty-input cases."""
+    pkg = tmp_path / "pkg"
+    (pkg / "extra").mkdir(parents=True)
+    for f in ("__init__.py", "top.py", "extra/__init__.py", "extra/checks.py"):
+        (pkg / f).write_text("", encoding="utf-8")
+    assert sorted(_module_names([str(pkg)], "pkg.")) == [
+        "pkg.extra", "pkg.extra.checks", "pkg.top"
+    ]  # fmt: skip
+
+
+@pytest.mark.scenario("A check in a namespace package is found")
+def test_discovery_finds_a_module_in_a_namespace_package(tmp_path: Path) -> None:
+    """Codex, PR 5 row 3 (2026-12-11): a folder with no `__init__.py` is a namespace
+    package Python imports all the same, and `pkgutil.iter_modules` didn't list it, so a
+    public check in `ml_checks/extra/checks.py` there escaped registration."""
+    pkg = tmp_path / "pkg"
+    (pkg / "extra" / "deeper").mkdir(parents=True)
+    (pkg / "__pycache__").mkdir()
+    for f in ("__init__.py", "top.py", "extra/checks.py", "extra/deeper/more.py"):
+        (pkg / f).write_text("", encoding="utf-8")
+    (pkg / "__pycache__" / "top.cpython-312.py").write_text("", encoding="utf-8")
+    assert sorted(_module_names([str(pkg)], "pkg.")) == [
+        "pkg.extra", "pkg.extra.checks", "pkg.extra.deeper", "pkg.extra.deeper.more", "pkg.top"
+    ]  # fmt: skip
+
+
+def test_every_module_with_public_functions_registers_checks_or_says_why() -> None:
+    import ml_checks
+
+    names = _module_names(list(ml_checks.__path__), "ml_checks.")
+    modules = {n: importlib.import_module(n) for n in names}
+    assert set(NOT_CHECK_MODULES) <= set(modules), "an exemption names a module that is gone"
+    assert _unregistered(modules) == [], (
+        "these modules have public functions but no CHECKS: register them (then prove"
+        " them) or add them to NOT_CHECK_MODULES with the reason"
     )

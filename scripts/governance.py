@@ -17,10 +17,16 @@ Usage: ``python scripts/governance.py [repo-root]`` or
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import itertools
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,10 +36,7 @@ import corrections
 TABLE_HEADING = "## Rule → enforcement"
 CODE = re.compile(r"`([^`]+)`")
 SCENARIO = re.compile(r"^#{2,6}\s*Scenario:\s*(.+?)\s*$", re.M)
-# A name ends only at the quote that opened it, so "the gate's check" is one name.
-PY_MARKER = re.compile(
-    r"""^\s*@pytest\.mark\.scenario\(\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*\)""", re.M
-)
+# pytest's default `python_files`: the files it collects tests from.
 CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
@@ -78,7 +81,7 @@ PR_CHECKLIST = tuple(
 - A check counts as green only when its job ran every required step at the head SHA and ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later run never replaces a failed check of the same name unless it ran the same jobs.
 - Any rule that decides which jobs to skip compares the head with the PR's base, never with the previous push; when the comparison cannot be made, every job runs.
 - Every prevention test states, in the test and in the PR, what it cannot observe (for example other processes, another operating system, code outside the tests).
-- A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree, registry, evidence or scoring code; no user credentials in its environment or home; no network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood in the cloud container behind `--allow-full`.
+- A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree, registry, evidence or scoring code; no user credentials in its environment or home; no network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate not isolated)' and the human gate decides. Agentgraph's own dogfood in the cloud container behind `--allow-full` is no exception: a dogfood gate that is not isolated reports 'inconclusive (gate not isolated)' too, never a pass.
 """.splitlines()  # noqa: E501
     if line.startswith("- ")
 )
@@ -178,21 +181,235 @@ def check_table(root: Path) -> list[str]:
             if not (root / path).exists():
                 problems.append(f"row '{row.rule}': Enforced by `{path}` does not exist")
         for test_id in row.proven_by:
-            file, _, name = test_id.partition("::")
-            test_file = root / file
-            if not name:
+            missing = _missing_test(root, test_id)
+            if missing:
+                problems.append(f"row '{row.rule}': Proven by {missing}")
+    return problems
+
+
+# A test pytest never collects on one system by design, with that system's `sys.platform`:
+# `_missing_test` excuses it there alone. Elsewhere it must be collected, which a test holds.
+ONE_SYSTEM = {
+    # Windows has no catchable SIGTERM; the test is defined under `sys.platform != "win32"`.
+    "tests/kit/test_verify.py::test_sigterm_kills_the_running_command": "win32",
+}
+# Run in a child Python with the repository as its working folder: pytest's own collection
+# of `tests`, and for each test (by `path::name`, or `path::Class::name`, parameters dropped)
+# the names its `scenario` markers give, and each file pytest failed to collect, with why.
+COLLECT = """
+import json, sys
+import pytest
+
+out, root = sys.argv[1], sys.argv[2]
+tests, errors = {}, {}
+
+
+class Seen:
+    def pytest_collectreport(self, report):
+        if report.failed:
+            lines = str(report.longrepr).strip().splitlines() or ["(no message)"]
+            errors[report.nodeid.partition("::")[0]] = lines[-1][:300]
+
+    def pytest_collection_finish(self, session):
+        for item in session.items:
+            base = item.nodeid[: len(item.nodeid) - len(item.name)]
+            marks = tests.setdefault(base + getattr(item, "originalname", item.name), [])
+            for mark in item.iter_markers("scenario"):
+                if len(mark.args) == 1 and isinstance(mark.args[0], str):
+                    marks.append(mark.args[0])
+
+
+code = pytest.main(
+    ["--collect-only", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors",
+     "--rootdir", root, "tests"],
+    plugins=[Seen()],
+)
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"code": int(code), "tests": tests, "errors": errors}, f)
+"""
+# What decides collection besides the tests: the files pytest reads its settings from.
+COLLECT_CONFIG = ("pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "conftest.py")
+
+
+@dataclass(frozen=True)
+class Collection:
+    """What pytest collects under a repository's `tests`: each test with its scenario names,
+    each file it failed to collect with why, or the problem that kept it from listing any."""
+
+    tests: dict[str, tuple[str, ...]]
+    errors: dict[str, str]
+    problem: str | None = None
+
+
+_COLLECTED: dict[tuple[str, str], Collection] = {}
+
+
+def _collection_key(root: Path) -> tuple[str, str]:
+    digest = hashlib.sha256()
+    files = [root / name for name in COLLECT_CONFIG]
+    files += sorted(p for p in (root / "tests").rglob("*") if "__pycache__" not in p.parts)
+    for path in files:
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return str(root.resolve()), digest.hexdigest()
+
+
+def collected(root: Path) -> Collection:
+    """The tests pytest collects from `root`'s `tests` (codex, row 1 of the review of
+    995264c..77fb5b5): pytest's own answer, run in a child Python, so a test under
+    `if False:`, deleted at import, in a module whose `__test__` is false, or made at import
+    time is counted as pytest counts it, which no reading of the source can. The answer is
+    kept per repository and the content of its `tests` and settings files. Can't see: a test
+    pytest collects only on another system (`ONE_SYSTEM` names those), or a change outside
+    those files that alters collection within one process."""
+    key = _collection_key(root)
+    if key in _COLLECTED:
+        return _COLLECTED[key]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("TEST_SHARD", "PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+    }
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "collected.json"
+        try:
+            res = subprocess.run(
+                [sys.executable, "-c", COLLECT, str(out), str(root)],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+            )
+        except subprocess.TimeoutExpired:
+            return Collection({}, {}, "pytest's collection ran past 600 s")
+        try:
+            data = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tail = (res.stdout + res.stderr).strip().splitlines()[-3:]
+            return Collection({}, {}, f"pytest's collection gave no answer: {' / '.join(tail)}")
+    found = Collection({k: tuple(v) for k, v in data["tests"].items()}, dict(data["errors"]), None)
+    _COLLECTED[key] = found
+    return found
+
+
+def _missing_test(root: Path, test_id: str) -> str | None:
+    """Why `path::test_name` names no test under `root`, or None when it does: the one
+    check the AGENTS table, `experiments/banned.toml` and the confirmations by test id share
+    (`collected`, pytest's own collection; `ONE_SYSTEM` excuses a test on the one system
+    that never collects it)."""
+    file, _, name = test_id.partition("::")
+    test_file = root / file
+    if not name:
+        return f"`{test_id}` names a file but no test; write it as `path::test_name`"
+    if not test_file.is_file():
+        return f"`{test_id}`: {file} does not exist"
+    if ONE_SYSTEM.get(test_id) == sys.platform:
+        return None
+    found = collected(root)
+    if found.problem:
+        return f"`{test_id}`: can't list the tests pytest collects ({found.problem})"
+    if file in found.errors:
+        return f"`{test_id}`: pytest can't collect {file}: {found.errors[file]}"
+    if test_id not in found.tests:
+        if not any(t.startswith(f"{file}::") for t in found.tests):
+            return f"`{test_id}`: pytest collects no tests from {file}"
+        return f"`{test_id}`: no test pytest collects is named {name}"
+    return None
+
+
+BANNED = "experiments/banned.toml"
+# The template's own log of the code patterns it bans, same fields; governance checks it
+# when present (an adopted project has none), and a template test requires it.
+BANNED_PATTERNS = "banned-patterns.toml"
+BANNED_FIELDS = ("id", "pattern", "enforced_by", "first_seen")
+GATES = "experiment_graph/gates.py"
+
+
+def _gate_names(root: Path) -> set[str] | None:
+    """The classes and functions `experiment_graph/gates.py` defines at its top level."""
+    path = root / GATES
+    if not path.is_file():
+        return None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    kinds = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    return {node.name for node in tree.body if isinstance(node, kinds)}
+
+
+def _enforcer_problem(root: Path, where: str, enforced_by: str) -> str | None:
+    if enforced_by.startswith("gate:"):
+        name, names = enforced_by.removeprefix("gate:"), _gate_names(root)
+        if names is None:
+            return f"{where}: enforced_by `{enforced_by}` names a gate, and {GATES} is missing"
+        if name not in names:
+            return f"{where}: enforced_by `{enforced_by}`: {GATES} defines no {name}"
+        return None
+    if "::" in enforced_by:
+        missing = _missing_test(root, enforced_by)
+        return f"{where}: enforced_by {missing}" if missing else None
+    return (
+        f"{where}: enforced_by `{enforced_by}` names neither a test (`path::test_name`)"
+        f" nor a gate (`gate:<a class or function in {GATES}>`)"
+    )
+
+
+def check_banned(root: Path, banned: str = BANNED) -> list[str]:
+    """Each entry of `experiments/banned.toml` (or `banned`, the template's
+    `banned-patterns.toml`) names what enforces it (steering's condition c): an id, a
+    one-line pattern, a test or gate that exists, and where it was first seen. No file is
+    nothing banned yet; a file with no entry, or one this can't parse, fails."""
+    path = root / banned
+    if not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as err:
+        return [f"{banned}: can't parse it ({err}); fix the TOML"]
+    entries = data.get("banned")
+    if not isinstance(entries, list) or not entries:
+        return [f"{banned} has no [[banned]] entries; add one or delete the file"]
+    problems = [
+        f"{banned}: unknown key {k}; only [[banned]] entries" for k in data if k != "banned"
+    ]
+    seen: set[str] = set()
+    for i, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            problems.append(f"{banned} entry {i} is not a table; write it as [[banned]]")
+            continue
+        ident = entry.get("id")
+        where = (
+            f"{banned} {ident}"
+            if isinstance(ident, str) and ident.strip()
+            else f"{banned} entry {i}"
+        )
+        for field in BANNED_FIELDS:
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
                 problems.append(
-                    f"row '{row.rule}': Proven by `{test_id}` names a file but no test; "
-                    "write it as `path::test_name`"
+                    f"{where}: {field} is missing or not text; every entry needs"
+                    f" {', '.join(BANNED_FIELDS)}"
                 )
-            elif not test_file.is_file():
-                problems.append(f"row '{row.rule}': Proven by `{test_id}`: {file} does not exist")
-            elif name and not re.search(
-                rf"^\s*(?:async\s+)?def {re.escape(name)}\(",
-                test_file.read_text(encoding="utf-8"),
-                re.M,
-            ):
-                problems.append(f"row '{row.rule}': Proven by `{test_id}`: no test named {name}")
+        unknown = sorted(set(entry) - set(BANNED_FIELDS) - {"classes"})
+        if unknown:
+            problems.append(f"{where}: unknown field(s) {', '.join(unknown)}")
+        pattern = entry.get("pattern")
+        if isinstance(pattern, str) and pattern.strip() and not pattern.isprintable():
+            problems.append(f"{where}: pattern must be one line of printable text")
+        found = entry.get("classes", [])
+        if not isinstance(found, list) or not all(isinstance(c, str) and c for c in found):
+            problems.append(f"{where}: classes must be a list of finding classes")
+        if isinstance(ident, str) and ident.strip():
+            if ident in seen:
+                problems.append(f"{where}: the id is used twice")
+            seen.add(ident)
+        enforced_by = entry.get("enforced_by")
+        if isinstance(enforced_by, str) and enforced_by.strip():
+            problem = _enforcer_problem(root, where, enforced_by)
+            if problem:
+                problems.append(problem)
     return problems
 
 
@@ -220,10 +437,17 @@ def _spec_files(root: Path, include_unfinished: bool) -> list[Path]:
     return files
 
 
-def _markers(root: Path) -> set[str]:
-    found: set[str] = set()
-    for path in sorted((root / "tests").glob("**/*.py")):
-        found |= {a or b for a, b in PY_MARKER.findall(path.read_text(encoding="utf-8"))}
+def _markers(root: Path) -> set[str] | str:
+    """Each scenario a test pytest collects is marked with (`collected`), and each one a CI
+    step's `# scenario:` comment names; or why the tests can't be listed."""
+    collection = collected(root)
+    if collection.problem:
+        return f"can't list the tests pytest collects: {collection.problem}"
+    if collection.errors:
+        return "pytest can't collect " + "; ".join(
+            f"{f}: {e}" for f, e in collection.errors.items()
+        )
+    found = {name for marks in collection.tests.values() for name in marks}
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         found |= set(CI_MARKER.findall(path.read_text(encoding="utf-8")))
     return found
@@ -240,6 +464,8 @@ def check_scenarios(root: Path, *, include_unfinished: bool = False) -> list[str
         for name in SCENARIO.findall(path.read_text(encoding="utf-8"))
     }
     markers = _markers(root)
+    if isinstance(markers, str):
+        return [f"{markers}: fix that, then the scenarios can be checked"]
     problems = [
         f"scenario '{name}' ({path.relative_to(root).as_posix()}) names no test: mark the test "
         f'that checks it with @pytest.mark.scenario("{name}"), or add '
@@ -273,6 +499,10 @@ NOT_ISOLATED_LINE = "Ready to merge: no (test gate not isolated)"
 JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
 MATRIX_KEY = re.compile(r"^        ([A-Za-z_][\w-]*):\s*\[([^\]]*)\]\s*(?:#.*)?$")
 REVIEW_FIELDS = ("Implementing vendor", "Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
+# A verdict is one of these, compared whole after trimming spaces and emphasis; "none"
+# says no different-vendor verdict is at this head yet.
+VERDICTS = ("PASS", "FAIL", "none")
+TRIM = " \t*_`"
 # Names that mean one vendor, so "Claude" reviewing "Anthropic"'s work is the same vendor.
 VENDOR_NAMES = {
     "anthropic": "anthropic", "claude": "anthropic",
@@ -282,11 +512,24 @@ VENDOR_NAMES = {
 }  # fmt: skip
 
 
-def _vendor_of(text: str) -> str:
-    """The vendor a Review line names: the first known name in it, else its first word."""
+def vendor_of(text: str) -> str:
+    """The one vendor a Review line names, by the known names in VENDOR_NAMES. A line with
+    no word ("", "—") names no vendor; a line whose words name no known vendor ("Pending")
+    or more than one ("OpenAI, reviewing Claude's work") is refused too, each a ValueError:
+    read by its first word, "Pending" was a vendor of its own, unequal to every
+    implementer's, so it passed as another vendor (codex's second round on PR 5, row 5)."""
     words = re.findall(r"[a-z0-9]+", text.lower())
-    known = [VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES]
-    return known[0] if known else (words[0] if words else "")
+    if not words:
+        raise ValueError(f"{text!r} names no vendor: write the vendor's name")
+    known = sorted({VENDOR_NAMES[w] for w in words if w in VENDOR_NAMES})
+    if not known:
+        raise ValueError(
+            f"{text!r} names no known vendor: write one of {', '.join(sorted(set(VENDOR_NAMES)))}"
+            " (or add the vendor's names to VENDOR_NAMES in scripts/governance.py)"
+        )
+    if len(known) > 1:
+        raise ValueError(f"{text!r} names more than one vendor ({', '.join(known)}): name one")
+    return known[0]
 
 
 def ci_jobs(root: Path) -> list[str]:
@@ -350,7 +593,7 @@ def check_ready_run(
     if not isinstance(run, dict) or not isinstance(jobs, dict):
         return [*problems, f"can't check the run {claim['run']}: fetch it and its jobs"]
     where = f"run {claim['run']}"
-    if not str(run.get("path", "")).endswith(".github/workflows/ci.yml"):
+    if run.get("path") != ".github/workflows/ci.yml":
         problems.append(f"{where} is not the CI workflow (.github/workflows/ci.yml)")
     if run.get("head_sha") != (head or claim["sha"]):
         problems.append(f"{where} ran at {str(run.get('head_sha'))[:12]}, not the head")
@@ -367,8 +610,7 @@ def check_ready_run(
     listed = [j for j in jobs.get("jobs") or [] if isinstance(j, dict)]
     for os_name in TEST_OSES:
         if not any(
-            str(j.get("name", "")).startswith("test")
-            and os_name in str(j.get("name"))
+            re.fullmatch(rf"test \({re.escape(os_name)}(, [\w-]+)?\)", str(j.get("name", "")))
             and j.get("conclusion") == "success"
             for j in listed
         ):
@@ -419,18 +661,33 @@ def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> l
         return ["the PR body needs a `## Review` section (vendor, verdict, head SHA)"]
     values = {name: _field(review, name) for name in REVIEW_FIELDS}
     problems = [f"`## Review` has no value for '{n}'" for n, v in values.items() if not v]
-    if claim is None or problems:
+    if problems:
         return problems
-    if not values["Verdict (PASS/FAIL)"].strip("*_ ").upper().startswith("PASS"):
+    verdict = values["Verdict (PASS/FAIL)"].strip(TRIM)
+    if verdict not in VERDICTS:
+        problems.append(
+            f"`## Review`: the verdict must be {', '.join(VERDICTS[:-1])} or {VERDICTS[-1]}"
+            f" (no verdict at this head yet), written alone, not {verdict!r}"
+        )
+    if claim is None:
+        return problems
+    if verdict != "PASS":
         problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
-    implementer, reviewer = (_vendor_of(values[f]) for f in REVIEW_FIELDS[:2])
-    if "same vendor" in values["Reviewing vendor"].lower() or implementer == reviewer:
+    # AGENTS.md's wording for a review by the implementer's own vendor: refused as such,
+    # before its words are read as a vendor's name.
+    same = "same vendor" in values["Reviewing vendor"].lower()
+    try:
+        implementer = vendor_of(values[REVIEW_FIELDS[0]])
+        reviewer = implementer if same else vendor_of(values[REVIEW_FIELDS[1]])
+    except ValueError as e:
+        return [*problems, f"`## Review`: {e}"]
+    if same or implementer == reviewer:
         problems.append(
             "'Ready to merge: yes' needs a review by a different vendor (implementing:"
             f" {implementer or '?'}, reviewing: {reviewer or '?'})"
         )
     want = head or claim["sha"]
-    if not want or want not in values["Head SHA"]:
+    if not want or values["Head SHA"].strip(TRIM) != want:
         problems.append("'Ready to merge: yes' but the reviewed head is not the head")
     return problems
 
@@ -451,7 +708,8 @@ JUDGES_HEADING = "Changes to what judges this PR"
 
 
 def _judging_problems(body: str, changed: list[str]) -> list[str]:
-    named = _section(body, JUDGES_HEADING) or ""
+    # Named whole, in backticks: `ci.yml.old` doesn't name ci.yml.
+    named = set(re.findall(r"`([^`\n]+)`", _section(body, JUDGES_HEADING) or ""))
     return [
         f"the PR changes {path}, which judges this PR: name it under"
         f" `## {JUDGES_HEADING}`, saying what changed and why"
@@ -459,6 +717,53 @@ def _judging_problems(body: str, changed: list[str]) -> list[str]:
         if any(path == j or (j.endswith("/") and path.startswith(j)) for j in JUDGING)
         and path not in named
     ]
+
+
+# A commit a PR body cites as evidence is one its head holds, or the line says it is not
+# (steering's audit, item 5: the live-run evidence named commits a restack had left on no
+# branch). A full id anywhere, or a short one in backticks with a letter and a digit (a run
+# id is all digits); either phrase on the line excuses the ids on it.
+CITED_FULL = re.compile(r"\b[0-9a-f]{40}\b")
+CITED_SHORT = re.compile(r"`([0-9a-f]{7,39})`")
+NOT_THE_HEADS = ("not reachable from the head", "not a commit of this repository")
+
+
+def _git_ok(repo: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode == 0
+
+
+def cited_commit_problems(body: str, repo: Path, head: str) -> list[str]:
+    """Each commit id the body names that is neither a commit reachable from `head` in
+    `repo` nor another object there (a tree), unless its line says it is not reachable
+    from the head or not a commit of this repository. An id the checkout doesn't hold is
+    judged as not reachable: CI never fetches a commit on no branch. A head that names no
+    commit of `repo` is reported, whatever the body cites: nothing can be judged against it."""
+    if not head.strip() or not _git_ok(
+        repo, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}"
+    ):
+        return [f"the head {head!r} is not a commit of this checkout: pass the PR's head SHA"]
+    problems = []
+    for line in body.splitlines():
+        if any(words in line for words in NOT_THE_HEADS):
+            continue
+        short = [t for t in CITED_SHORT.findall(line) if re.search(r"[a-f]", t)]
+        for cited in dict.fromkeys(
+            CITED_FULL.findall(line) + [t for t in short if re.search(r"[0-9]", t)]
+        ):
+            if _git_ok(repo, "rev-parse", "--verify", "--quiet", f"{cited}^{{commit}}"):
+                if not _git_ok(repo, "merge-base", "--is-ancestor", cited, head):
+                    problems.append(
+                        f"the body names {cited}, a commit the head {head[:12]} doesn't reach:"
+                        " cite the head's own commit, or say on that line that it is"
+                        f" '{NOT_THE_HEADS[0]}'"
+                    )
+            elif not _git_ok(repo, "cat-file", "-e", cited):
+                problems.append(
+                    f"the body names {cited}, which this checkout doesn't hold (a commit on no"
+                    " branch is never fetched): say on that line that it is"
+                    f" '{NOT_THE_HEADS[0]}' or '{NOT_THE_HEADS[1]}'"
+                )
+    return problems
 
 
 def check_pr_body(
@@ -520,8 +825,7 @@ def check_pr_body(
                 f" is '{NOT_ISOLATED_LINE}', not 'Ready to merge: yes'"
             )
         elif not any(
-            m.group(1).lower() == "no"
-            and m.group(2).strip(" *_").lower().startswith("(test gate not isolated)")
+            m.group(1).lower() == "no" and m.group(2).strip(TRIM) == "(test gate not isolated)"
             for m in READY.finditer(body)
         ):
             problems.append(f"the PR body needs the status line '{NOT_ISOLATED_LINE}'")
@@ -549,12 +853,22 @@ def main(argv: list[str]) -> int:
             jobs=json.loads(Path(jobs).read_text(encoding="utf-8")) if jobs else None,
             changed=Path(changed).read_text(encoding="utf-8").split() if changed else None,
         )
+        head = _option(argv, "--head")
+        if head:  # the workflow runs at the root of a full checkout of the PR
+            body_problems += cited_commit_problems(
+                Path(argv[2]).read_text(encoding="utf-8"), Path.cwd(), head
+            )
         for problem in body_problems:
             print(problem, file=sys.stderr)
         return 1 if body_problems else 0
     root = Path(argv[1]) if len(argv) > 1 else Path.cwd()
     problems = (
-        check_table(root) + check_repeated(root) + check_scenarios(root) + corrections.check(root)
+        check_table(root)
+        + check_repeated(root)
+        + check_scenarios(root)
+        + check_banned(root)
+        + check_banned(root, BANNED_PATTERNS)
+        + corrections.check(root)
     )
     for problem in problems:
         print(problem, file=sys.stderr)

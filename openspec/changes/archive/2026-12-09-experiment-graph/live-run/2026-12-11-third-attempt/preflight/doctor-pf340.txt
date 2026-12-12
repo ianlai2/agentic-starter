@@ -1,0 +1,12 @@
+== probed claude 2.1.340: passes
+  template sha: fe22390ae10e928f129c2d6583e50d9d151513f8
+  project (clone) sha: fa72c2b08286d365314843df9edfd996f728273b
+  check_graph: passes
+  proposer_bound: 12
+  cli implementer: version 2.1.340
+  cli coordinator: version 2.1.340
+  cli proposer: version 2.1.340
+  cli verifier: version 2.1.340
+  cli finisher: version 2.1.340
+  ANTHROPIC_API_KEY in either environment: False
+  --bare in any argv: False

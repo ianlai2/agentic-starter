@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import pandera.pandas as pa
 import pytest
+import seeds_used
 import vendor_graph
 from sklearn.preprocessing import StandardScaler
 
@@ -48,6 +49,13 @@ from ml_checks.leakage import (
 from ml_checks.regression import assert_deterministic, assert_golden_metric
 from ml_checks.schema import assert_schema
 from ml_checks.shapes import Float, shapecheck
+from ml_checks.stats import (
+    assert_significant_improvement,
+    paired_bootstrap_ci,
+    paired_differences,
+    paired_permutation_test,
+    verdict,
+)
 
 KINDS = ("empty", "unparseable")
 CHECK_MODULES = [
@@ -56,6 +64,7 @@ CHECK_MODULES = [
     "ml_checks.shapes",
     "ml_checks.config",
     "ml_checks.regression",
+    "ml_checks.stats",
 ]
 PARSER_MODULES = {
     "verify": verify,
@@ -68,6 +77,7 @@ PARSER_MODULES = {
     "routing": routing,
     "ablate": ablate,
     "registry": registry,
+    "seeds_used": seeds_used,
 }
 
 
@@ -82,6 +92,7 @@ def parsers() -> list[str]:
 
 
 CLI = "the command-line entry point; every step it runs has its own cases here"
+_REPO = Path(__file__).resolve().parents[1]
 NOTHING_IS_FINE = "nothing to report is the right answer when there is nothing yet"
 NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("shapecheck", "empty"): "a zero-length axis is a valid shape; the dims must still agree",
@@ -111,6 +122,14 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("public_text.added_lines", "empty"): "an empty diff adds no lines; check_diff refuses it",
     ("public_text.added_lines", "unparseable"): "splits a diff check_diff then checks",
     ("public_text.problems", "unparseable"): "any text is text: it reports what it finds",
+    ("seeds_used.main", "empty"): CLI,
+    ("seeds_used.main", "unparseable"): CLI,
+    ("seeds_used.unrecorded_report", "empty"): (
+        "a file that isn't a driver's report is not evidence to hold; check_record reads records"
+    ),
+    ("seeds_used.unrecorded_report", "unparseable"): (
+        "a file that isn't a driver's report is not evidence to hold; check_record reads records"
+    ),
     ("vendor_graph.main", "empty"): CLI,
     ("vendor_graph.main", "unparseable"): CLI,
     ("notes_evidence.main", "empty"): CLI,
@@ -144,6 +163,9 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
     ("routing.signed_arm", "empty"): NOTHING_IS_FINE + " (no approval signed: no arm)",
     ("routing.signed_arm", "unparseable"): "takes rows read_ledger already verified",
     ("routing.signed_runs", "empty"): NOTHING_IS_FINE + " (no ledger before the first run)",
+    ("registry.checked_findings", "empty"): NOTHING_IS_FINE + " (no findings before the first run)",
+    ("registry.read_key", "unparseable"): "a key is raw bytes, nothing to parse: any 32 or more"
+    " are a key, and fewer are refused (the empty case)",
     ("routing.main", "empty"): CLI,
     ("routing.main", "unparseable"): CLI,
     ("registry.work_tree_of", "empty"): "takes a path, not content: an empty path is the"
@@ -188,6 +210,19 @@ class Case:
     match: str = ""
 
 
+def _seed_repo(t: Path, record: str | None) -> tuple[Path, str, str]:
+    """A git repository holding a `seeds-used.json` with `record` as its text, committed (None:
+    a repository with no commit at all): the repository, the commit and the record's path."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(t)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    if record is None:
+        return t, "HEAD", seeds_used.NAME
+    (t / seeds_used.NAME).write_text(record, encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "record"], check=True)
+    return t, "HEAD", seeds_used.NAME
+
+
 def raises(expect: type[BaseException], match: str, run: Callable[[Path], Any]) -> Case:
     assert match, "name a message fragment, so an unrelated crash can't pass"
     return Case(run, expect, match)
@@ -195,6 +230,15 @@ def raises(expect: type[BaseException], match: str, run: Callable[[Path], Any]) 
 
 def reports(run: Callable[[Path], Any]) -> Case:
     return Case(run, REPORTS)
+
+
+def _named_test(tmp: Path, text: str) -> list[str]:
+    """A test file holding `text`, asked for its test `test_x` (`governance.collected` read
+    through the one check that uses it): an empty or unparseable file names no test."""
+    (tmp / "tests").mkdir(exist_ok=True)
+    (tmp / "tests" / "test_e.py").write_text(text, encoding="utf-8")
+    found = governance._missing_test(tmp, "tests/test_e.py::test_x")
+    return [found] if found else []
 
 
 def _notes_evidence_file(tmp: Path, text: str) -> object:
@@ -263,6 +307,12 @@ def _write_agents(tmp: Path, text: str) -> Path:
     return tmp
 
 
+def _banned(tmp: Path, text: str) -> Path:
+    (tmp / "experiments").mkdir()
+    (tmp / "experiments" / "banned.toml").write_text(text, encoding="utf-8")
+    return tmp
+
+
 def _agents(tmp: Path, text: str) -> list[str]:
     return governance.check_table(_write_agents(tmp, text))
 
@@ -301,6 +351,23 @@ def _step(name: str, toml: str) -> Callable[[Path], Any]:
         return getattr(verify, name)(_verify_repo(t, toml))
 
     return run
+
+
+def _settings(baselines: dict[str, str]) -> verify.Settings:
+    """Settings as load_settings returns them, registering `baselines`."""
+    return verify.Settings(
+        smoke="s",
+        eval="e",
+        seeds=[1],
+        baselines=baselines,
+        launch_timeout=1.0,
+        run_timeout=1.0,
+        data=[],
+        config=None,
+        cleanup=[],
+        required_packages=[],
+        preregistration=[],
+    )
 
 
 def _settings_cases(step: str) -> dict[str, Case]:
@@ -418,6 +485,30 @@ CASES: dict[str, dict[str, Case]] = {
             lambda t: verify.load_settings(_verify_repo(t, BAD_TOML)),
         ),
     },
+    "verify.read_baselines": {
+        "empty": raises(
+            verify.VerifyError,
+            "names no baseline",
+            lambda t: verify.read_baselines({"baselines": {}}),
+        ),
+        "unparseable": raises(
+            verify.VerifyError,
+            "needs command =",
+            lambda t: verify.read_baselines({"baselines": {"default": "python b.py {seed}"}}),
+        ),
+    },
+    "verify.choose_baseline": {
+        "empty": raises(
+            verify.VerifyError,
+            "registers baselines []",
+            lambda t: verify.choose_baseline(_settings({}), ""),
+        ),
+        "unparseable": raises(
+            verify.VerifyError,
+            "pass --baseline NAME",
+            lambda t: verify.choose_baseline(_settings({"a": "a {seed}", "b": "b {seed}"}), None),
+        ),
+    },
     "verify.validate_evidence": {
         "empty": reports(lambda t: verify.validate_evidence({})),
         "unparseable": reports(
@@ -456,6 +547,14 @@ CASES: dict[str, dict[str, Case]] = {
         "empty": reports(lambda t: governance.check_review("", None, None)),
         "unparseable": reports(lambda t: governance.check_review("## Review\n\x00 |", None, None)),
     },
+    "governance.vendor_of": {
+        "empty": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("")),
+        "unparseable": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("—")),
+    },
+    "governance.collected": {
+        "empty": reports(lambda t: _named_test(t, "")),
+        "unparseable": reports(lambda t: _named_test(t, "def test_x(:\n")),
+    },
     "governance.ci_jobs": {
         "empty": raises(ValueError, "no jobs", lambda t: _ci(t, "")),
         "unparseable": raises(ValueError, "no jobs", lambda t: _ci(t, "jobs: [\x00 not yaml\n")),
@@ -463,6 +562,18 @@ CASES: dict[str, dict[str, Case]] = {
     "public_text.check_diff": {
         "empty": reports(lambda t: public_text.check_diff("")),
         "unparseable": reports(lambda t: public_text.check_diff("no header here\n+plain line\n")),
+    },
+    "governance.cited_commit_problems": {
+        # A body that cites nothing is judged against a head too: one that names no commit
+        # of the checkout is reported, never read as nothing to check.
+        "empty": reports(lambda t: governance.cited_commit_problems("", _REPO, "")),
+        "unparseable": reports(
+            lambda t: governance.cited_commit_problems("no ids here", _REPO, "not a commit")
+        ),
+    },
+    "governance.check_banned": {
+        "empty": reports(lambda t: governance.check_banned(_banned(t, ""))),
+        "unparseable": reports(lambda t: governance.check_banned(_banned(t, "[[banned"))),
     },
     "governance.check_table": {
         "empty": reports(lambda t: _agents(t, "")),
@@ -510,6 +621,14 @@ CASES: dict[str, dict[str, Case]] = {
     "notes_evidence.check_notes": {
         "unparseable": reports(lambda t: notes_evidence.check_notes("## A run\n\x00 |\n", t)[0]),
     },
+    "seeds_used.check_record": {
+        "empty": reports(lambda t: seeds_used.check_record(*_seed_repo(t, ""))),
+        "unparseable": reports(lambda t: seeds_used.check_record(*_seed_repo(t, "{x"))),
+    },
+    "seeds_used.problems": {
+        "empty": reports(lambda t: seeds_used.problems(_seed_repo(t, None)[0])),
+        "unparseable": reports(lambda t: seeds_used.problems(_seed_repo(t, "{x")[0])),
+    },
     "vendor_graph.record_problems": {
         "empty": reports(lambda t: vendor_graph.record_problems({})),
         "unparseable": reports(lambda t: vendor_graph.record_problems("not a record")),
@@ -545,6 +664,69 @@ CASES: dict[str, dict[str, Case]] = {
     "notes_evidence.check_repo": {
         "empty": reports(lambda t: notes_evidence.check_repo(t)[0]),
         "unparseable": reports(lambda t: _repo_notes(t, "## A run\n\x00 |\n")),
+    },
+    "assert_significant_improvement": {
+        "empty": raises(
+            CheckFailed,
+            "no paired differences",
+            lambda t: assert_significant_improvement([], higher_is_better=True, min_improvement=0),
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: assert_significant_improvement(
+                ["0.1", 0.2],  # type: ignore[list-item]
+                higher_is_better=True,
+                min_improvement=0,
+            ),
+        ),
+    },
+    "verdict": {
+        "empty": raises(
+            CheckFailed,
+            "no paired differences",
+            lambda t: verdict([], higher_is_better=True, min_improvement=0),
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: verdict([None, 0.2], higher_is_better=True, min_improvement=0),  # type: ignore[list-item]
+        ),
+    },
+    "paired_differences": {
+        "empty": raises(
+            CheckFailed, "lists no seeds", lambda t: paired_differences({}, "accuracy")
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a finite number",
+            lambda t: paired_differences(
+                {
+                    "seeds": [0],
+                    "metrics": {"per_seed": {"0": {"accuracy": "high"}}},
+                    "baseline": {"per_seed": {"0": {"accuracy": 0.5}}},
+                },
+                "accuracy",
+            ),
+        ),
+    },
+    "paired_permutation_test": {
+        "empty": raises(
+            CheckFailed, "no paired differences", lambda t: paired_permutation_test([])
+        ),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: paired_permutation_test(["x", 0.1]),  # type: ignore[list-item]
+        ),
+    },
+    "paired_bootstrap_ci": {
+        "empty": raises(CheckFailed, "no paired differences", lambda t: paired_bootstrap_ci([])),
+        "unparseable": raises(
+            CheckFailed,
+            "not a number",
+            lambda t: paired_bootstrap_ci([0.1, {}]),  # type: ignore[list-item]
+        ),
     },
     "metrics.connect": {
         "empty": raises(
@@ -604,6 +786,20 @@ CASES: dict[str, dict[str, Case]] = {
             registry.LedgerError,
             "can't be read",
             lambda t: registry.read_ledger(_file(t, "runs.db", "not a database"), _key(t)),
+        ),
+    },
+    "registry.read_key": {
+        "empty": raises(
+            registry.LedgerError,
+            "has 0 bytes",
+            lambda t: registry.read_key(_file(t, "k.key", "")),
+        ),
+    },
+    "registry.checked_findings": {
+        "unparseable": raises(
+            registry.LedgerError,
+            "can't be read",
+            lambda t: registry.checked_findings(_file(t, "runs.db", "not a database"), None),
         ),
     },
     "routing.signed_runs": {

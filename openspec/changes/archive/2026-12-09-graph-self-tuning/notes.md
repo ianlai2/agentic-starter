@@ -35,6 +35,12 @@
 - [wrong-command] Restacking onto experiment-graph 61ea3be, the AGENTS.md resolver again kept only this branch's side of the table, dropping the base's new change-folder row (caught by the delta check before the push, as the last such correction said it would be) → the row is put back; the scratch resolver now names every base-only row it drops, so the restack stops on it rather than leaving it to the delta check
 - [wrong-command] Restacking onto experiment-graph's Windows race fix, this branch's copy of the nondeterminism row in AGENTS.md (from the commit that put it back after an earlier restack) replaced the base's updated row, which adds the scripted-clock clause and its test; the resolver printed "BASE-ONLY ROW DROPPED" → the base's row put back, and stats-verdict restacked on it.
 
+- [masked-failure] Codex review, PR 4 row 6 (2026-12-11): a signed detail with `1e999` parsed to infinity without being NaN or Infinity, so the non-finite check let it through → `read_ledger` parses every float through `_finite_float`, refusing one that isn't finite, nested or not; `test_a_non_finite_or_misshapen_signed_event_is_refused` (two new details), a mutant.
+- [masked-failure] Codex review, PR 4 row 4: ablation's mean paired difference took every pair with two gate results, including pairs whose runs never ended → only counted pairs (both runs ended and counted) enter the mean, and the table says so; `test_ablation_means_only_over_ended_counted_pairs`, a mutant.
+- [gate-trusts-agent] Codex review, PR 4 row 5: deleting an ablation run's unsigned routing rows left it out of the pairs, and the proposal was still written → any run whose signed plan the routing table doesn't match blocks the proposal, naming the run; `test_deleted_routing_rows_block_the_proposal`, a mutant.
+
+- [gate-trusts-agent] Codex review, PR 4 row 3 (2026-12-11): a run's end marker counted the stage rows the ledger held when it was signed, so cutting a failing job row off the ledger's tail before the end was signed (the chain stays valid) let the end count only the earlier gate pass, in a restarted process too → the registry counts each run's stage rows as it signs them (`written`, in the same transaction as the row) and refuses the end marker when the ledger holds fewer; `test_a_ledger_cut_before_the_end_is_refused_after_a_restart`, the mutant "the end marker is signed over a ledger cut before it". Sweep: the plan row and the end marker are not counted, as `routing.outcome` does not count them; the job's new `seeds` row is counted, as `outcome` counts it.
+
 ## Proofs that checks fail
 
 - Defect 3: with the old `routing.py`, `test_a_registry_inside_a_git_work_tree_is_refused` fails for both a checkout and a linked worktree (`Failed: DID NOT RAISE`); the location check is a mutant.
@@ -63,11 +69,21 @@
 - After the re-vendor at agentgraph `56005bb`, `test_fixture_matches_a_real_graph_run` failed: `At index 5 diff: (verifier, ok, v-verifier, scripted, pass, pass) != (verifier, ok, v-verifier, scripted, inconclusive (gate not isolated), pass)`. agentgraph rewrites the verifier record of a gate not on its isolated list; the fixture now copies that with `FakeRun(recorded_gate=...)`.
 - At `8ac76ac`, `test_tests_never_write_over_a_dotgit_in_place` failed: `.git written over in place at ['tests/graph/test_ledger.py:102', 'tests/graph/test_routing.py:440']` (run 48647986176, `test (ubuntu-latest)`, 1 failed, 901 passed). With the two marked, it passes (6 passed with the two work-tree tests).
 
+- Steering's remaining item 1, restart safety (2026-12-11): before the fix, `test_a_failed_stage_sign_still_refuses_the_end_marker_after_a_restart` failed in both cases (`[unsignable detail]`, `[database locked]`) with `AssertionError: a restart forgot the unsigned stage` (`True = sign('run0001', 'end')`, `2 failed`). After: the reward-integrity tests `15 passed` plus the two new cases; mutants "a restarted registry forgets a stage that failed to sign", "the end marker reads only this process's memory of unsigned stages" and "a locked registry loses the unsigned stage (no file beside it)" are caught, and the PR 4 row 3 mutant follows the moved check. Closes the Spec gap on the restart.
+
+- Codex PR 4 row 6, before the fix: `test_a_non_finite_or_misshapen_signed_event_is_refused` `DID NOT RAISE LedgerError` on `{"mean_improvement":1e999}`.
+- Codex PR 4 row 4, before the fix: `assert 6 == 5`, the stratum's differences counting the pair whose arm run never ended (`mean_difference=0.7416666666666667` against `-0.05` over the five counted pairs).
+- Codex PR 4 row 5, before the fix: `test_deleted_routing_rows_block_the_proposal` failed with `AssertionError: proposed .../openspec/changes/ablate-2026-12-09/proposal.md`.
+
+- Codex PR 4 row 3, before the fix: `test_a_ledger_cut_before_the_end_is_refused_after_a_restart` failed with `AssertionError: the end was signed over a cut ledger` (`sign('cut2', 'end')` returned True).
+
 ## Spec gaps not closed
 
 - Codex's comment on PR 4, row 2: `registry._key` refuses a key inside a git work tree but can't establish that the candidate's code can't read the key; code that reads it can sign its own rows, a gate pass and an end marker included. Not fixed here: keeping the key from the candidate is part of the gate isolation that the owner decided on 10 Dec is agentgraph's work, and the docstring of `gates.isolation_problems` now names the ledger key among what the probe must prove unreadable (the function itself returns a fixed reason until the probe lands). Until then every run whose checks pass ends `inconclusive (gate not isolated)`, and rewards and ablation only propose changes behind a human gate.
-- A run whose stage failed to sign and whose process then restarts: the refusal of its end marker is kept in the registry object, not on disk, so a resumed process could end the run on its signed rows.
+- The record of an unsigned stage (the `unsigned` table and `<runs.db>.unsigned`) is unsigned, like `spend`: anything that can write the registry's folder can delete it and let the end marker through. That is the same reach that can already cut the ledger's tail; the registry stays outside every work tree. When neither the database nor the file beside it can be written, only the process's memory keeps it, as before.
 - `metrics` counts a gate pass only where the verifier record says `pass`; at agentgraph `56005bb` every real run records `inconclusive (gate not isolated)`, so the gate pass rate of real runs is 0 until a gate is proven isolated. That is the intended reading (not isolated is not passed), but the report does not say why.
+
+- The `written` count (codex PR 4 row 3) is unsigned, like `spend`: code that can rewrite `runs.db` can lower it together with the ledger's tail. It closes only once the gate is isolated from what the implementer can run.
 
 ## Decisions made while user away
 
@@ -89,6 +105,7 @@
 - Batch 5 (needs your call): the ledger key is a file you create (32+ random bytes) outside every git work tree; with no key, gates sign nothing and routing and ablation refuse to run. A key readable by an uncontained agent CLI running as your user defeats the check: that is a known limit, in `registry.py`'s docstring and the design.
 - Batch 5: `graph.build(arm=...)` only records the arm; no component is switched off by arm yet, so an ablation today compares two labels. Real switches per component are a follow-up.
 - `metrics` and `routing` count differently, on purpose. `metrics` describes what happened: the pass rate over *finished* runs, per implementer *as its runner reported it*, including runs nobody planned. `routing` learns only from runs it planned: unfinished ones count as failures, the implementer is the one the plan chose, and ablation runs are left out. So the two numbers can differ for the same implementer. `metrics` is the report; the routing reward is the one that decides.
+- 2026-12-11, steering's remaining item 1: restart safety lands on stats-verdict, the top of the stack, like this window's other items, rather than on graph-self-tuning with a restack of the branch above it; the code is graph-self-tuning's registry. A locked database refuses the persisted row as well, so the file beside the registry is the fallback the locked case needs; a line in it that can't be read refuses the end marker.
 
 ## Review risks left open (non-blocking, from the review at `efe2e5a`)
 

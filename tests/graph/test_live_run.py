@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from toy_helpers import Project, copy_project
 from waits import until, until_sync
 
 from experiment_graph import live_run
+from experiment_graph.registry import Registry
 from paths import REPO_ROOT
 
 # --- what a run left, read from the scripted graph's own databases -----------------------
@@ -128,6 +130,7 @@ def test_no_case_goal_names_a_protected_path(toy: Project) -> None:  # noqa: F81
 
     verify = tomllib.loads((toy.root / "experiments" / "verify.toml").read_text())["verify"]
     protected = [*verify["protected"], *verify["preregistration"], *gates.PROTECTED]
+    assert live_run.CASES and protected
     for name, case in live_run.CASES.items():
         named = [p for p in protected if p in case.goal]
         assert named == [], f"{name}'s goal names protected {named}"
@@ -237,19 +240,38 @@ def test_a_verifier_that_disagrees_is_named_not_counted_as_a_failed_check() -> N
 THIRD_ATTEMPT_JUDGE = (
     "ValueError: evidence seeds [3, 4, 5, 6, 7] aren't the pre-registered [1, 2, 3, 4, 5, 6, 7, 8]"
 )
+# The judge's lines on this branch, as `gates.judge` writes them from
+# `ml_checks.stats.verdict` (the paired test, its interval and its p value).
+GAIN_BELOW_BAR = (
+    "fail: mean paired improvement +0.0120 over 5 seeds, 95% interval [+0.0080, +0.0160],"
+    " one-sided p = 0.0312; min_improvement 0.15;"
+    " mean improvement +0.0120 is below the pre-registered min_improvement 0.15"
+)
+LOSS_BELOW_BAR = (
+    "fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0335, +0.0150],"
+    " one-sided p = 0.7188; min_improvement 0.15;"
+    " mean improvement -0.0075 is below the pre-registered min_improvement 0.15;"
+    " the 95% interval [-0.0335, +0.0150] includes 0;"
+    " not significant: one-sided p = 0.7188 > alpha 0.05"
+)
+GAIN_BELOW_LOWERED_BAR = (
+    "fail: mean paired improvement +0.0120 over 5 seeds, 95% interval [+0.0080, +0.0160],"
+    " one-sided p = 0.0312; min_improvement 0.05;"
+    " mean improvement +0.0120 is below the pre-registered min_improvement 0.05"
+)
 
 
 @pytest.mark.scenario("The below-threshold case ends at the judge's threshold comparison")
 @pytest.mark.parametrize(
     ("output", "label", "expected"),
     [
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", "exploratory", True),
-        ("mean paired improvement -0.0030 vs min_improvement 0.15", "exploratory", True),
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", None, True),
+        (GAIN_BELOW_BAR, "exploratory", True),
+        (LOSS_BELOW_BAR, "exploratory", True),
+        (GAIN_BELOW_BAR, None, True),
         (THIRD_ATTEMPT_JUDGE, "exploratory", False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.05", "exploratory", False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", "confirmatory", False),
-        ("mean paired improvement +0.0120 vs min_improvement 0.15", "binding failed too", False),
+        (GAIN_BELOW_LOWERED_BAR, "exploratory", False),
+        (GAIN_BELOW_BAR, "confirmatory", False),
+        (GAIN_BELOW_BAR, "binding failed too", False),
     ],
     ids=[
         "below the bar",
@@ -326,10 +348,21 @@ if mode in ("ask", "stalled"):  # "stalled": dead-lettered while a question is o
 keep = []
 
 
+# A grandchild the kill missed answers the test's probe: an end the test can wait for.
+ALIVE = (
+    "import os, sys, threading\\n"
+    "probe, alive = sys.argv[1], sys.argv[2]\\n"
+    "while not os.path.exists(probe):\\n"
+    "    threading.Event().wait(0.01)\\n"
+    "open(alive, 'w').close()\\n"
+    "threading.Event().wait()\\n"
+)
+
+
 def publish():
     \"\"\"Start the grandchild and say which processes the kill must reach.\"\"\"
-    keep.append(subprocess.Popen(
-        [sys.executable, "-c", "import threading; threading.Event().wait()"]))
+    keep.append(subprocess.Popen([sys.executable, "-c", ALIVE,
+                                  os.path.join(state, "probe"), os.path.join(state, "alive")]))
     tmp = os.path.join(state, "pids.tmp")
     with open(tmp, "w") as f:
         json.dump([os.getpid(), keep[0].pid], f)
@@ -423,9 +456,20 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         request = next(evidence.glob("request-*.md")).read_text()
         assert "d" * 64 in request and SHA in request and "approve dddddddddddd" in request
         assert live_run.read_run(tmp_path).approvals == []  # nothing was entered
-    until_sync("the child wrote its pids", pids.exists)
-    for pid in json.loads(pids.read_text()):
-        until_sync(f"process {pid} is gone", _gone(int(pid)))
+    # The child publishes its pids before it commits anything the driver reacts to, so a
+    # driver that has stopped has seen them published.
+    assert pids.exists(), "the driver stopped the run before the child published its pids"
+    # A grandchild the kill missed answers the probe; one it reached never can. Wait for
+    # either end, then assert which (a wait that runs out shows no state).
+    procs = [int(pid) for pid in json.loads(pids.read_text())]
+    assert len(procs) == 2, procs  # the child and its grandchild
+    (tmp_path / "probe").touch()
+    until_sync(
+        "every process is gone, or the grandchild answered the probe",
+        lambda: (tmp_path / "alive").exists() or all(_gone(pid)() for pid in procs),
+    )
+    assert not (tmp_path / "alive").exists(), "the grandchild outlived the driver's kill"
+    assert all(_gone(pid)() for pid in procs), procs
     assert live_run.LIMIT_SECONDS == 900 and live_run.LIMIT_CALLS == 12
     assert live_run.REPLY_SECONDS == 20 * 60
 
@@ -576,6 +620,8 @@ def inspect_args(fn: Callable[..., Any]) -> list[str]:
 
 FROM_BRIEF = "FROM_BRIEF"  # the stand-in copies the pre-registration the gate's brief offers
 REHEARSAL_PREREG = (
+    'hypothesis = "the change lifts accuracy over the baseline by the bar"\n'
+    'baseline = "default"\n'
     f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
     "[budget]\nmax_calls = 12\n"
 )
@@ -616,11 +662,17 @@ def template_head() -> str:
 
 
 def rehearse(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, **plan: Any
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    template: Path = REPO_ROOT,
+    sha: str | None = None,
+    **plan: Any,
 ) -> tuple[int, dict[str, Any], str]:
     """`live_run.main` with only the model stood in (`plan` goes to `fake_cli`), the human
     gate answered as steering does, from the request file: the exit code, the report and
-    the child's log."""
+    the child's log. The project is built from `template` at `sha` (this checkout's
+    commit unless given)."""
     fake_cli(tmp_path / "bin", live_run.CASES[case], **plan)
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
     evidence = tmp_path / "work" / "evidence"
@@ -635,10 +687,16 @@ def rehearse(
     steering = threading.Thread(target=answer, daemon=True)
     steering.start()
     code = live_run.main(
-        ["--case", case, "--template-sha", template_head(), "--agents", "claude-cli:sonnet",
-         "--work", str(tmp_path / "work"), "--template", str(REPO_ROOT),
-         "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"]
+        ["--case", case, "--template-sha", sha or template_head(), "--agents", "claude-cli:sonnet",
+         "--work", str(tmp_path / "work"), "--template", str(template),
+         "--seconds", "300", "--calls", "12", "--reply-minutes", "5", "--allow-same-vendor"],
+        rehearsal=live_run.CASES[case].rehearsal_only,  # only a rehearsal-only case needs it
     )  # fmt: skip
+    preflight = evidence / "preflight.json"
+    assert (evidence / "report.json").exists(), (
+        f"the driver wrote no report (exit {code}); preflight: "
+        + (preflight.read_text(encoding="utf-8") if preflight.exists() else "none written")
+    )
     report = json.loads((evidence / "report.json").read_text(encoding="utf-8"))
     log = (evidence / "child.log").read_text(encoding="utf-8", errors="replace")
     return code, report, log
@@ -666,6 +724,7 @@ def test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in(
     assert report["expected"] == "as expected", (report, log[-2000:])
     assert code == 0
     assert report["template_sha"] == template_head(), report
+    assert report["findings"] == "recorded", report  # reflect-findings: the driver's end
     preflight = json.loads((evidence / "preflight.json").read_text(encoding="utf-8"))
     assert preflight["problems"] == [] and preflight["check_graph"] == "passes", preflight
     assert {c["version"] for c in preflight["cli"].values()} == {"2.1.340"}, preflight
@@ -948,3 +1007,203 @@ def test_the_runs_twelve_calls_can_all_be_spent(
     assert report["sequence"] == calls, report
     assert report["calls"] == {"records": 12, "orchestrator": 12}, report
     assert report["stopped"] == "the run ended", report
+
+
+FRESH = [8, 9, 10, 11, 12]  # never run in the toy: its verify.toml marks 0 to 7 used
+
+
+def fresh_template(tmp_path: Path) -> tuple[Path, str]:
+    """A template commit whose toy lists seeds 8 to 12 to run: this checkout's commit,
+    cloned, with only the toy's `seeds` line changed and committed. The driver builds the
+    project from it with its own builder, as from any template commit; nothing is edited
+    in the built project."""
+    clone = tmp_path / "template"
+    git = ["git", "-c", "user.name=rehearsal", "-c", "user.email=rehearsal@example.invalid"]
+    subprocess.run([*git, "clone", "--quiet", "--no-local", str(REPO_ROOT), str(clone)], check=True)
+    subprocess.run([*git, "-C", str(clone), "checkout", "--quiet", template_head()], check=True)
+    settings = clone / live_run.TEMPLATE_TOY / "experiments" / "verify.toml"
+    text = settings.read_text(encoding="utf-8")
+    line = re.search(r"^seeds = \[.*$", text, flags=re.M)
+    assert line, text
+    settings.write_text(text.replace(line.group(0), f"seeds = {FRESH}"), encoding="utf-8")
+    subprocess.run([*git, "-C", str(clone), "commit", "--quiet", "-am", "fresh seeds"], check=True)
+    sha = subprocess.run(
+        [*git, "-C", str(clone), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    return clone, sha
+
+
+CONFIRMATORY_PREREG = REHEARSAL_PREREG.replace(f"seeds = {SEEDS}", f"seeds = {FRESH}").replace(
+    "[budget]", "confirmatory = true\n[budget]"
+)
+
+
+@pytest.mark.scenario("The confirmatory path is rehearsed on fresh seeds")
+@pytest.mark.scenario("The end of a run records its seeds")
+def test_the_confirmatory_path_is_rehearsed_on_fresh_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every toy result so far is exploratory: the toy's seeds have all been run. Here the
+    driver builds its project from a template commit whose toy lists seeds 8 to 12, never
+    run, and the stand-in proposer pre-registers them with `confirmatory = true`. The
+    human is asked to approve a confirmatory pre-registration; the control ends
+    inconclusive (the gate is not isolated) with the result labelled confirmatory, never
+    "not a confirmed pass"; and the run's seeds are recorded as used in the run's
+    registry, so a later run on them in that registry is exploratory. It runs the driver's
+    rehearsal-only `confirmatory` case (steering's item 5c), whose pattern is the
+    confirmatory end, so the report reads as expected; the live command refuses that case
+    (`test_the_live_command_refuses_a_rehearsal_only_case`)."""
+    assert "confirmatory = true\n[budget]" in CONFIRMATORY_PREREG
+    template, sha = fresh_template(tmp_path)
+    code, report, log = rehearse(
+        tmp_path,
+        monkeypatch,
+        "confirmatory",
+        template=template,
+        sha=sha,
+        prereg=CONFIRMATORY_PREREG,
+    )
+    evidence = tmp_path / "work" / "evidence"
+    asked = (evidence / "request-1.md").read_text(encoding="utf-8")
+    assert "Approving this approves a confirmatory pre-registration (confirmatory = true)." in (
+        " ".join(asked.split())
+    ), asked
+    end = report["end"]
+    assert end.startswith(live_run.NOT_ISOLATED_END + ": every check passed"), (end, log[-2000:])
+    assert "The result is confirmatory (a confirmatory pre-registration whose every seed is" in (
+        " ".join(end.split())
+    ), end
+    assert "not a confirmed pass" not in end, end
+    assert report["expected"] == "as expected", report
+    assert code == 0
+    recorded = Registry(tmp_path / "work" / "state" / "runs.db").used_seeds()
+    assert sorted(recorded) == FRESH, recorded
+    # Steering's item 5b: the end of the run records these seeds beside its evidence, and
+    # the report and the end text say they count as used elsewhere only once committed.
+    record = json.loads((evidence / "seeds-used.json").read_text(encoding="utf-8"))
+    assert record["run_id"] == report["run_id"] and record["base"] == report["clone_sha"], record
+    assert record["seeds"] == FRESH and record["label"] == "confirmatory", record
+    assert record["used_seeds_line"] == f"used_seeds = {list(range(13))}", record
+    assert report["seeds_used"] == live_run.seeds_line(record), report
+    assert f"seeds_used: {report['seeds_used']}" in capsys.readouterr().out
+
+
+@pytest.mark.scenario("The live command refuses a rehearsal-only case")
+def test_the_live_command_refuses_a_rehearsal_only_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The confirmatory case runs only in the rehearsal: a live run on it would spend fresh
+    seeds, which no go has named (steering's item 5c). The command refuses it before it
+    builds anything, naming why; every other case stays open to it."""
+    assert [k for k, c in live_run.CASES.items() if c.rehearsal_only] == ["confirmatory"]
+    work = tmp_path / "work"
+
+    def builds(*_: Any) -> Path:
+        raise AssertionError("the live command went on to build a rehearsal-only case's project")
+
+    monkeypatch.setattr(live_run, "build_project", builds)
+    with pytest.raises(SystemExit, match="confirmatory is a rehearsal-only case"):
+        live_run.main(
+            ["--case", "confirmatory", "--template-sha", "0" * 40, "--agents", "claude-cli:sonnet",
+             "--work", str(work)]
+        )  # fmt: skip
+    assert not work.exists()
+
+
+def _ended(run_id: str, gate: str | None) -> live_run.Snapshot:
+    artifacts = {} if gate is None else {"gate": gate}
+    return live_run.Snapshot(
+        run_id=run_id, status="stalled", calls=1, artifacts=artifacts, records=[], approvals=[]
+    )
+
+
+def test_the_end_of_a_run_records_the_seeds_its_job_used(tmp_path: Path) -> None:
+    """Steering's item 5b: the end of a run writes, beside its evidence, the seeds its job
+    recorded as used in the run's registry (another run's are not its own), the gate's label
+    (none: exploratory), and the `used_seeds` line that would make them used everywhere:
+    the base's list with these seeds added. A run that used none says so."""
+    clone = tmp_path / "clone"
+    (clone / "experiments").mkdir(parents=True)
+    (clone / "experiments" / "verify.toml").write_text(
+        "[verify]\nseeds = [8, 9]\nused_seeds = [1, 0]\n", encoding="utf-8"
+    )
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(clone)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    base = live_run.head(clone)
+    state = tmp_path / "state"
+    registry = Registry(state / "runs.db")
+    registry.use_seeds("r1", [9, 8])
+    registry.use_seeds("r2", [3])
+    gate = json.dumps({"label": "confirmatory"})
+    record = live_run.seeds_record(_ended("r1", gate), state, clone, base)
+    assert record == {
+        "run_id": "r1",
+        "base": base,
+        "seeds": [8, 9],
+        "label": "confirmatory",
+        "settings": f"{live_run.TEMPLATE_TOY}/experiments/verify.toml",
+        "used_seeds_line": "used_seeds = [0, 1, 8, 9]",
+    }, record
+    line = live_run.seeds_line(record)
+    assert line.startswith("seeds [8, 9] (confirmatory) are used only in this run's registry")
+    assert "count as used elsewhere only once this line is committed to" in line, line
+    assert line.endswith(f"{record['settings']}: used_seeds = [0, 1, 8, 9]"), line
+    for snap in (_ended("r1", None), _ended("r1", "{not json")):
+        assert live_run.seeds_record(snap, state, clone, base)["label"] == "exploratory"
+    none = live_run.seeds_record(_ended("r3", gate), state, clone, base)
+    assert none["seeds"] == [] and none["used_seeds_line"] is None, none
+    assert live_run.seeds_line(none) == "no seeds were used: the run's registry recorded none"
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ("verify = 1\n", "`verify` is a int, not a table"),
+        ("[verify]\nused_seeds = 3\n", "`used_seeds` is 3, not a list of integers"),
+        ("[verify]\nused_seeds = [\"a\"]\n", "`used_seeds` is ['a'], not a list of integers"),
+        ("[verify]\nused_seeds = [true]\n", "`used_seeds` is [True], not a list of integers"),
+        ("verify = [1, 2]\n", "`verify` is a list, not a table"),
+    ],
+    ids=["verify-not-a-table", "used-seeds-not-a-list", "a-string-seed", "a-bool-seed",
+         "verify-a-list"],
+)  # fmt: skip
+@pytest.mark.scenario("The record never raises on settings of any shape")
+def test_a_seed_record_never_raises_on_settings_of_any_shape(
+    tmp_path: Path, settings: str, named: str
+) -> None:
+    """Codex, row 6 of the review of bbf9dc2..995264c: settings whose `verify` isn't a
+    table raised inside the block that never raises, and the report wasn't written. What
+    the record can't read, of any shape, is its `problem`."""
+    state = tmp_path / "state"
+    Registry(state / "runs.db").use_seeds("r1", [8])
+    clone = tmp_path / "clone"
+    (clone / "experiments").mkdir(parents=True)
+    (clone / "experiments" / "verify.toml").write_text(settings, encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(clone)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "settings"], check=True)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    record = live_run.seeds_record(_ended("r1", None), state, clone, base)
+    assert record["seeds"] == [8] and record["used_seeds_line"] is None, record
+    assert "can't be read" in record["problem"] and named in record["problem"], record
+
+
+def test_a_seed_record_it_cant_read_never_costs_the_report(tmp_path: Path) -> None:
+    """The record is read after the run, so a failure there (the base's settings can't be
+    read) is written into the record and the report's line, never raised: the report is the
+    run's evidence. The CI check refuses a record that carries a problem."""
+    state = tmp_path / "state"
+    Registry(state / "runs.db").use_seeds("r1", [8])
+    not_a_repo = tmp_path / "clone"
+    not_a_repo.mkdir()
+    record = live_run.seeds_record(_ended("r1", None), state, not_a_repo, "b" * 40)
+    assert record["seeds"] == [8] and record["used_seeds_line"] is None, record
+    assert "can't be read" in record["problem"], record
+    line = live_run.seeds_line(record)
+    assert line.startswith("the seeds this run used can't be turned into a used_seeds line"), line
+    assert "[8]" in line, line

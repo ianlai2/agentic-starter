@@ -57,13 +57,70 @@ def test_a_baseline_that_is_not_an_object_is_a_problem(
     being reported; malformed evidence is a problem bind names, never a crash."""
     (tmp_path / "threshold.toml").write_text(THRESHOLD)
     settings = SimpleNamespace(
-        data=[], baseline="python baseline.py", preregistration=["threshold.toml"]
+        data=[], baselines={"default": "python baseline.py"}, preregistration=["threshold.toml"]
     )
     monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
     monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
     evidence = {"data_hash": "h", "baseline": baseline}
-    found = bind.problems(tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True)
+    found = bind.problems(
+        tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True, 0.05, "default"
+    )
     assert found == ["the evidence has no per-seed baseline"], found
+
+
+@pytest.mark.scenario("Evidence against another baseline is refused")
+@pytest.mark.parametrize(
+    ("named", "approved", "said"),
+    [
+        ("other", "default", "the evidence ran baseline 'other', but the approved"),
+        (None, "majority", "the evidence ran baseline 'default', but the approved"),
+        ("default", "prior", "the approved baseline 'prior' isn't registered"),
+        ("default", None, "no approved baseline name"),
+    ],
+    ids=["another-name", "unnamed-reads-default", "unregistered", "none-approved"],
+)
+def test_evidence_against_another_baseline_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    named: str | None,
+    approved: str | None,
+    said: str,
+) -> None:
+    """Steering's item 5d: the evidence must name the baseline the approved
+    pre-registration names (unnamed, from before names, it ran `default`); bind refuses
+    it before running anything, and refuses an approved name the base doesn't register."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    settings = SimpleNamespace(
+        data=[],
+        baselines={"default": "python b.py", "majority": "python m.py"},
+        preregistration=["threshold.toml"],
+        run_timeout=60,
+    )
+    monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
+    monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
+    # a re-run at the base that agrees with the evidence: only the name can refuse it
+    monkeypatch.setattr(ml_verify, "_seed_metrics", lambda *a: {"accuracy": 0.5})
+    block: dict[str, object] = {"per_seed": {"3": {"accuracy": 0.5}}}
+    if named is not None:
+        block["name"] = named
+    evidence = {"data_hash": "h", "baseline": block}
+    found = bind.problems(tmp_path, evidence, "accuracy", [3], tmp_path, 0.01, True, 0.05, approved)
+    assert len(found) == 1 and said in found[0], found
+
+
+@pytest.mark.scenario("The binding compares no seed")
+def test_an_empty_seed_list_is_a_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex, PR 3 row 5: `problems()` with no seeds compared no baseline and found
+    nothing, so a binding that checked nothing read as bound."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    settings = SimpleNamespace(
+        data=[], baselines={"default": "python baseline.py"}, preregistration=["threshold.toml"]
+    )
+    monkeypatch.setattr(ml_verify, "load_settings", lambda base: settings)
+    monkeypatch.setattr(ml_verify, "_hash_paths", lambda base, paths: "h")
+    evidence = {"data_hash": "h", "baseline": {"per_seed": {"3": {"accuracy": 0.5}}}}
+    found = bind.problems(tmp_path, evidence, "accuracy", [], tmp_path, 0.01, True)
+    assert found == ["no seeds to compare the baseline on: the approved seeds are empty"], found
 
 
 def test_a_base_without_settings_is_a_problem(tmp_path: Path) -> None:
@@ -78,7 +135,7 @@ def test_cli_fails_on_empty_or_unparseable_evidence(
     evidence = tmp_path / "evidence.json"
     evidence.write_text(text)
     argv = ["--base", str(tmp_path), "--evidence", str(evidence), "--metric", "accuracy"]
-    assert bind.main([*argv, "--seeds", "3"]) == 1
+    assert bind.main([*argv, "--seeds", "3", "--baseline", "default"]) == 1
     assert "✗" in capsys.readouterr().out
 
 
@@ -94,6 +151,7 @@ def _run_bind(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProces
     argv, _ = gates.trusted_python(
         sys.executable, REPO_ROOT, "experiment_graph.bind",
         "--base", str(tmp_path), "--evidence", str(evidence), "--metric", "m", "--seeds", "3",
+        "--baseline", "default",
     )  # fmt: skip
     kit = str(REPO_ROOT / "kits" / "ml")  # an adopted project has ml_checks at its root
     env = {**env, "PYTHONPATH": os.pathsep.join([env["PYTHONPATH"], kit])}
@@ -112,7 +170,7 @@ def test_bind_reports_on_a_console_that_cannot_show_check_marks(tmp_path: Path) 
 
 def test_children_of_the_graph_write_utf8(tmp_path: Path) -> None:
     _, env = gates.trusted_python(sys.executable, REPO_ROOT, "experiment_graph.bind")
-    assert env["PYTHONIOENCODING"] == "utf-8"
+    assert env.get("PYTHONIOENCODING") == "utf-8", env
     res = _run_bind(tmp_path, env)
     assert "✗ the evidence is not a JSON object" in res.stdout.decode("utf-8"), res
 
@@ -203,7 +261,10 @@ def _committed(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
     return repo, head.stdout.strip()
 
 
-SETTINGS = "[verify]\npreregistration = {files}\nseeds = [3, 4, 5, 6, 7]\n"
+SETTINGS = (
+    "[verify]\npreregistration = {files}\nseeds = [3, 4, 5, 6, 7]\n"
+    'baseline = "python b.py --seed {{seed}}"\n'
+)
 
 
 def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
@@ -218,15 +279,20 @@ def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
     )
     (repo / "threshold.toml").write_text(THRESHOLD.replace("0.01", "0.5"))  # not committed
     terms = {"metric": "accuracy", "min_improvement": 0.01, "higher_is_better": True}
+    terms["alpha"] = gates.DEFAULT_ALPHA  # unstated: the default, as bind reads it
     assert gates.registered_terms(repo, head) == gates.Registered(
         files=(("threshold.toml", terms), ("experiment.md", terms)),
         seeds=(3, 4, 5, 6, 7),
         used_seeds=None,
+        baselines={"default": "python b.py --seed {seed}"},
     )
 
 
 def _prereg(extra: str = "") -> str:
-    return THRESHOLD + "seeds = [3, 4, 5, 6, 7]\n" + extra + "[budget]\nmax_calls = 9\n"
+    statements = 'hypothesis = "C=0.5 lifts accuracy"\nbaseline = "default"\n'
+    return (
+        statements + THRESHOLD + "seeds = [3, 4, 5, 6, 7]\n" + extra + "[budget]\nmax_calls = 9\n"
+    )
 
 
 def _gate_on(tmp_path: Path, used: str | None) -> gates.ProposerGate:
@@ -474,3 +540,50 @@ def test_the_right_code_from_another_agent_approves_nothing(tmp_path: Path) -> N
     said = [f"approve {found.group(1)}"]
     assert gates.APPROVAL not in _proposer_step(gate, "run-a", board, said, sender="coordinator")
     assert gates.APPROVAL in _proposer_step(gate, "run-a", board, said)
+
+
+def test_the_committed_alpha_must_agree_with_the_approved_one(tmp_path: Path) -> None:
+    """Alpha is pre-registered like the bar: the gate and the project's judge must test at
+    the same level. A file that states none means the default, 0.05."""
+    (tmp_path / "threshold.toml").write_text(THRESHOLD)
+    check = bind._committed_preregistration
+    assert check(tmp_path, ["threshold.toml"], "accuracy", 0.01, True, 0.05) == []
+    found = check(tmp_path, ["threshold.toml"], "accuracy", 0.01, True, 0.2)
+    assert len(found) == 1 and "alpha 0.05" in found[0] and "0.2" in found[0], found
+    (tmp_path / "threshold.toml").write_text(THRESHOLD + "alpha = 0.2\n")
+    assert check(tmp_path, ["threshold.toml"], "accuracy", 0.01, True, 0.2) == []
+
+
+def test_bind_and_the_gate_default_to_the_same_alpha() -> None:
+    assert bind.DEFAULT_ALPHA == gates.DEFAULT_ALPHA == 0.05
+
+
+@pytest.mark.scenario("The gate ignores an evidence folder's seeds")
+def test_the_gate_reads_used_seeds_only_at_the_base_never_an_evidence_folder(
+    tmp_path: Path,
+) -> None:
+    """Steering's item 5b: a run's `seeds-used.json` counts only once a human commits its
+    seeds to `used_seeds`; the gate reads `used_seeds` at the approved base and the
+    registry, never an evidence folder, so a seed named only there stays fresh."""
+    repo = tmp_path / "repo"
+    files = {
+        "experiments/verify.toml": (
+            '[verify]\npreregistration = ["threshold.toml"]\nseeds = [8, 9]\nused_seeds = [0]\n'
+        ),
+        "threshold.toml": 'metric = "accuracy"\nmin_improvement = 0.1\nhigher_is_better = true\n',
+        "openspec/live-run/control/seeds-used.json": json.dumps(
+            {"seeds": [8], "settings": "experiments/verify.toml"}
+        ),
+    }
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    reg = gates.registered_terms(repo, base)
+    assert reg.used([8, 9]) == {0}, reg

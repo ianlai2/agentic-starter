@@ -50,8 +50,42 @@ AGENTS.md SHALL require that the final review of a change is done by a model fro
 - **WHEN** a pull request is opened
 - **THEN** the PR template contains a field for the reviewing vendor, the PASS/FAIL verdict and the head SHA
 
+### Requirement: Each CI shard runs its share and nothing narrows it
+The test job SHALL choose each shard by `TEST_SHARD` alone; the CI check SHALL refuse a pytest step any of whose arguments is not one the allow-list (`PYTEST_ALLOWED`) names, in its allowed form: a path, a node id, a filter in any spelling (`-kgraph`, `-qx`, `--last-failed`), `-o` or `--override-ini`, `-p` and an option the list doesn't know are all refused, and the message names the allowed forms; a step or job that sets `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` is refused too, since pytest reads arguments from them. A run of the mutant shards SHALL report each mutant's time and name the slowest in its output, so the time the longest jobs spend is seen where CI keeps it.
+
+#### Scenario: A pytest step passes only the arguments the allow-list names
+- **GIVEN** a pytest step that adds `-o addopts=--collect-only`, `--override-ini=addopts=-x`, `-kgraph`, an unknown long option or `-p myplugin`, and the workflow's own pytest steps (`-rs --durations=30`)
+- **WHEN** the CI check reads the workflow
+- **THEN** each of the first is refused, naming the argument and the allowed forms, and the workflow's own steps pass
+
+#### Scenario: The mutant run reports each mutant's time and names the slowest
+- **GIVEN** a test run that ran mutants (`tests/test_mutants.py::test_mutant_is_caught`) and other tests
+- **WHEN** the run ends
+- **THEN** its output names the slowest mutant first, with the number of mutants and their total time, then each mutant's time, slowest first, from pytest's own durations, set-up, call and tear-down together, with its call alone beside it; a run with no mutant prints none of it
+
+### Requirement: A mutant counts as caught only when it proves something
+A mutant in `tests/mutants.toml` SHALL count as caught only when its target test passes unchanged in the harness's copy, the mutated file still loads, and the target then fails by an assertion (or `pytest.fail`, or an exception its `expect` names), in a pytest session that ended normally (exit status 0 or 1, with the session-end status the probe recorded equal to the process's): a crash, a kill or a session that never finished counts for nothing, the unchanged run's included. Stated limit, by the owner's decision: the probe sees how the parent test failed, not why a child process it started exited, so a target that asserts on a child's exit code counts the child's failure whatever its cause.
+
+#### Scenario: A session that did not end normally counts for nothing
+- **GIVEN** a mutant whose target's run ends by the process exiting before pytest's session ends, with exit status 0 or 1
+- **WHEN** the harness judges it
+- **THEN** it is not counted as caught, and the reason says the run didn't end normally
+
+### Requirement: A push is of a commit whose whole shards passed
+The run before a push SHALL be `scripts/prepush.py run`, which runs every shard (`tests/shards.py`) from a depth-1 clone of the commit to be pushed (as CI checks out) and records the result against that commit id; it is green only when every shard exits 0 and their passed counts add up to the suite collected in that clone. The pre-push hook that `scripts/prepush.py install` writes, opt-in and installed by nothing else, SHALL refuse a push of a commit with no green record, naming the command that makes one. A hook can be skipped (`--no-verify`, a clone without it) and its record is a local file: CI on both systems remains the check that counts.
+
+#### Scenario: A commit that fails only in its whole shard is refused at push
+- **GIVEN** a commit with a test that passes alone and fails in its whole shard, and the hook installed
+- **WHEN** the run before a push records it and the commit is pushed
+- **THEN** the record is not green and names the shard, and the push is refused with the command that makes a record; once a fixed commit's record is green, its push goes through
+
 ### Requirement: The PR body check holds the merge line
-The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
+The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA, and SHALL read each whole, never by a prefix or a substring: a verdict SHALL be PASS, FAIL or none alone, a vendor line SHALL name exactly one known vendor, the head SHALL be the full SHA alone, the status line SHALL be the not-isolated one whole, a run SHALL count as CI's only at the workflow's own path, and a test job only by its whole name. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
+
+#### Scenario: A verdict, vendor, head or status counts only when exact
+- **GIVEN** a Review section whose verdict reads "PASSING REVIEW, NOT APPROVED" or "PASS?", a vendor line naming no known vendor or two, a head SHA inside a sentence, or a status line with words after it
+- **WHEN** the PR-body check reads it
+- **THEN** each is refused with the form it must take, and the same section written exactly passes
 
 #### Scenario: Ready to merge while the test gate is not isolated
 - **GIVEN** a body saying "Ready to merge: yes" beside a green run and a PASS, or "Ready to merge: no" without the reason, or no status line

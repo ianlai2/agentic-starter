@@ -153,6 +153,7 @@ def write_runs(
                         mean_improvement=run.mean_improvement,
                         min_improvement=0.15,
                         verdict="pass",
+                        label="exploratory",  # the toy's seeds are all used
                     )
     finally:
         records.close()  # type: ignore[no-untyped-call]

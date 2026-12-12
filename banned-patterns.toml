@@ -1,0 +1,75 @@
+# The code patterns this template bans, each with the test that bans it and where it was
+# first corrected. Read it before writing code here; a gardening pass (AGENTS.md, "Gardener")
+# adds an entry when a correction becomes a check that bans a pattern. Governance fails on
+# an entry whose test doesn't exist (`scripts/governance.py`, `check_banned`).
+# `classes` are correction classes from `scripts/correction-classes.txt`.
+
+[[banned]]
+id = "test-waits-for-time"
+pattern = "a test that sleeps or reads the clock outside tests/waits.py, instead of waiting for a named state"
+enforced_by = "tests/test_tooling.py::test_tests_never_sleep_or_read_the_clock"
+first_seen = "three graph tests that waited a fixed asyncio sleep (openspec/changes/archive/2026-12-09-experiment-graph/notes.md, Corrections)"
+classes = ["nondeterminism"]
+
+[[banned]]
+id = "wait-counted-as-a-catch"
+pattern = "a wait whose polls run out raising AssertionError, which the mutant harness counts as a catch"
+enforced_by = "tests/test_mutants.py::test_the_waits_exception_is_no_assertion_and_no_expect_may_name_it"
+first_seen = "an audit of the template, item 1 (openspec/changes/wait-runs-out/notes.md)"
+classes = ["masked-failure"]
+
+[[banned]]
+id = "bash-by-bare-name"
+pattern = "a test that starts bash by its bare name, which on Windows can start WSL's bash"
+enforced_by = "tests/test_tooling.py::test_tests_start_bash_by_its_full_path"
+first_seen = "bash started by bare name (openspec/changes/archive/2026-12-09-graph-foundation/notes.md, Corrections)"
+classes = ["platform"]
+
+[[banned]]
+id = "locale-decoded-child-output"
+pattern = "product code decoding a child process's output with the locale's codepage instead of a named encoding"
+enforced_by = "tests/test_tooling.py::test_product_code_names_the_encoding_of_child_output"
+first_seen = "child output decoded as cp1252 on Windows (openspec/changes/archive/2026-12-09-experiment-graph/notes.md, Corrections)"
+classes = ["platform"]
+
+[[banned]]
+id = "branch-named-head"
+pattern = "a test that names a git branch HEAD, FETCH_HEAD, ORIG_HEAD, MERGE_HEAD or CHERRY_PICK_HEAD in any case"
+enforced_by = "tests/test_tooling.py::test_tests_never_name_a_branch_head"
+first_seen = "CI run 48993811380 at 52f441a, Windows (openspec/changes/seed-record/notes.md, Corrections)"
+classes = ["platform"]
+
+[[banned]]
+id = "dotgit-written-in-place"
+pattern = "a test that writes over a .git file in place instead of deleting it first"
+enforced_by = "tests/test_tooling.py::test_tests_never_write_over_a_dotgit_in_place"
+first_seen = "a hidden .git written over on Windows (openspec/changes/archive/2026-12-09-experiment-graph/notes.md, Corrections)"
+classes = ["platform"]
+
+[[banned]]
+id = "conflict-markers"
+pattern = "a commit that carries merge-conflict markers"
+enforced_by = "tests/test_tooling.py::test_no_conflict_markers_are_committed"
+first_seen = "a commit made while a rebase was stopped on a conflict (openspec/changes/archive/2026-12-09-graph-self-tuning/notes.md, Corrections)"
+classes = ["wrong-command"]
+
+[[banned]]
+id = "vacuous-test"
+pattern = "a test that can pass by checking nothing: it returns before any check, asserts only in a loop that may not run, or asserts an empty list built from a name"
+enforced_by = "tests/test_tooling.py::test_no_test_can_pass_by_checking_nothing"
+first_seen = "9 tests found by the rule as first run (openspec/changes/archive/2026-12-09-experiment-graph/notes.md, Proofs that checks fail)"
+classes = ["masked-failure"]
+
+[[banned]]
+id = "short-hex-absence"
+pattern = "a test that asserts a string of fewer than 40 hex digits is absent, which a commit id in the text can hold"
+enforced_by = "tests/test_tooling.py::test_no_test_asserts_a_short_hex_string_is_absent"
+first_seen = "CI run 48906545755 at bbf9dc2 (openspec/changes/prereg-hypothesis-baseline/notes.md, Corrections)"
+classes = ["nondeterminism"]
+
+[[banned]]
+id = "llm-sdk-import"
+pattern = "an import of an LLM SDK, or a dependency on one, anywhere the repository tracks"
+enforced_by = "tests/test_tooling.py::test_the_template_imports_no_llm_sdk"
+first_seen = "an audit of the template, item 3 (openspec/changes/no-llm-sdk/notes.md)"
+classes = ["missing-test"]

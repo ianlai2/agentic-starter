@@ -10,7 +10,10 @@
 preregistration = ["openspec/changes/<change-id>/experiment.md"]
 smoke = "python train.py --smoke"
 eval = "python train.py --seed {seed} --out {out}"
-# Optional: same seeds, paired with eval for the verifier's comparison.
+# Optional: same seeds, paired with eval for the verifier's comparison. This single
+# baseline is named "default"; to register several, use one table each instead,
+# [verify.baselines.<name>] with command = "...", and `drive --baseline <name>`
+# (a pre-registration names its baseline: baseline = "<name>").
 baseline = "python train.py --baseline --seed {seed} --out {out}"
 seeds = [0, 1, 2, 3, 4]
 launch_timeout = 120     # seconds for the smoke run

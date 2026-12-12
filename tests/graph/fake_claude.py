@@ -35,6 +35,7 @@ def act(
 
 
 FROM_BRIEF = "FROM_BRIEF"
+STAND_IN_HYPOTHESIS = "the candidate's change lifts accuracy over the baseline by the bar"
 REWORKED = "- `rework` ("  # the board's index lists the gate's rework marker once it is set
 
 
@@ -42,7 +43,8 @@ def proposal(prompt: str, planned: str | list[str]) -> str:
     """The pre-registration to write: the plan's first, then its next on each later draft
     (a gate's refusal is retried; agentgraph's retry prompt carries only the latest one, so
     the drafts are counted in a file beside the plan). `FROM_BRIEF` copies the
-    pre-registration the gate's brief in the prompt offers, as a model told to would."""
+    pre-registration the gate's brief in the prompt offers and adds its own hypothesis line
+    first, as the brief tells a model to (steering's item 5d)."""
     texts = [planned] if isinstance(planned, str) else planned
     drafts = PLAN.with_suffix(".drafts")
     n = int(drafts.read_text(encoding="utf-8")) if drafts.exists() else 0
@@ -53,7 +55,7 @@ def proposal(prompt: str, planned: str | list[str]) -> str:
     block = re.search(r"```toml\n(.*?)```", prompt, re.S)
     if block is None:
         raise SystemExit("the prompt carries no pre-registration from the gate's brief")
-    return block.group(1)
+    return f'hypothesis = "{STAND_IN_HYPOTHESIS}"\n' + block.group(1)
 
 
 def reply(prompt: str, plan: dict[str, Any]) -> dict[str, Any]:

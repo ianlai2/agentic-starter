@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,110 @@ def test_table_tests_exist(tmp_path: Path) -> None:
     assert "Rule C" in problems[0] and "test_missing" in problems[0]
 
 
+GHOSTS = (
+    "import sys\n\n"
+    'GHOST = """\ndef test_in_a_string():\n    pass\n"""\n\n\n'
+    "def helper() -> None:\n    def test_nested() -> None:\n        pass\n\n\n"
+    "class Helpers:\n    def test_in_a_class_pytest_skips(self) -> None:\n        pass\n\n\n"
+    "class TestCase:\n    def test_method(self) -> None:\n        pass\n\n\n"
+    "def test_real() -> None:\n    pass\n\n\n"
+    'if sys.platform != "no-such-system":\n\n'
+    "    def test_on_every_system() -> None:\n        pass\n\n\n"
+    "if False:\n\n    def test_under_if_false() -> None:\n        pass\n\n\n"
+    "def test_deleted_at_import() -> None:\n    pass\n\n\ndel test_deleted_at_import\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("test_id", "found"),
+    [
+        ("tests/test_x.py::test_real", True),
+        ("tests/test_x.py::TestCase::test_method", True),
+        ("tests/test_x.py::test_on_every_system", True),
+        ("tests/test_x.py::test_under_if_false", False),
+        ("tests/test_x.py::test_deleted_at_import", False),
+        ("tests/test_off.py::test_switched_off", False),
+        ("tests/test_x.py::test_in_a_string", False),
+        ("tests/test_x.py::test_nested", False),
+        ("tests/test_x.py::test_in_a_class_pytest_skips", False),
+        ("tests/test_x.py::Helpers::test_in_a_class_pytest_skips", False),
+        ("tests/helpers.py::test_in_a_file_pytest_skips", False),
+    ],
+    ids=["a-test", "a-method", "under-an-if", "under-if-false", "deleted-at-import",
+         "dunder-test-false", "in-a-string", "nested", "a-class-method-by-its-name",
+         "a-class-pytest-skips", "a-file-pytest-skips"],
+)  # fmt: skip
+@pytest.mark.scenario("A test named only in a string is no test")
+@pytest.mark.scenario("A test pytest never reaches is no test")
+def test_a_named_test_counts_only_when_pytest_would_collect_it(
+    tmp_path: Path, test_id: str, found: bool
+) -> None:
+    """Codex, row 7 of the review of bbf9dc2..995264c: an enforcing test was found by a
+    text search for `def <name>(`, so a file holding the name only in a string satisfied
+    it. A named test must be one pytest collects: a top-level `test*` function, or a
+    `test*` method of a `Test*` class, in a `test_*.py` or `*_test.py` file, read from
+    the parsed definitions. The AGENTS table and the banned entries share this check.
+    Codex, row 1 of the review of 995264c..77fb5b5: a parsed file can't say what pytest
+    runs (a test under `if False:`, deleted at import, or in a module whose `__test__` is
+    false was counted), so the set of tests is pytest's own collection."""
+    root = _repo(tmp_path, GOOD_ROW)
+    (root / "tests" / "test_x.py").write_text(GHOSTS, encoding="utf-8")
+    (root / "tests" / "test_off.py").write_text(
+        "__test__ = False\n\n\ndef test_switched_off() -> None:\n    pass\n", encoding="utf-8"
+    )
+    (root / "tests" / "helpers.py").write_text(
+        "def test_in_a_file_pytest_skips() -> None:\n    pass\n", encoding="utf-8"
+    )
+    assert (g._missing_test(root, test_id) is None) is found, g._missing_test(root, test_id)
+
+
+def test_a_test_one_system_never_collects_is_excused_only_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test defined for some systems only (`ONE_SYSTEM` names the system that never
+    collects it, as Windows never collects the SIGTERM test) is excused on that system
+    alone; everywhere else pytest must collect it, which CI's Linux lint job checks."""
+    root = _repo(tmp_path, GOOD_ROW)
+    (root / "tests" / "test_x.py").write_text(
+        'import sys\n\nif sys.platform == "no-such-system":\n\n'
+        "    def test_elsewhere() -> None:\n        pass\n",
+        encoding="utf-8",
+    )
+    test_id = "tests/test_x.py::test_elsewhere"
+    assert g._missing_test(root, test_id) is not None
+    monkeypatch.setattr(g, "ONE_SYSTEM", {test_id: sys.platform})
+    assert g._missing_test(root, test_id) is None
+    monkeypatch.setattr(g, "ONE_SYSTEM", {test_id: "no-such-system"})
+    assert g._missing_test(root, test_id) is not None
+
+
+def test_each_test_excused_on_one_system_is_collected_on_this_one() -> None:
+    """Every `ONE_SYSTEM` entry names a real test: on a system other than the one that never
+    collects it, pytest collects it."""
+    assert g.ONE_SYSTEM, "no test is excused on one system: the list is out of date"
+    for test_id, system in g.ONE_SYSTEM.items():
+        if sys.platform != system:
+            assert g._missing_test(REPO_ROOT, test_id) is None, test_id
+            assert g.collected(REPO_ROOT).tests[test_id] == (), (
+                f"{test_id} marks a scenario, which on {system} would name no test"
+            )
+
+
+def test_a_scenario_marker_in_a_string_names_no_test(tmp_path: Path) -> None:
+    """Row 7's sweep: a scenario names its test only by a marker on a test pytest
+    collects, never by the marker's text in a string, on a helper, or on a test under
+    `if False:` (row 1 of 995264c..77fb5b5)."""
+    body = (
+        f'TEXT = """\n{MARKED}"""\n\n\n'
+        '@pytest.mark.scenario("Evidence at a later commit")\ndef helper() -> None:\n    pass\n\n\n'
+        "if False:\n\n"
+        '    @pytest.mark.scenario("Evidence at a later commit")\n'
+        "    def test_never_collected() -> None:\n        pass\n"
+    )
+    problems = g.check_scenarios(_spec_repo(tmp_path, body))
+    assert len(problems) == 1 and "Evidence at a later commit" in problems[0], problems
+
+
 def test_table_must_exist(tmp_path: Path) -> None:
     (tmp_path / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
     assert "no rule → enforcement table" in g.check_table(tmp_path)[0]
@@ -98,7 +203,9 @@ def _spec_repo(tmp_path: Path, test_body: str, tasks: str = "- [x] 1.1 done\n") 
     (change / "specs" / "cap" / "spec.md").write_text(SPEC, encoding="utf-8")
     (change / "tasks.md").write_text(tasks, encoding="utf-8")
     (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_y.py").write_text(test_body, encoding="utf-8")
+    (tmp_path / "tests" / "test_y.py").write_text(
+        f"import pytest\n\n\n{test_body}", encoding="utf-8"
+    )
     return tmp_path
 
 
@@ -265,8 +372,9 @@ ITEMS_31_TO_34 = (
     "A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree,"
     " registry, evidence or scoring code; no user credentials in its environment or home; no"
     " network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate"
-    " not isolated)' and the human gate decides. The one exception is agentgraph's own dogfood"
-    " in the cloud container behind `--allow-full`.",
+    " not isolated)' and the human gate decides. Agentgraph's own dogfood in the cloud container"
+    " behind `--allow-full` is no exception: a dogfood gate that is not isolated reports"
+    " 'inconclusive (gate not isolated)' too, never a pass.",
 )
 
 
@@ -374,9 +482,7 @@ def test_a_job_is_green_only_when_every_step_ran_green(steps: object, expected: 
 
 
 def test_ready_to_merge_no_needs_no_run() -> None:
-    assert (
-        g.check_pr_body(_ready("Ready to merge: no (test gate not isolated); codex failed")) == []
-    )
+    assert g.check_pr_body(_ready("Ready to merge: no (test gate not isolated)")) == []
     assert g.ready_claim(_ready("Ready to merge: no")) is None
 
 
@@ -476,7 +582,7 @@ def test_the_required_jobs_are_the_ci_workflow_s_jobs() -> None:
         combos = itertools.product(*matrix.values()) if matrix else [()]
         expected |= {f"{key} ({', '.join(c)})" if c else key for c in combos}
     assert set(g.ci_jobs(REPO_ROOT)) == expected
-    assert "test (windows-latest, mutants-2)" in expected  # the shards, on both systems
+    assert "test (windows-latest, mutants-4)" in expected  # the shards, on both systems
 
 
 @pytest.mark.parametrize(
@@ -583,14 +689,18 @@ def test_ci_checks_the_pr_body_on_every_edit() -> None:
 
 
 @pytest.mark.scenario("A review by the implementer's own vendor is not cross-vendor")
-@pytest.mark.parametrize("reviewer", ["Anthropic", "anthropic (another session)", "Claude"])
+@pytest.mark.parametrize(
+    "reviewer", ["Anthropic", "anthropic (another session)", "Claude", "—", "?"]
+)
 def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
     """Codex round 3, row 6 on PR 1: no implementing vendor was compared, so a reviewer of
-    the same vendor passed unless its line said "same vendor"."""
+    the same vendor passed unless its line said "same vendor". A line that names no vendor
+    at all ("—") is no reviewer from another vendor either: it read as a vendor of its own,
+    the empty one, unequal to the implementer's."""
     review = PASSED.replace("OpenAI (codex)", reviewer)
     body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
     problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
-    assert any("different vendor" in p for p in problems), problems
+    assert any("different vendor" in p or "names no vendor" in p for p in problems), problems
     assert not [
         p
         for p in g.check_pr_body(
@@ -599,6 +709,56 @@ def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
         )
         if "vendor" in p
     ]  # fmt: skip
+
+
+@pytest.mark.scenario("A verdict, vendor, head or status counts only when exact")
+@pytest.mark.parametrize(
+    ("review", "status", "expected"),
+    [
+        (PASSED.replace(": PASS", ": PASSING REVIEW, NOT APPROVED"), "yes", "verdict must be"),
+        (PASSED.replace(": PASS", ": pass?"), "yes", "verdict must be"),
+        (REVIEW.replace(": FAIL", ": PASSING REVIEW, NOT APPROVED"), "no", "verdict must be"),
+        (PASSED.replace("OpenAI (codex)", "Pending"), "yes", "names no known vendor"),
+        (PASSED.replace("OpenAI (codex)", "OpenAI (codex), reviewing Claude's work"), "yes",
+         "names more than one vendor"),
+        (PASSED.replace("`" + "c" * 40 + "`", "not `" + "c" * 40 + "`"), "yes",
+         "reviewed head is not the head"),
+        (REVIEW, "Ready to merge: no (test gate not isolated), but ready in spirit",
+         "needs the status line"),
+    ],
+    ids=["passing-review", "pass-question", "passing-not-ready", "unknown-vendor",
+         "two-vendors", "head-in-a-sentence", "status-with-more"],
+)  # fmt: skip
+def test_a_verdict_vendor_head_or_status_counts_only_when_exact(
+    review: str, status: str, expected: str
+) -> None:
+    """Codex's second round on PR 5, row 5: the verdict was read by its first letters, so
+    "PASSING REVIEW, NOT APPROVED" was a pass. A verdict is one of PASS, FAIL or none,
+    compared whole after trimming; a vendor line names exactly one known vendor; the head
+    is the head's full SHA alone; the status line is the not-isolated one, whole."""
+    if status == "yes":
+        body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+        problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
+    else:
+        line = NOT_READY if status == "no" else status
+        problems = g.check_pr_body(_ready(line, review))
+    assert any(expected in p for p in problems), problems
+    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    assert g.check_pr_body(good, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+
+
+def test_a_run_and_its_test_jobs_count_only_by_their_exact_names() -> None:
+    """The same sweep: a run counts as CI's only at the workflow's own path, and a test
+    job only by its whole name, `test (<system>)` or `test (<system>, <shard>)`."""
+    claim = {"sha": HEAD, "run": 123}
+    path = g.check_ready_run(claim, HEAD, _run_json(path="x/.github/workflows/ci.yml"),
+                             _jobs(), required=[])  # fmt: skip
+    assert any("is not the CI workflow" in p for p in path), path
+    listed: list[dict[str, object]] = _jobs()["jobs"]  # type: ignore[assignment]
+    renamed = {"jobs": [{**j, "name": "a" + str(j["name"])} for j in listed]}
+    jobs = g.check_ready_run(claim, HEAD, _run_json(), renamed, required=[])
+    assert any("no green test job on windows-latest" in p for p in jobs), jobs
+    assert g.check_ready_run(claim, HEAD, _run_json(), _jobs(), required=[]) == []
 
 
 JUDGES = "## Changes to what judges this PR"
@@ -629,6 +789,10 @@ def test_a_change_to_what_judges_the_pr_must_be_named(path: str) -> None:
     assert [p for p in g.check_pr_body(elsewhere, changed=[path]) if path in p], (
         "a mention outside the heading doesn't count"
     )
+    longer = body + f"\n{JUDGES}\n\n- `{path}.old`: a file whose name starts with it.\n"
+    assert [p for p in g.check_pr_body(longer, changed=[path]) if path in p], (
+        "a longer name that contains it doesn't count: the path is named whole, in backticks"
+    )
 
 
 @pytest.mark.scenario("A change to what judges the PR is named in its body")
@@ -646,3 +810,85 @@ def test_ci_passes_the_prs_changed_files_to_the_body_check() -> None:
     assert JUDGES in (REPO_ROOT / ".github" / "pull_request_template.md").read_text(
         encoding="utf-8"
     )
+
+
+def _banned_repo(tmp_path: Path, banned: str) -> Path:
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "banned.toml").write_text(banned, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text("def test_real():\n    assert 1\n")
+    (tmp_path / "experiment_graph").mkdir()
+    (tmp_path / "experiment_graph" / "gates.py").write_text(
+        "class ProposerGate:\n    pass\n\n\ndef judge():\n    pass\n"
+    )
+    return tmp_path
+
+
+def _entry(**over: str) -> str:
+    fields = {
+        "id": "no-hypothesis",
+        "pattern": "a pre-registration with no hypothesis line",
+        "enforced_by": "tests/test_x.py::test_real",
+        "first_seen": "run1",
+    } | over
+    return "[[banned]]\n" + "".join(f'{k} = "{v}"\n' for k, v in fields.items() if v != "-")
+
+
+def test_a_banned_entry_that_names_what_enforces_it_passes(tmp_path: Path) -> None:
+    root = _banned_repo(tmp_path, _entry() + _entry(id="b", enforced_by="gate:ProposerGate"))
+    assert g.check_banned(root) == []
+    assert g.check_banned(tmp_path / "nowhere") == []  # no file: nothing banned yet
+
+
+@pytest.mark.scenario("The template's banned-pattern log names only tests that exist")
+def test_the_templates_banned_pattern_log_names_only_tests_that_exist(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An audit of the template, item 6: the template keeps a log of the code patterns it bans,
+    each naming the test that bans it; governance checks the file when present (a project
+    adopted from the template has none) and the template must have it."""
+    root = _banned_repo(tmp_path, _entry())
+    (root / g.BANNED_PATTERNS).write_text(_entry(enforced_by="tests/test_x.py::test_gone"))
+    problems = g.check_banned(root, g.BANNED_PATTERNS)
+    assert any(g.BANNED_PATTERNS in p and "test_gone" in p for p in problems), problems
+    assert g.main(["governance", str(root)]) == 1
+    assert "test_gone" in capsys.readouterr().err
+    (root / g.BANNED_PATTERNS).write_text("# nothing yet\n")
+    assert any("no [[banned]] entries" in p for p in g.check_banned(root, g.BANNED_PATTERNS))
+    assert (REPO_ROOT / g.BANNED_PATTERNS).is_file(), "the template keeps its banned-pattern log"
+    assert g.check_banned(REPO_ROOT, g.BANNED_PATTERNS) == []
+
+
+@pytest.mark.scenario("A banned entry naming a test that doesn't exist fails the lint")
+def test_a_banned_entry_naming_a_test_that_doesnt_exist_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _banned_repo(tmp_path, _entry(enforced_by="tests/test_x.py::test_gone"))
+    problems = g.check_banned(root)
+    assert any("no-hypothesis" in p and "test_gone" in p for p in problems), problems
+    assert g.main(["governance", str(root)]) == 1
+    said = capsys.readouterr().err  # governance's run names the entry, not only some failure
+    assert "experiments/banned.toml no-hypothesis" in said and "test_gone" in said, said
+
+
+@pytest.mark.parametrize(
+    ("entry", "named"),
+    [
+        (_entry(enforced_by="gate:NoSuchGate"), "NoSuchGate"),
+        (_entry(enforced_by="tests/test_gone.py::test_real"), "test_gone.py"),
+        (_entry(enforced_by="a promise"), "a promise"),
+        (_entry(pattern="-"), "pattern"),
+        (_entry(first_seen="-"), "first_seen"),
+        (_entry(id="-"), "id"),
+        (_entry(pattern="two\\nlines"), "one line"),
+        (_entry() + _entry(), "twice"),
+        (_entry() + 'colour = "red"\n', "colour"),
+        ("[[banned]]\nid = 1\n", "id"),
+        ("[[banned", "can't parse"),
+        ("", "no [[banned]] entries"),
+        ('banned = "x"\n', "no [[banned]] entries"),
+    ],
+)
+def test_each_gap_in_a_banned_entry_is_reported(tmp_path: Path, entry: str, named: str) -> None:
+    problems = g.check_banned(_banned_repo(tmp_path, entry))
+    assert any(named in p for p in problems), problems

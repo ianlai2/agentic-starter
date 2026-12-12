@@ -20,6 +20,7 @@ from experiment_graph.graph import EDGES
 from experiment_graph.registry import Registry
 
 PREREG = (
+    'hypothesis = "the change lifts accuracy"\nbaseline = "default"\n'
     'metric = "accuracy"\nmin_improvement = 0.01\nhigher_is_better = true\n'
     "seeds = [3, 4, 5, 6, 7]\n"
     "[budget]\nmax_calls = 9\n"
@@ -148,6 +149,35 @@ def test_every_entry_added_beside_a_listed_script_is_refused(repo: Path) -> None
     ], found
 
 
+@pytest.mark.scenario("A module that shadows an import of a command run with -m")
+@pytest.mark.parametrize(
+    "command", ["python -m scoring.eval --out {out}", "python -c 'import scoring.eval'"]
+)
+def test_a_root_module_shadows_a_protected_package_run_with_dash_m(
+    repo: Path, command: str
+) -> None:
+    """Codex, PR 3 row 2 (2026-12-11): with only a directory protected, the folders the
+    shadow check watched came from protected `.py` files alone, so none; but `python -m`
+    and `-c` put the working folder (the checkout's root) first on the import path, so a
+    new root `numpy.py` ran in place of numpy. The watched folders now follow Python's
+    rule for each verify command: the root for `-m` and `-c`, a script's own folder."""
+    settings = f'[verify]\nprotected = ["scoring/"]\neval = "{command}"\n'
+    base = commit(repo, {"scoring/eval.py": "import numpy\n", "experiments/verify.toml": settings})
+    assert gates.declared_protected(repo, base) == ("scoring/",)
+    sha = commit(repo, {"numpy.py": "", "notes.csv": "a\n", "src/extra.py": ""})
+    assert gates.shadowing_additions(repo, base, sha, ["scoring/"]) == ["numpy.py"]
+
+
+def test_a_script_run_by_path_watches_its_own_folder(repo: Path) -> None:
+    """`python tools/score.py` puts `tools/`, not the root, first on the import path."""
+    settings = '[verify]\nprotected = ["tools/"]\neval = "python tools/score.py"\n'
+    base = commit(repo, {"tools/score.py": "", "experiments/verify.toml": settings})
+    sha = commit(repo, {"tools2.py": "", "numpy.py": ""})
+    assert gates.shadowing_additions(repo, base, sha, ["tools/"]) == []
+    sha = commit(repo, {"tools/sklearn.py": ""})
+    assert gates.shadowing_additions(repo, base, sha, ["tools/"]) == ["tools/sklearn.py"]
+
+
 def test_a_data_file_turned_into_a_symlink_is_refused(repo: Path) -> None:
     base = commit(repo, {"src/score.py": "", "src/table.csv": "a\n"})
     git(repo, "rm", "-q", "--cached", "src/table.csv")
@@ -171,16 +201,17 @@ def test_a_symlink_where_protected_files_live_is_refused(repo: Path) -> None:
 
 def test_a_protected_path_that_resolves_outside_the_checkout_is_refused(tmp_path: Path) -> None:
     """Batch-5 item 10: the gate resolves each protected path in its checkout. Where the
-    OS can't make a symlink (Windows without the privilege), the tree-mode check above
-    is what refuses it, so this test checks the resolve step only where it applies."""
+    OS can't make a symlink (Windows without the privilege), the tree-mode check above is
+    what refuses it there, but this test fails rather than pass without its negative case
+    (codex, PR 3 row 6: it returned and passed); CI's runners can make symlinks."""
     checkout = tmp_path / "checkout"
     (checkout / "src").mkdir(parents=True)
     (checkout / "src" / "score.py").write_text("")
     assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == []
     try:
         (checkout / "data").symlink_to(tmp_path, target_is_directory=True)
-    except OSError:  # no symlink privilege (Windows): the tree-mode test above covers it
-        return
+    except OSError as e:
+        pytest.fail(f"can't make the symlink this test checks ({e}); run where symlinks work")
     assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == ["data/"]
 
 
@@ -342,10 +373,28 @@ def test_malformed_evidence_fails_the_judge_without_raising(tmp_path: Path, payl
     assert out["judge"] == "fail" and out["judge_output"], out
 
 
-def _evidence_file(root: Path, candidate: float, baseline: float) -> str:
+@pytest.mark.scenario("Finite metrics whose difference overflows")
+def test_finite_metrics_whose_difference_overflows_are_refused_by_name() -> None:
+    """Codex, PR 5 row 4 (the kit's reader, swept to the gate's): 1e308 against -1e308
+    are finite, their difference is not. The gate's reader names the overflow."""
+    seeds = ["3", "4", "5", "6", "7"]
+    candidate = {s: {"accuracy": 1e308 if s == "3" else 0.9} for s in seeds}
+    baseline = {s: {"accuracy": -1e308 if s == "3" else 0.5} for s in seeds}
+    evidence = {
+        "seeds": seeds,
+        "metrics": {"per_seed": candidate},
+        "baseline": {"per_seed": baseline},
+    }
+    with pytest.raises(ValueError, match="difference overflows"):
+        gates.paired_differences(evidence, gates.parse_preregistration(PREREG))
+
+
+FIVE = [3, 4, 5, 6, 7]  # the fewest seeds a sign-flip test can take to p <= 0.05
+
+
+def _evidence_file(root: Path, candidate: float, baseline: float, seeds: list[int] = FIVE) -> str:
     rel = f"experiments/runs/{SHA}/evidence.json"
     (root / rel).parent.mkdir(parents=True, exist_ok=True)
-    seeds = [3, 4, 5, 6, 7]
     (root / rel).write_text(
         json.dumps(
             {
@@ -594,3 +643,132 @@ def test_a_protected_script_importing_an_unprotected_local_module_is_refused(
     )
     base = commit(repo, {"experiments/verify.toml": settings})
     assert "src/helpers/" in gates.declared_protected(repo, base)
+
+
+@pytest.mark.scenario("Too few seeds reach the gate")
+def test_too_few_seeds_make_the_gate_inconclusive_never_a_pass(tmp_path: Path) -> None:
+    """Steering's batch 5, item 5: only non-zero differences count, so 5 seeds with 2 ties
+    can't reach the default alpha 0.05; the judge is inconclusive, and so is the gate,
+    however large the improvement. (Fewer than 5 seeds is refused when parsed.)"""
+    prereg = gates.parse_preregistration(LOSS + "[budget]\nmax_calls = 9\n")
+    assert prereg.alpha == 0.05
+    rel = f"experiments/runs/{SHA}/evidence.json"
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    tied = {"3": 0.6, "4": 0.6}  # candidate == baseline: a difference of 0
+    (tmp_path / rel).write_text(
+        json.dumps(
+            {
+                "code_sha": SHA,
+                "seeds": FIVE,
+                "metrics": {"per_seed": {str(s): {"loss": tied.get(str(s), 0.1)} for s in FIVE}},
+                "baseline": {"per_seed": {str(s): {"loss": 0.6} for s in FIVE}},
+            }
+        )
+    )
+    out = gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
+    assert out["judge"] == "inconclusive", out
+    assert "insufficient seeds" in out["judge_output"], out
+    assert gates.overall(["pass", "pass", out["judge"]]) == "inconclusive"
+    worse = gates.judge(
+        tmp_path, {"code_sha": SHA, "path": _evidence_file(tmp_path, 0.9, 0.5)}, prereg
+    )
+    assert worse["judge"] == "fail", worse
+
+
+@pytest.mark.scenario("Evidence with seeds beyond the approved ones")
+def test_a_job_with_more_seeds_than_approved_is_refused(tmp_path: Path) -> None:
+    """Adding seeds to a run once its differences are known is optional stopping, which a
+    pre-registration is there to rule out. Five approved seeds with two ties can't reach
+    p <= 0.05; evidence that adds seeds 8 and 9, each a large improvement, would. The
+    judge compares only the approved seeds: evidence whose seeds aren't exactly those
+    fails it, and the gate with it. Evidence that lists the approved seeds with rows for
+    8 and 9 beside them is judged on the approved seeds alone (still inconclusive), and
+    the gate's check-evidence step refuses the unlisted rows, so the gate fails there."""
+    from ml_checks import verify
+
+    prereg = gates.parse_preregistration(LOSS + "[budget]\nmax_calls = 9\n")
+    assert list(prereg.seeds) == FIVE
+    tied = {"3": 0.6, "4": 0.6}
+    more = [*FIVE, 8, 9]
+    rows = {str(s): {"loss": tied.get(str(s), 0.1)} for s in more}
+    base = {str(s): {"loss": 0.6} for s in more}
+    rel = f"experiments/runs/{SHA}/evidence.json"
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+
+    def judged(listed: list[int]) -> dict[str, object]:
+        data = {
+            "code_sha": SHA,
+            "seeds": listed,
+            "metrics": {"per_seed": rows},
+            "baseline": {"per_seed": base},
+        }
+        (tmp_path / rel).write_text(json.dumps(data))
+        return gates.judge(tmp_path, {"code_sha": SHA, "path": rel}, prereg)
+
+    out = judged(more)
+    assert out["judge"] == "fail", out
+    assert "aren't the pre-registered [3, 4, 5, 6, 7]" in str(out["judge_output"]), out
+    assert gates.overall(["pass", "pass", "pass", out["judge"]]) == "fail"
+    out = judged(FIVE)
+    assert out["judge"] == "inconclusive", out  # the approved seeds alone, 8 and 9 unread
+    assert "insufficient seeds" in str(out["judge_output"]), out
+    unlisted = verify.validate_evidence(
+        {"seeds": FIVE, "metrics": {"per_seed": rows}, "baseline": {"per_seed": base}}
+    )
+    assert any("['8', '9'] that aren't in seeds" in u for u in unlisted), unlisted
+
+
+@pytest.mark.scenario("A pre-registration with too few seeds for its alpha")
+@pytest.mark.parametrize(
+    ("alpha", "seeds", "ok"),
+    [
+        ("", FIVE, True),  # 2**-5 = 0.031 <= 0.05
+        ("alpha = 0.01\n", FIVE, False),  # 0.031 > 0.01: 7 seeds needed
+        ("alpha = 0.01\n", [*FIVE, 8, 9], True),  # 2**-7 = 0.0078 <= 0.01
+        ("alpha = 0.001\n", [*FIVE, 8, 9], False),  # 10 needed
+    ],
+)
+def test_the_gate_needs_enough_seeds_for_the_preregistered_alpha(
+    alpha: str, seeds: list[int], ok: bool
+) -> None:
+    """The user's seed amendment: at least as many paired seeds as the sign-flip test
+    needs to reach the pre-registered alpha, and never fewer than 5."""
+    text = LOSS.replace(str(FIVE), str(seeds)) + alpha + "[budget]\nmax_calls = 9\n"
+    if ok:
+        assert gates.parse_preregistration(text).seeds == tuple(seeds)
+    else:
+        with pytest.raises(ValueError, match="can't reach alpha"):
+            gates.parse_preregistration(text)
+
+
+@pytest.mark.scenario("A pre-registered alpha the test cannot resolve")
+@pytest.mark.parametrize(("alpha", "n"), [("1e-320", 5), ("1e-6", 20), ("1e-5", 17), ("1e-5", 16)])
+def test_an_alpha_the_test_cannot_resolve_is_refused(alpha: str, n: int) -> None:
+    """Codex rows 1-2 on PR 5: past 16 seeds the kit's test is Monte Carlo (smallest p
+    1/20001), and a tiny alpha must be refused, not overflow."""
+    seeds = list(range(n))
+    text = LOSS.replace(str(FIVE), str(seeds)) + f"alpha = {alpha}\n[budget]\nmax_calls = 9\n"
+    with pytest.raises(ValueError, match=r"cannot resolve|can.t reach alpha"):
+        gates.parse_preregistration(text)
+
+
+def test_the_gate_and_the_kit_agree_on_what_the_test_can_resolve() -> None:
+    from ml_checks import stats
+
+    assert gates.EXACT_UP_TO == stats.EXACT_UP_TO
+    assert gates.PERMUTATION_RESAMPLES == stats.PERMUTATION_RESAMPLES
+
+
+@pytest.mark.parametrize(
+    ("alpha", "ok"),
+    [("alpha = 0.01\n", True), ("alpha = 0\n", False), ("alpha = 1.5\n", False),
+     ('alpha = "0.05"\n', False), ("alpha = true\n", False), ("alpha = nan\n", False)],
+)  # fmt: skip
+def test_alpha_comes_from_the_preregistration(alpha: str, ok: bool) -> None:
+    seven = LOSS.replace(str(FIVE), str([*FIVE, 8, 9]))  # 0.01 needs 7 seeds
+    text = seven + alpha + "[budget]\nmax_calls = 9\n"
+    if ok:
+        assert gates.parse_preregistration(text).alpha == 0.01
+    else:
+        with pytest.raises(ValueError, match="alpha"):
+            gates.parse_preregistration(text)
