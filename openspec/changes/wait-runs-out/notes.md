@@ -1,6 +1,7 @@
 ## Corrections
 
 - [masked-failure] Steering's audit, item 1: `tests/waits.py` raised `AssertionError` when a wait's polls ran out, and the mutant harness counts an assertion raised in `tests/`, so a mutant whose only effect was that a state never arrived counted as caught → the helpers raise `waits.WaitedOut` (an `Exception`, not an `AssertionError`), and `judge` and `expect_problems` refuse it by name; a mutant of each layer.
+- [masked-failure] The kill test as reworked for task 1.3 (`63ff926c`) asserted `all(...)` over the pids it read, which passes on an empty list; `tests/test_tooling.py::test_no_test_can_pass_by_checking_nothing` failed on it ("line 471 passes when `procs` is empty") before any push → the test asserts the two pids, the child's and its grandchild's, first.
 
 ## Proofs that checks fail
 

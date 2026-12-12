@@ -462,6 +462,7 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
     # A grandchild the kill missed answers the probe; one it reached never can. Wait for
     # either end, then assert which (a wait that runs out shows no state).
     procs = [int(pid) for pid in json.loads(pids.read_text())]
+    assert len(procs) == 2, procs  # the child and its grandchild
     (tmp_path / "probe").touch()
     until_sync(
         "every process is gone, or the grandchild answered the probe",
