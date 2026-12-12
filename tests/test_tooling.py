@@ -196,14 +196,15 @@ def unlisted(args: list[str]) -> list[str]:
 # 21.8 on Windows (mutants-2). Then the graph file split between graph-1 and graph-2
 # (graph-shard-split): run 48988809079 (PR 5 at 1e4a109, every test job green on attempt 1)
 # took 19.1 on Windows (mutants-2), the slowest, and 10.9 on Linux (mutants-3); graph-1 11.2
-# and graph-2 12.1 on Windows. The test values are that run's, as for the mutants' split.
+# and graph-2 12.1 on Windows. The test values were that run's, as for the mutants' split;
+# then run 48993811380 (at 52f441a) took 21.4 on Windows (mutants-3, green), longer.
 MARGIN = 2
 MEASURED: dict[str, float | dict[str, float]] = {
     "changes": 0.1,
     "openspec": 0.2,
     "lint": 0.7,
     "graph": 10.7,
-    "test": {"ubuntu-latest": 10.9, "windows-latest": 19.1},
+    "test": {"ubuntu-latest": 10.9, "windows-latest": 21.4},
 }
 
 
@@ -443,8 +444,8 @@ WINDOWS_DROPPED = {
         " .jobs.test.steps[5].if",
     ),
     "continue-on-error": (
-        "    timeout-minutes: 39\n",
-        "    timeout-minutes: 39\n    continue-on-error: true\n",
+        "    timeout-minutes: 43\n",
+        "    timeout-minutes: 43\n    continue-on-error: true\n",
         "no continue-on-error (a failure must fail the run): .jobs.test",
     ),
     "runs-on-ubuntu": (
@@ -512,9 +513,9 @@ SHARDS_BROKEN = {
         "job test: its pytest step sets PYTEST_ADDOPTS",
     ),
     "the-test-limit-under-twice-its-time": (
-        "    timeout-minutes: 39\n",
-        "    timeout-minutes: 38\n",
-        "job test on windows-latest: timeout 38 min is under 2x its measured 19.1 min",
+        "    timeout-minutes: 43\n",
+        "    timeout-minutes: 42\n",
+        "job test on windows-latest: timeout 42 min is under 2x its measured 21.4 min",
     ),
     "the-graph-limit-under-twice-its-time": (
         "    timeout-minutes: 22\n",

@@ -160,9 +160,10 @@ jobs:
     # 48913580586), and 21.8 on Windows (mutants-2, run 48918771110); graph took 21.2 and 18.2
     # on Windows (runs 48918771110, 48923344883), so it is split in two by measured time; after
     # the split the slowest took 19.1 on Windows (mutants-2) and 10.9 on Linux, graph-1 11.2 and
-    # graph-2 12.1 on Windows (run 48988809079). The limit is twice the slowest, rounded up, and
+    # graph-2 12.1 on Windows (run 48988809079); then mutants-3 took 21.4 on Windows (run
+    # 48993811380). The limit is twice the slowest, rounded up, and
     # tests/test_tooling.py fails when a limit is under twice the measured time (MEASURED).
-    timeout-minutes: 39
+    timeout-minutes: 43
     defaults:
       run:
         shell: bash  # Git Bash on Windows, matching how adopt.sh is run there
