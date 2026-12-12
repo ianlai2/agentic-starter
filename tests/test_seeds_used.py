@@ -231,20 +231,21 @@ def test_a_pull_requests_merge_checkout_holds_no_report_the_check_exempts(
     that has neither (CI's lint job at 1e4a109, run 48988809079, failed the eight exempted
     reports so). A report that came with the check from a parent is judged in that parent's
     history, where it came before the check; one the head adds after the check is still
-    held, in the range and at HEAD."""
+    held, in the range and at HEAD. The branch is not named `head`: Windows reads it as
+    `HEAD`."""
     root, base = repo
     report = json.dumps({"case": "control", "clone_sha": "a" * 40, "run_id": "run-1"})
-    _git(root, "checkout", "-q", "-b", "head")
+    _git(root, "checkout", "-q", "-b", "pr")
     _commit(root, {REPORT.replace("control", "early"): report}, "a report from before the rule")
     _commit(root, {"scripts/seeds_used.py": "# the check\n"}, "the check")
     _git(root, "checkout", "-q", "-")
-    _git(root, "merge", "-q", "--no-ff", "-m", "GitHub's merge of the head into the base", "head")
+    _git(root, "merge", "-q", "--no-ff", "-m", "GitHub's merge of the head into the base", "pr")
     assert su.problems(root, base=base) == []
     assert su.problems(root) == []
-    _git(root, "checkout", "-q", "head")
+    _git(root, "checkout", "-q", "pr")
     late = _commit(root, {REPORT: report}, "a run's report after the check, no record")
     _git(root, "checkout", "-q", "-")
-    _git(root, "merge", "-q", "--no-ff", "-m", "the merge again, at the new head", "head")
+    _git(root, "merge", "-q", "--no-ff", "-m", "the merge again, at the new head", "pr")
     found = su.problems(root, base=base)
     assert any(REPORT in p and late[:12] in p for p in found), found
     assert any(REPORT in p and "at HEAD" in p for p in found), found

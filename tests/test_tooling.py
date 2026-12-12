@@ -856,6 +856,56 @@ def test_the_dotgit_rule_catches_the_windows_mistake() -> None:
     assert dotgit_overwrites(fixed) == []
 
 
+GIT_HEAD_NAMES = {"HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD"}
+BRANCH_FLAGS = {"-b", "-B", "-c", "-C", "--orphan", "branch"}
+
+
+def head_named_branches(source: str) -> list[int]:
+    """Lines where a test names a git branch HEAD in any case (`-b head`): on Windows, whose
+    file system ignores case, git reads the branch `head` as `HEAD`, so a checkout or merge of
+    it does nothing and the test checks nothing."""
+    import ast
+    import itertools
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        items: list[ast.expr]
+        if isinstance(node, ast.Call):
+            items = list(node.args)
+        elif isinstance(node, ast.List | ast.Tuple):
+            items = node.elts
+        else:
+            continue
+        words = [i.value if isinstance(i, ast.Constant) else None for i in items]
+        for flag, name in itertools.pairwise(words):
+            if flag in BRANCH_FLAGS and isinstance(name, str) and name.upper() in GIT_HEAD_NAMES:
+                found.append(node.lineno)
+    return sorted(set(found))
+
+
+def test_tests_never_name_a_branch_head() -> None:
+    """[platform] The merge-checkout test named its branch `head` and failed only on Windows
+    (run 48993811380): `checkout head` and `merge head` read `HEAD` there, so its first half
+    passed checking nothing and its second failed."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in head_named_branches(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"a git branch named HEAD in some case at {found}: name it otherwise"
+
+
+def test_the_head_branch_rule_catches_the_windows_mistake() -> None:
+    """The line as it was committed, the same name in a list, and the fix."""
+    flag = '"-b"'  # split, so this file doesn't match its own rule
+    past = f'_git(root, "checkout", "-q", {flag}, "he" "ad")\n'
+    assert head_named_branches(past.replace('"he" "ad"', '"head"')) == [1]
+    assert head_named_branches('run(["git", "switch", "-c", "Head"])\n') == [1]
+    assert head_named_branches(f'_git(root, "checkout", "-q", {flag}, "pr")\n') == []
+
+
 PRODUCT_DIRS = ("kits", "scripts", "experiment_graph")
 
 

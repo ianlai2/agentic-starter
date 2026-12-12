@@ -1578,3 +1578,10 @@ file = "scripts/seeds_used.py"
 find = "    return any(_before(repo, rule, p) or _held(repo, rule, p, path) for p in holding)"
 replace = "    return True"
 test = "tests/test_seeds_used.py::test_a_pull_requests_merge_checkout_holds_no_report_the_check_exempts"
+
+[[mutant]]
+name = "a branch named head in lower case passes the HEAD-name lint (Windows, run 48993811380)"
+file = "tests/test_tooling.py"
+find = "            if flag in BRANCH_FLAGS and isinstance(name, str) and name.upper() in GIT_HEAD_NAMES:"
+replace = "            if flag in BRANCH_FLAGS and isinstance(name, str) and name in GIT_HEAD_NAMES:"
+test = "tests/test_tooling.py::test_the_head_branch_rule_catches_the_windows_mistake"
