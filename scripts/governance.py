@@ -716,6 +716,48 @@ def _judging_problems(body: str, changed: list[str]) -> list[str]:
     ]
 
 
+# A commit a PR body cites as evidence is one its head holds, or the line says it is not
+# (steering's audit, item 5: the live-run evidence named commits a restack had left on no
+# branch). A full id anywhere, or a short one in backticks with a letter and a digit (a run
+# id is all digits); either phrase on the line excuses the ids on it.
+CITED_FULL = re.compile(r"\b[0-9a-f]{40}\b")
+CITED_SHORT = re.compile(r"`([0-9a-f]{7,39})`")
+NOT_THE_HEADS = ("not reachable from the head", "not a commit of this repository")
+
+
+def _git_ok(repo: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode == 0
+
+
+def cited_commit_problems(body: str, repo: Path, head: str) -> list[str]:
+    """Each commit id the body names that is neither a commit reachable from `head` in
+    `repo` nor another object there (a tree), unless its line says it is not reachable
+    from the head or not a commit of this repository. An id the checkout doesn't hold is
+    judged as not reachable: CI never fetches a commit on no branch."""
+    problems = []
+    for line in body.splitlines():
+        if any(words in line for words in NOT_THE_HEADS):
+            continue
+        short = [t for t in CITED_SHORT.findall(line) if re.search(r"[a-f]", t)]
+        for cited in dict.fromkeys(
+            CITED_FULL.findall(line) + [t for t in short if re.search(r"[0-9]", t)]
+        ):
+            if _git_ok(repo, "rev-parse", "--verify", "--quiet", f"{cited}^{{commit}}"):
+                if not _git_ok(repo, "merge-base", "--is-ancestor", cited, head):
+                    problems.append(
+                        f"the body names {cited}, a commit the head {head[:12]} doesn't reach:"
+                        " cite the head's own commit, or say on that line that it is"
+                        f" '{NOT_THE_HEADS[0]}'"
+                    )
+            elif not _git_ok(repo, "cat-file", "-e", cited):
+                problems.append(
+                    f"the body names {cited}, which this checkout doesn't hold (a commit on no"
+                    " branch is never fetched): say on that line that it is"
+                    f" '{NOT_THE_HEADS[0]}' or '{NOT_THE_HEADS[1]}'"
+                )
+    return problems
+
+
 def check_pr_body(
     body: str,
     head: str | None = None,
@@ -803,6 +845,11 @@ def main(argv: list[str]) -> int:
             jobs=json.loads(Path(jobs).read_text(encoding="utf-8")) if jobs else None,
             changed=Path(changed).read_text(encoding="utf-8").split() if changed else None,
         )
+        head = _option(argv, "--head")
+        if head:  # the workflow runs at the root of a full checkout of the PR
+            body_problems += cited_commit_problems(
+                Path(argv[2]).read_text(encoding="utf-8"), Path.cwd(), head
+            )
         for problem in body_problems:
             print(problem, file=sys.stderr)
         return 1 if body_problems else 0

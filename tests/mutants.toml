@@ -1685,3 +1685,17 @@ file = "tests/test_tooling.py"
 find = "            if loads and isinstance(first, ast.Constant) and isinstance(first.value, str):"
 replace = "            if False:"
 test = "tests/test_tooling.py::test_the_llm_sdk_rule_catches_a_planted_import"
+
+[[mutant]]
+name = "the evidence index leaves out the fourth attempt's template commit (steering's audit, item 5)"
+file = "openspec/changes/archive/2026-12-09-experiment-graph/live-run/README.md"
+find = "| `bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a` | template;"
+replace = "| `bd3b93d` | template;"
+test = "tests/test_evidence_commits.py::test_every_commit_the_live_run_evidence_names_is_in_its_index"
+
+[[mutant]]
+name = "the body check takes a commit on no branch as the head's (steering's audit, item 5)"
+file = "scripts/governance.py"
+find = "                if not _git_ok(repo, \"merge-base\", \"--is-ancestor\", cited, head):"
+replace = "                if False:"
+test = "tests/test_evidence_commits.py::test_a_cited_commit_the_head_cant_reach_fails_the_body_check"
