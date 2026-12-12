@@ -13,6 +13,8 @@
 
 - Two mutants in `tests/mutants.toml`, both caught: "every graph test goes to the first graph shard" (`graph-2` is empty, the balance test fails) and "the graph seconds take another file's tests from the log" (the log test fails). `2 passed, 218 deselected in 28.27s`.
 - At the measured seconds, `graph-1` and `graph-2` run 52 tests each, 15 of the 30 timed in each: 435.8 s and 435.0 s of timed calls. The refreshed `tests/mutant_seconds.json` (run 48923344883, Windows; 171 target tests timed, 25 more than before) deals the mutants to 18.4 estimated minutes each.
+- The first run after the split, run 48988809079 (PR 5 at 1e4a109, attempt 1): every test job green on both systems; on Windows graph-1 11.2 min, graph-2 12.1, live 13.5, rest 16.9, mutants-1 17.9, mutants-2 19.1, mutants-3 17.8; on Linux the slowest mutants-3, 10.9. The graph shard, 21.6 before, is no longer the slowest: Windows mutants-2 sets the limit, twice 19.1 rounded up, 39 minutes (from 44). The run's `lint` job failed on the seed check alone (see seed-record's notes), which no test job depends on.
+- The limit lowered before `MEASURED` (2026-12-12): `test_ci_keeps_its_cost_controls` failed with `job test on windows-latest: timeout 39 min is under 2x its measured 21.8 min`; with `MEASURED` re-based on run 48988809079 (`ubuntu-latest` 10.9, `windows-latest` 19.1) the limit tests pass, `18 passed`.
 
 ## Spec gaps not closed
 

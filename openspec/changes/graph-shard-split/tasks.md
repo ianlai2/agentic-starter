@@ -5,5 +5,5 @@
 
 ## 2. Records and the limit
 
-- [ ] 2.1 The agent-governance spec, the AGENTS ci-limit row, `notes.md`; the run before a push; CI on attempt 1 with the Windows times.
-- [ ] 2.2 `MEASURED` and the test job's limit re-based on that run by the rule, in a commit naming it; one report with head, run and the times.
+- [x] 2.1 The agent-governance spec, the AGENTS ci-limit row, `notes.md`; the run before a push; CI on attempt 1 with the Windows times.
+- [x] 2.2 `MEASURED` and the test job's limit re-based on that run by the rule, in a commit naming it; one report with head, run and the times.
