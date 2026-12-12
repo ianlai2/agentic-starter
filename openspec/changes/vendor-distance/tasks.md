@@ -5,4 +5,4 @@
 
 ## 2. Records
 
-- [ ] 2.1 The experiment-graph spec, the AGENTS vendoring row, `notes.md` (the real distance before and after); the run before a push; one report with head and run.
+- [x] 2.1 The experiment-graph spec, the AGENTS vendoring row, `notes.md` (the real distance before and after); the run before a push; one report with head and run.

@@ -10,4 +10,4 @@
 
 ## 3. Records
 
-- [ ] 3.1 The agent-governance spec, the AGENTS PR body row, `notes.md`; PR 5's body passes the new check; the run before a push; one report with head and run.
+- [x] 3.1 The agent-governance spec, the AGENTS PR body row, `notes.md`; PR 5's body passes the new check; the run before a push; one report with head and run.

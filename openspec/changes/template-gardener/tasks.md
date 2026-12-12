@@ -6,4 +6,4 @@
 
 ## 2. Records
 
-- [ ] 2.1 The agent-governance spec, an AGENTS row, `notes.md`; the run before a push; one report with head and run.
+- [x] 2.1 The agent-governance spec, an AGENTS row, `notes.md`; the run before a push; one report with head and run.
