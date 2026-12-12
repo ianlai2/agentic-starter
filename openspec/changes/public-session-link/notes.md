@@ -1,6 +1,7 @@
 ## Corrections
 
 - [docs-drift] A PR body as published carried the address of the coding agent's session page on a line of its own (the repository and its bodies are public), and the public-text check, run on every body by the PR-body workflow, passed it: it looked for home paths, email addresses and whose-machine phrases only → the check fails on a session-page address or a bare session id, and on an operating system's version on a line with the word "machine"; the body was edited to drop the line, and the bodies and comments of PRs 1 to 5 were read for the same (none).
+- [wrong-command] The change to `scripts/public_text.py` was pushed (`ea1d856f`) before PR 5's body named it under "Changes to what judges this PR", so the PR-body run on the push (49033397732) failed, as F53's rule says it must → the body was edited to name it (run 49033434256 green); a change to a judging file gets its body line before the push, not after.
 
 ## Proofs that checks fail
 
