@@ -88,6 +88,9 @@ SOURCES = {
     "registry._key: read_bytes": "the ledger key, refused inside any git work tree",
     "registry._read_signed: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
     " against the key",
+    "registry._table_findings: sqlite3.connect": "the findings table, read-only: with a key each"
+    " row is checked against its signed row and named by position when it differs or is"
+    " corrupt, never shown",
     "routing._run_exists: sqlite3.connect": "the orchestrator's store, read-only, existence"
     " only: a forged run can only add an unfinished plan, which counts as a failure",
     "routing.load_config: read_text": "routing.toml in the launcher's checkout; a handoff"

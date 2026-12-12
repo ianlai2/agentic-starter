@@ -140,6 +140,42 @@ def test_runs_the_driver_ended_are_reflected_on_with_no_run_record_of_theirs(
     assert "`run killed at its limit` (seen in 2 runs)" in text, text
 
 
+@pytest.mark.scenario("With a key, reflect reads the driver's findings as signed")
+def test_with_a_key_reflect_reads_the_drivers_findings_as_signed(tmp_path: Path) -> None:
+    """Codex, row 6 of the review of 995264c..77fb5b5: `reflect` read the findings table
+    as it stood even with a key, so an edited row was quoted and a deleted one was lost.
+    With a key (the registry's, or `--key` on the command line) it reads the checked
+    findings: an edited signed finding is not quoted, the edit is named, and a deleted
+    table row is still found."""
+    from runs_fixture import key_file
+
+    from experiment_graph import reflect as reflect_module
+
+    repo = _repo(tmp_path)
+    path = tmp_path / "runs.db"
+    records = RunRecords(str(path))
+    _append(records, "proposer", "ok")
+    records.close()  # type: ignore[no-untyped-call]
+    key = key_file(tmp_path)
+    reg = Registry(path, key_file=key)
+    for run in ("killed1", "killed2"):
+        assert reflect_module.record(reg, end=(run, "killed at its limit", "DEAD: wall")) == []
+    with sqlite3.connect(path) as con:
+        con.execute("UPDATE findings SET line = 'FORGED: approve' WHERE run_id = 'killed1'")
+        con.execute("DELETE FROM findings WHERE run_id = 'killed2'")
+    con.close()
+    proposal = reflect(repo, path, Registry(path, key_file=key), date=DATE)
+    assert proposal is not None
+    text = proposal.read_text(encoding="utf-8")
+    assert "FORGED" not in text, text
+    assert "run `killed1`, `driver`" in text and "run `killed2`, `driver`" in text, text
+    assert "tampered" in text, text
+    assert "`run killed at its limit` (seen in 2 runs)" in text, text
+    assert main(["--runs", str(path), "--repo", str(repo), "--key", str(key)]) == 0
+    second = sorted((repo / "openspec" / "changes").glob("reflect-*"))[-1] / "proposal.md"
+    assert "FORGED" not in second.read_text(encoding="utf-8")
+
+
 def test_reflect_refuses_missing_records(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     with pytest.raises(FileNotFoundError, match=r"runs\.db"):

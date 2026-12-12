@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
-import json
 import re
 import sqlite3
 import sys
@@ -23,7 +22,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .registry import LedgerError, Registry, UnrecordedSign
+from .registry import LedgerError, Registry, UnrecordedSign, checked_findings, read_key
 
 _SHOW = 20
 
@@ -334,9 +333,11 @@ FIX_ORDER = (
 )
 
 
-def _runs_by_class(runs_db: Path) -> dict[str, list[str]]:
+def _runs_by_class(runs_db: Path, key: bytes | None) -> dict[str, list[str]]:
     """Each finding class and the runs it was seen in, in the order first seen, from the
-    run records and the registry's findings table (the driver's ends), read-only."""
+    run records and the registry's findings (the driver's ends), read-only; with a key the
+    checked findings, so a deleted or planted table row moves no count (codex, row 6's
+    sweep, 995264c..77fb5b5)."""
     runs: dict[str, list[str]] = {}
 
     def add(run: str, found: list[str]) -> None:
@@ -349,16 +350,9 @@ def _runs_by_class(runs_db: Path) -> dict[str, list[str]]:
             str(r["run_id"]),
             classes(r["agent"], r["outcome"], r["detail"], r["gate_result"], r["verdict"]),
         )
-    with contextlib.closing(_connect(runs_db)) as db:
-        q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='findings'"
-        if db.execute(q).fetchone() is not None:
-            for row in db.execute("SELECT run_id, classes FROM findings ORDER BY rowid"):
-                try:
-                    found = json.loads(row["classes"])
-                except ValueError:
-                    continue
-                if isinstance(found, list):
-                    add(str(row["run_id"]), [str(c) for c in found])
+    for row in checked_findings(runs_db, key)[0]:
+        if isinstance(row["classes"], list):
+            add(str(row["run_id"]), [str(c) for c in row["classes"]])
     return runs
 
 
@@ -459,25 +453,20 @@ def _recorded_passes(runs_db: Path) -> int:
         return int(db.execute("SELECT COUNT(*) FROM experiments").fetchone()[0])
 
 
-def _driver_findings(runs_db: Path) -> list[Finding]:
-    """The findings table's rows no run record holds (the driver's ends), read-only and in
-    the order recorded: a run the driver killed before any run record of its own is a
-    finding too (codex, row 5 of the review of bbf9dc2..995264c)."""
-    with contextlib.closing(_connect(runs_db)) as db:
-        q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='findings'"
-        if db.execute(q).fetchone() is None:
-            return []
-        rows = db.execute(
-            "SELECT source, run_id, agent, classes, line FROM findings ORDER BY rowid"
-        ).fetchall()
+def _driver_findings(runs_db: Path, key: bytes | None) -> list[Finding]:
+    """The findings no run record holds (the driver's ends), in the order recorded: a run
+    the driver killed before any run record of its own is a finding too (codex, row 5 of the
+    review of bbf9dc2..995264c). With a key they are the checked findings (codex, row 6 of
+    the review of 995264c..77fb5b5): the signed rows, so an edited table row is never quoted
+    and a deleted one is still found; what was wrong with the table is a finding of its
+    own, named by position. With none, the table's readable rows, read-only."""
+    _connect(runs_db).close()  # a registry that isn't there is refused, as for the records
+    rows, problems = checked_findings(runs_db, key)
     out = []
     for r in rows:
-        if str(r["source"]).startswith("record:"):
+        if r["source"].startswith("record:"):
             continue  # a run record's finding: `findings` reads that record itself
-        try:
-            named = json.loads(r["classes"])
-        except ValueError:
-            named = []
+        named = r["classes"]
         kinds = ", ".join(str(c) for c in named) if isinstance(named, list) else ""
         out.append(
             Finding(
@@ -486,21 +475,31 @@ def _driver_findings(runs_db: Path) -> list[Finding]:
                 f"{quoted(kinds or 'unclassified', 120)}: {quoted(r['line'])}",
             )
         )
+    out += [
+        Finding(quoted("findings table", 60), quoted("registry", 40), quoted(p)) for p in problems
+    ]
     return out
 
 
 def reflect(
-    repo: Path, runs_db: Path, registry: Registry | None, *, date: str | None = None
+    repo: Path,
+    runs_db: Path,
+    registry: Registry | None,
+    *,
+    date: str | None = None,
+    key: bytes | None = None,
 ) -> Path | None:
     """Write the proposal and return its path, or None when there is nothing to reflect on:
-    no problem in the run records and none in the findings table, read first."""
-    driver = _driver_findings(runs_db)
+    no problem in the run records and none in the findings, read first (with the
+    registry's key, or `key`, the checked findings)."""
+    key = key if registry is None else registry.key
+    driver = _driver_findings(runs_db, key)
     found = findings(runs_db) + driver
     if not found:
         return None
     date = date or datetime.date.today().isoformat()
     passes = len(registry.rows()) if registry is not None else _recorded_passes(runs_db)
-    runs = _runs_by_class(runs_db)
+    runs = _runs_by_class(runs_db, key)
     return new_change(repo, "reflect", date, _proposal(found, passes, date, runs))
 
 
@@ -508,10 +507,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m experiment_graph.reflect", description=__doc__)
     parser.add_argument("--runs", required=True, type=Path, help="the graph's runs.db")
     parser.add_argument("--repo", default=Path("."), type=Path)
+    parser.add_argument(
+        "--key", type=Path, help="the ledger's key file: the findings are then read as signed"
+    )
     args = parser.parse_args(argv)
     try:
-        path = reflect(args.repo, args.runs, None)  # passes are counted read-only
-    except FileNotFoundError as err:
+        key = read_key(args.key) if args.key is not None else None
+        path = reflect(args.repo, args.runs, None, key=key)  # passes are counted read-only
+    except (FileNotFoundError, LedgerError) as err:
         print(f"✗ {err}", file=sys.stderr)
         return 1
     print(f"✓ proposed {path}" if path else "nothing to reflect on: no refusals or failed gates")

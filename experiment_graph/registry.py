@@ -133,6 +133,11 @@ def _key(key_file: Path) -> bytes:
     return key
 
 
+def read_key(key_file: Path) -> bytes:
+    """The ledger key's bytes, refused inside a git work tree, missing or too short."""
+    return _key(key_file)
+
+
 def _mac(key: bytes, prev: str, run_id: str, event: str, detail: str, ts: float) -> str:
     msg = json.dumps([prev, run_id, event, detail, ts], separators=(",", ":"))
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -201,6 +206,95 @@ def _read_signed(runs_db: Path, key: bytes) -> list[Signed]:
         out.append(Signed(str(run_id), str(event), parsed, float(ts)))
         prev = str(mac)
     return out
+
+
+def _table_findings(runs_db: Path) -> tuple[list[tuple[int, dict[str, Any]]], list[str]]:
+    """The findings table's rows, read-only and in the order recorded, each with its
+    position (rowid), and a line for each row that can't be read, named by its position."""
+    if not runs_db.is_file():
+        return [], []
+    try:
+        db = sqlite3.connect(f"file:{runs_db.as_posix()}?mode=ro", uri=True)
+        try:
+            q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='findings'"
+            if db.execute(q).fetchone() is None:
+                return [], []
+            rows = db.execute(
+                "SELECT rowid, source, run_id, agent, classes, line, ts FROM findings"
+                " ORDER BY rowid"
+            ).fetchall()
+        finally:
+            db.close()
+    except sqlite3.DatabaseError as err:
+        raise LedgerError(f"{runs_db} can't be read as a database: {err}") from err
+    good: list[tuple[int, dict[str, Any]]] = []
+    bad: list[str] = []
+    for rowid, source, run_id, agent, classes, line, ts in rows:
+        try:
+            named = json.loads(classes)
+            if not isinstance(named, list) or None in (source, run_id, agent, line):
+                raise ValueError("not a finding's shape")
+            good.append(
+                (
+                    int(rowid),
+                    {
+                        "source": str(source),
+                        "run_id": str(run_id),
+                        "agent": str(agent),
+                        "classes": named,
+                        "line": str(line),
+                        "ts": _finite_float(str(ts)),
+                    },
+                )
+            )
+        except (TypeError, ValueError):
+            bad.append(f"findings table row {rowid} can't be read: corrupt, not shown")
+    return good, bad
+
+
+def checked_findings(runs_db: Path, key: bytes | None) -> tuple[list[dict[str, Any]], list[str]]:
+    """Every recorded finding, oldest first, and what was wrong with the table, read-only.
+
+    With a key the signed rows are the findings, read first and in the order signed,
+    whichever store still holds them: deleting the table's rows hides nothing and moves
+    nothing. A table row that differs from its signed row, or that has none, is tampered,
+    and a row that can't be read is corrupt: each is named in the second list by its
+    position in the table (and, for one that differs, by what its signed row says), never
+    by text only the table holds (codex, row 5 of the review of 995264c..77fb5b5), and its
+    text is never returned. One bad row costs only itself (row 7). A ledger that fails its
+    check raises LedgerError. With no key, the table's readable rows, in the order recorded
+    (insertion order, not the clock, which can tie)."""
+    signed: dict[str, dict[str, Any]] = {}
+    if key is not None:
+        for e in _read_signed(runs_db, key):
+            if e.event != "finding" or not e.run_id.startswith(FINDING):
+                continue
+            source = str(e.detail.get("source"))
+            signed.setdefault(
+                source,
+                {
+                    "source": source,
+                    "run_id": e.run_id.removeprefix(FINDING),
+                    "agent": str(e.detail.get("agent")),
+                    "classes": e.detail.get("classes") or [],
+                    "line": str(e.detail.get("line")),
+                    "ts": e.ts,
+                },
+            )
+    table, problems = _table_findings(runs_db)
+    if key is None:
+        return [row for _, row in table], problems
+    for rowid, row in table:
+        mine = signed.get(row["source"])
+        if mine is None:
+            problems.append(f"findings table row {rowid} has no signed row: tampered, not shown")
+        elif any(row[k] != mine[k] for k in ("run_id", "agent", "classes", "line")):
+            problems.append(
+                f"findings table row {rowid} (finding {mine['source']} of run"
+                f" {mine['run_id']}, as signed) differs from its signed row: tampered; the"
+                " signed row is shown"
+            )
+    return list(signed.values()), problems
 
 
 class Registry:
@@ -494,58 +588,14 @@ class Registry:
         """The findings `checked_findings` shows."""
         return self.checked_findings()[0]
 
-    def checked_findings(self) -> tuple[list[dict[str, Any]], list[str]]:
-        """Every recorded finding, oldest first, and what was wrong with the table.
+    @property
+    def key(self) -> bytes | None:
+        """The ledger key's bytes, or None for a registry opened without one."""
+        return self._key
 
-        With a key the signed rows are the findings, in the order signed, whichever store
-        still holds them: deleting the table's rows hides nothing and moves nothing. A
-        table row that differs from its signed row, or that has none, is tampered: it is
-        named in the second list and its text is never returned. A ledger that fails its
-        check raises LedgerError. With no key, the table's rows, in the order recorded
-        (insertion order, not the clock, which can tie)."""
-        table: dict[str, dict[str, Any]] = {}
-        with self._connect() as db:
-            for r in db.execute("SELECT * FROM findings ORDER BY rowid"):
-                table[str(r["source"])] = {
-                    "source": str(r["source"]),
-                    "run_id": str(r["run_id"]),
-                    "agent": str(r["agent"]),
-                    "classes": json.loads(r["classes"]),
-                    "line": str(r["line"]),
-                    "ts": float(r["ts"]),
-                }
-        if self._key is None:
-            return list(table.values()), []
-        signed: dict[str, dict[str, Any]] = {}
-        for e in _read_signed(self.path, self._key):
-            if e.event != "finding" or not e.run_id.startswith(FINDING):
-                continue
-            source = str(e.detail.get("source"))
-            signed.setdefault(
-                source,
-                {
-                    "source": source,
-                    "run_id": e.run_id.removeprefix(FINDING),
-                    "agent": str(e.detail.get("agent")),
-                    "classes": e.detail.get("classes") or [],
-                    "line": str(e.detail.get("line")),
-                    "ts": e.ts,
-                },
-            )
-        tampered = []
-        for source, row in table.items():
-            mine = signed.get(source)
-            if mine is None:
-                tampered.append(
-                    f"finding {source} of run {row['run_id']} is in the findings table with no"
-                    " signed row: tampered, not shown"
-                )
-            elif any(row[k] != mine[k] for k in ("run_id", "agent", "classes", "line")):
-                tampered.append(
-                    f"finding {source} of run {mine['run_id']}: its table row differs from its"
-                    " signed row: tampered; the signed row is shown"
-                )
-        return list(signed.values()), tampered
+    def checked_findings(self) -> tuple[list[dict[str, Any]], list[str]]:
+        """`checked_findings` on this registry, with its key."""
+        return checked_findings(self.path, self._key)
 
     def take(self, run_id: str, kind: str, limit: float) -> bool:
         """Spend one `kind` if that keeps the run within `limit`; False, spending nothing,

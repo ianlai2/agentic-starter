@@ -12,6 +12,7 @@
 
 - [x] 3.1 Tests first: an entry naming a test or gate that doesn't exist, or missing a field, fails governance; an unparseable file fails; the brief lists the entries read at the base and tags a finding; reflect's proposal marks repeats with the fix order and writes nothing else in the repository. A mutant.
 - [x] 3.2 The lint in `scripts/governance.py`, the empty-and-unparseable meta-test, reflect's proposal.
+- [x] 3.3 Codex's rows 1, 5, 6 and 7 of the review of 995264c..77fb5b5: a named test is one pytest collects; a table row named by position; reflect reads the checked findings with a key; a corrupt row costs only itself. Red first, a mutant each.
 
 ## 4. Records
 
