@@ -1772,8 +1772,22 @@ replace = "        pass\n"
 test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
 
 [[mutant]]
-name = "a child failure the unchanged run had too is held against the mutant (child-probe)"
+name = "a child failure the unchanged run had in its target's row alone is not the mutant's (child-probe)"
 file = "tests/test_mutants.py"
 find = "    before = failures_of(getattr(baseline, \"children\", []))\n"
-replace = "    before: set[tuple[str, str]] = set()\n"
+replace = "    before = failures_of(c for r in baseline if _matches(r[\"nodeid\"], mutant[\"test\"]) for c in r.get(\"children\", []))\n"
+test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
+
+[[mutant]]
+name = "a child failure written after its test's row goes unseen in the mutant's run (child-probe sweep)"
+file = "tests/test_mutants.py"
+find = "mutant.get(\"expect\", ()), before, rows.children)"
+replace = "mutant.get(\"expect\", ()), before, None)"
+test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"
+
+[[mutant]]
+name = "a child failure is compared by its full path, temporary folder and all (child-probe sweep)"
+file = "tests/test_mutants.py"
+find = "    return str(c.get(\"file\")).replace(\"\\\\\", \"/\").rsplit(\"/\", 1)[-1]\n"
+replace = "    return str(c.get(\"file\"))\n"
 test = "tests/test_mutants.py::test_the_probe_sees_how_each_child_the_test_started_ended"

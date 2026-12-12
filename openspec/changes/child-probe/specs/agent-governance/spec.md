@@ -6,4 +6,4 @@ The mutant harness SHALL record, with each target's result, every child process 
 #### Scenario: A child's failure counts as a parent's would
 - **GIVEN** a target that starts children which die by an import error, a value error, an assertion in the tests, exit 1 with no exception, or a value error under an environment of their own
 - **WHEN** the harness judges the target's failure
-- **THEN** each child's exit status is recorded; the import error and the value errors keep the mutant from counting (a value error counts when `expect` names it, or when the unchanged run's child had it too); the assertion in the tests and the plain exit count
+- **THEN** each child's exit status is recorded; the import error and the value errors keep the mutant from counting (a value error counts when `expect` names it, or when the unchanged run's child had it too); the assertion in the tests and the plain exit count; through the harness, a child's failure the unchanged run had too, written after its test's row and from a temporary folder of that run, is not the mutant's, and one it didn't have is, also when written after the row

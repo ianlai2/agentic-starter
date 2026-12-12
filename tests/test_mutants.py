@@ -18,7 +18,9 @@ A mutant counts as caught only when (codex, PRs 3 and 4, 2026-12-11):
   second round, row 2).
 - and no child process the test started died by a loading error, a wait that ran out, or
   an exception that is neither an assertion raised in the tests nor one `expect` names,
-  unless the unchanged run's children died the same way: the probe records each child's
+  unless a child in any test of the unchanged run died the same way (the same exception,
+  raised in a file of the same name), each run's children read from its whole record, also
+  a line written after its test's row: the probe records each child's
   exit status, and `mutant_child/sitecustomize.py` a Python child's uncaught exception, also
   when the test gives the child an environment of its own (codex, second round, row 1, a
   limit until `child-probe`). A child run with `-I` or `-E`, or one that isn't Python, is
@@ -424,7 +426,10 @@ def _probe(copy: Path, tests: list[str], out: Path, timeout: int) -> Probe:
     rows = Probe(r for r in found if "session" not in r)
     rows.reaped = reaped
     found_children = children.read_text(encoding="utf-8").splitlines() if children.exists() else []
+    argv = {c["pid"]: c["argv"] for r in rows for c in r.get("children", []) if c.get("argv")}
     rows.children = [json.loads(x) for x in found_children if x]
+    for c in rows.children:  # a line written after its test's row has no argv of its own
+        c["argv"] = c.get("argv") or argv.get(c.get("pid"), [])
     ends = [r["session"] for r in found if "session" in r]
     if returncode not in NORMAL:
         rows.problem = f"pytest exited {returncode}"
@@ -698,32 +703,55 @@ def test_the_probe_sees_how_each_child_the_test_started_ended(tmp_path: Path) ->
     assert judge(rows, t + "dies_of_a_value_error", before=before) == ""  # not the mutant's
     assert "ImportError" in judge(rows, t + "exits_one", children=rows.children)
     assert "ValueError" in judge(rows, t + "given_its_own_env_dies_of_a_value_error")
-    # Through `caught`: a child failure the unchanged run had too is not held against the
-    # mutant, which is caught by its assertion; any other child failure still is.
-    (tmp_path / "calc.py").write_text("VALUE = 1\n", encoding="utf-8")
+    # Through `caught` (the sweep): a child failure the unchanged run had too is not held
+    # against the mutant, though there its line came after the test's row (it belongs to
+    # no row) and its file sat in a temporary folder numbered afresh in each run; a child
+    # failure the unchanged run didn't have still is, also when its line comes late.
+    (tmp_path / "calc.py").write_text("VALUE = 1\nLATE = True\n", encoding="utf-8")
     (tests / "test_v.py").write_text(NOISY_CHILD, encoding="utf-8")
     v = "tests/test_v.py::test_value"
     baseline = _probe(tmp_path, [v], tmp_path / "baseline.jsonl", timeout=120)
     assert [r["outcome"] for r in baseline] == ["passed"], baseline
-    assert failures_of(baseline.children) == {("ValueError", "<string>")}, baseline.children
-    mutant = {"name": "m", "file": "calc.py", "find": "VALUE = 1", "replace": "VALUE = 2"}
-    assert caught(tmp_path, {**mutant, "test": v}, baseline) == ""
-    noisier = {**mutant, "replace": "VALUE = 2\nraise_in_child = 'TypeError'"}
+    assert [(c["exception"], Path(c["file"]).name) for c in baseline.children] == [
+        ("ValueError", "noise.py")
+    ], baseline.children
+    assert not failures_of(baseline[0]["children"]), "the line came after the test's row"
+    mutant = {"name": "m", "file": "calc.py", "find": "VALUE = 1\nLATE = True"}
+    assert caught(tmp_path, {**mutant, "replace": "VALUE = 2\nLATE = False", "test": v},
+                  baseline) == ""  # fmt: skip
+    noisier = {**mutant, "replace": "VALUE = 2\nLATE = True\nRAISE = 'TypeError'"}
     why = caught(tmp_path, {**noisier, "test": v}, baseline)
-    assert "a child it started" in why and "TypeError" in why, why
+    assert "a child it started" in why and "TypeError" in why and "noise.py" in why, why
 
 
 NOISY_CHILD = """
 import subprocess
 import sys
 
+import pytest
+
 import calc
 
 
-def test_value():
-    # The child dies in the unchanged run too; the test doesn't look at how it ended.
-    kind = getattr(calc, "raise_in_child", "ValueError")
-    subprocess.run([sys.executable, "-c", f"raise {kind}('noise')"])
+@pytest.fixture
+def held():
+    procs = []
+    yield procs
+    for p in procs:  # a held child reads its stdin to the end, then dies: after the call row
+        p.stdin.close()
+        p.wait()
+
+
+def test_value(held, tmp_path):
+    # The child dies in the unchanged run too, from a file in this run's own temporary
+    # folder; the test doesn't look at how it ended.
+    script = tmp_path / "noise.py"
+    kind = getattr(calc, "RAISE", "ValueError")
+    script.write_text(f"import sys\\nsys.stdin.read()\\nraise {kind}('noise')\\n")
+    if calc.LATE:
+        held.append(subprocess.Popen([sys.executable, str(script)], stdin=subprocess.PIPE))
+    else:
+        subprocess.run([sys.executable, str(script)], input=b"")
     assert calc.VALUE == 1
 """
 
