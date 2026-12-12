@@ -159,7 +159,7 @@ def test_a_driver_report_committed_without_its_seed_record_fails(repo: tuple[Pat
 def test_a_report_committed_before_the_check_existed_is_not_held_to_it(
     repo: tuple[Path, str],
 ) -> None:
-    """CI at 1937f092: the PR's range held live runs' reports committed on 11 Dec, before
+    """CI at 1937f092: the PR's range held live runs' reports committed on 10 and 11 Dec, before
     `scripts/seeds_used.py` was in the history, and the check failed each one. A report is
     held to the rule from the earliest commit that added the check: one added before it is
     not, one added after is, and deleting and re-adding the check moves nothing."""
@@ -210,3 +210,54 @@ def test_ci_runs_the_seed_record_check() -> None:
     runs = [s for s in steps if "scripts/seeds_used.py" in str(s.get("run", ""))]
     assert len(runs) == 1 and "--base" in runs[0]["run"] and "if" not in runs[0], runs
     assert "pull_request.base.sha" in str(runs[0].get("env", {})), runs
+
+
+# The driver's reports committed before the check existed, which it doesn't hold to the rule
+# (no `seeds-used.json` beside them), and the seeds each run's job ran: None where the job
+# never ran a seed. Read from each run's own files (its state's `seeds = [...]`, the third
+# attempt's below-threshold `evidence.json`, the judge's "over 5 seeds").
+LIVE = "openspec/changes/archive/2026-12-09-experiment-graph/live-run/"
+EXEMPT: dict[str, list[int] | None] = {
+    LIVE + "2026-12-11-fourth-attempt/below-threshold": [3, 4, 5, 6, 7],
+    LIVE + "2026-12-11-fourth-attempt/control": [3, 4, 5, 6, 7],
+    LIVE + "2026-12-11-third-attempt/below-threshold": [3, 4, 5, 6, 7],
+    LIVE + "2026-12-11-third-attempt/control": [3, 4, 5, 6, 7],
+    LIVE + "2026-12-11-third-attempt/leaky": None,  # verify launch failed
+    LIVE + "2026-12-11/control-attempt1": None,  # verify doctor failed
+    LIVE + "control-attempt1": None,  # never started
+    LIVE + "control-attempt2": None,  # stalled at the implementer
+}
+
+
+def test_the_reports_the_check_exempts_ran_only_seeds_used_seeds_names() -> None:
+    """The check doesn't hold a report committed before it existed to the rule; that is
+    safe only while every seed those runs ran is in the toy's `used_seeds`, the settings
+    their projects were built from. The reports without a record are exactly the eight
+    known ones (a new one fails here as well as in CI's lint job), and their seeds are
+    named."""
+    import tomllib
+
+    from paths import REPO_ROOT
+
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", f"*{su.REPORT}"],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout.split("\0")
+    assert tracked != [""], "git lists no report: the check would compare nothing"
+    found = set()
+    for path in (REPO_ROOT / name for name in tracked if name):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        driver = isinstance(report, dict) and {"case", "clone_sha"} <= report.keys()
+        if driver and not (path.parent / su.NAME).exists():
+            found.add(path.parent.relative_to(REPO_ROOT).as_posix())
+    assert found == set(EXEMPT)
+    settings = tomllib.loads((REPO_ROOT / SETTINGS).read_text(encoding="utf-8"))["verify"]
+    ran = {seed for seeds in EXEMPT.values() for seed in seeds or []}
+    assert ran, "no exempted run ran a seed: the list is out of date"
+    assert ran <= set(settings["used_seeds"]), sorted(ran - set(settings["used_seeds"]))

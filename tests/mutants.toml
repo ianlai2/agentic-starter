@@ -1396,6 +1396,13 @@ replace = "    return True"
 test = "tests/test_seeds_used.py::test_a_report_committed_before_the_check_existed_is_not_held_to_it"
 
 [[mutant]]
+name = "a seed an exempted live run ran is left out of the toy's used_seeds"
+file = "examples/toy-experiment/experiments/verify.toml"
+find = "used_seeds = [0, 1, 2, 3, 4, 5, 6, 7]"
+replace = "used_seeds = [0, 1, 2, 4, 5, 6, 7]"
+test = "tests/test_seeds_used.py::test_the_reports_the_check_exempts_ran_only_seeds_used_seeds_names"
+
+[[mutant]]
 name = "a hypothesis of two lines passes the proposer gate (steering's item 5d)"
 file = "experiment_graph/gates.py"
 find = "    if len(text.splitlines()) != 1 or not text.isprintable():"
