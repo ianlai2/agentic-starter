@@ -54,6 +54,9 @@ BROKEN = frozenset(
     | {"ModuleNotFoundError"}
 )
 BROAD = frozenset({"Exception", "BaseException"})
+# A wait whose polls ran out (`waits.WaitedOut`): never a catch, by name, since a test may
+# import the helper as `waits` or `tests.waits`, two different classes (steering's audit, 1).
+WAITED = waits.WaitedOut.__name__
 CLAIMS = ("never_raises", "without_raising")
 
 
@@ -96,6 +99,8 @@ def judge(rows: Iterable[dict[str, Any]], target: str, expect: Iterable[str] = (
             return f"{how}: an error in set-up or teardown, not the test's check"
         if r.get("exception") in BROKEN:
             return f"{how}: the mutant broke the code's loading, not its behaviour"
+        if r.get("exception") == WAITED:
+            return f"{how}: a wait ran out, which shows no state the test asserts"
         if r.get("exception") in allowed - BROAD:
             continue
         if r.get("pytest_fail") or (
@@ -417,9 +422,9 @@ def expect_problems(mutant: dict[str, Any]) -> list[str]:
     if not isinstance(expect, list) or not expect:
         return [f"{name}: `expect` is a non-empty list of exception type names"]
     found = [
-        f"{name}: `expect` names {e!r}, which is broad or a loading error"
+        f"{name}: `expect` names {e!r}, which is broad, a loading error or a wait running out"
         for e in expect
-        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN
+        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN | {WAITED}
     ]
     test = mutant["test"].split("::")[-1].split("[")[0]
     if not any(claim in test for claim in CLAIMS):
@@ -524,6 +529,45 @@ def test_a_mutant_counts_only_when_its_test_fails_by_an_assertion(tmp_path: Path
     assert "set-up or teardown" in judge(rows, t + "test_setup")
     assert judge(rows, t + "test_passes") == "the test passed with the mistake put back"
     assert judge(rows, t + "test_absent") == "the test didn't run"
+
+
+WAITS_OUT = """
+from waits import until_sync
+
+
+def test_waits_for_what_never_comes():
+    until_sync("a state the code never reaches", lambda: False, polls=1)
+"""
+
+
+@pytest.mark.scenario("A target that fails only because a wait ran out is not counted")
+def test_a_target_that_fails_only_because_a_wait_ran_out_is_not_counted(tmp_path: Path) -> None:
+    """Steering's audit, item 1: `waits` raised `AssertionError` when its polls ran out, so
+    a mutant whose only effect was that a state never arrived counted as caught. A target
+    that fails that way is named, never counted, whatever `expect` says, and so is a row
+    that calls the wait's exception an assertion (each layer holds alone)."""
+    (tmp_path / "tests").mkdir()
+    for name in ("mutant_probe.py", "waits.py"):
+        shutil.copy(ROOT / "tests" / name, tmp_path / "tests" / name)
+    (tmp_path / "tests" / "test_w.py").write_text(WAITS_OUT, encoding="utf-8")
+    rows = _probe(tmp_path, ["tests/test_w.py"], tmp_path / "probe.jsonl", timeout=120)
+    target = "tests/test_w.py::test_waits_for_what_never_comes"
+    assert "a wait ran out" in judge(rows, target)
+    assert "a wait ran out" in judge(rows, target, expect=[waits.WaitedOut.__name__])
+    row = {"nodeid": target, "when": "call", "outcome": "failed", "exception": "WaitedOut"}
+    assert "a wait ran out" in judge([{**row, "assertion": True, "in_tests": True}], target)
+
+
+@pytest.mark.scenario("The wait's exception is no assertion and no expect may name it")
+def test_the_waits_exception_is_no_assertion_and_no_expect_may_name_it() -> None:
+    """Steering's audit, item 1: the wait's own exception is not an `AssertionError`, and a
+    mutant can't name it in `expect` to count a wait that ran out."""
+    assert not issubclass(waits.WaitedOut, AssertionError)
+    with pytest.raises(waits.WaitedOut, match="never happened: a state never reached"):
+        waits.until_sync("a state never reached", lambda: False, polls=1)
+    ok = {"name": "m", "test": "t.py::test_reading_never_raises", "expect": ["IndexError"]}
+    assert expect_problems(ok) == []
+    assert "a wait running out" in " ".join(expect_problems({**ok, "expect": ["WaitedOut"]}))
 
 
 UNCHANGED_FAILS = """

@@ -1650,3 +1650,24 @@ file = "tests/test_tooling.py"
 find = "            if flag in BRANCH_FLAGS and isinstance(name, str) and name.upper() in GIT_HEAD_NAMES:"
 replace = "            if flag in BRANCH_FLAGS and isinstance(name, str) and name in GIT_HEAD_NAMES:"
 test = "tests/test_tooling.py::test_the_head_branch_rule_catches_the_windows_mistake"
+
+[[mutant]]
+name = "a wait that runs out raises an AssertionError (steering's audit, item 1)"
+file = "tests/waits.py"
+find = "class WaitedOut(Exception):"
+replace = "class WaitedOut(AssertionError):"
+test = "tests/test_mutants.py::test_the_waits_exception_is_no_assertion_and_no_expect_may_name_it"
+
+[[mutant]]
+name = "the harness counts a failure whose exception is the wait's when its row says assertion (steering's audit, item 1)"
+file = "tests/test_mutants.py"
+find = "        if r.get(\"exception\") == WAITED:"
+replace = "        if False:"
+test = "tests/test_mutants.py::test_a_target_that_fails_only_because_a_wait_ran_out_is_not_counted"
+
+[[mutant]]
+name = "an expect may name the wait's exception (steering's audit, item 1)"
+file = "tests/test_mutants.py"
+find = "        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN | {WAITED}"
+replace = "        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN"
+test = "tests/test_mutants.py::test_the_waits_exception_is_no_assertion_and_no_expect_may_name_it"
