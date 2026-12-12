@@ -348,10 +348,21 @@ if mode in ("ask", "stalled"):  # "stalled": dead-lettered while a question is o
 keep = []
 
 
+# A grandchild the kill missed answers the test's probe: an end the test can wait for.
+ALIVE = (
+    "import os, sys, threading\\n"
+    "probe, alive = sys.argv[1], sys.argv[2]\\n"
+    "while not os.path.exists(probe):\\n"
+    "    threading.Event().wait(0.01)\\n"
+    "open(alive, 'w').close()\\n"
+    "threading.Event().wait()\\n"
+)
+
+
 def publish():
     \"\"\"Start the grandchild and say which processes the kill must reach.\"\"\"
-    keep.append(subprocess.Popen(
-        [sys.executable, "-c", "import threading; threading.Event().wait()"]))
+    keep.append(subprocess.Popen([sys.executable, "-c", ALIVE,
+                                  os.path.join(state, "probe"), os.path.join(state, "alive")]))
     tmp = os.path.join(state, "pids.tmp")
     with open(tmp, "w") as f:
         json.dump([os.getpid(), keep[0].pid], f)
@@ -445,9 +456,19 @@ def test_the_driver_kills_the_whole_tree_at_its_own_limit(tmp_path: Path, limit:
         request = next(evidence.glob("request-*.md")).read_text()
         assert "d" * 64 in request and SHA in request and "approve dddddddddddd" in request
         assert live_run.read_run(tmp_path).approvals == []  # nothing was entered
-    until_sync("the child wrote its pids", pids.exists)
-    for pid in json.loads(pids.read_text()):
-        until_sync(f"process {pid} is gone", _gone(int(pid)))
+    # The child publishes its pids before it commits anything the driver reacts to, so a
+    # driver that has stopped has seen them published.
+    assert pids.exists(), "the driver stopped the run before the child published its pids"
+    # A grandchild the kill missed answers the probe; one it reached never can. Wait for
+    # either end, then assert which (a wait that runs out shows no state).
+    procs = [int(pid) for pid in json.loads(pids.read_text())]
+    (tmp_path / "probe").touch()
+    until_sync(
+        "every process is gone, or the grandchild answered the probe",
+        lambda: (tmp_path / "alive").exists() or all(_gone(pid)() for pid in procs),
+    )
+    assert not (tmp_path / "alive").exists(), "the grandchild outlived the driver's kill"
+    assert all(_gone(pid)() for pid in procs), procs
     assert live_run.LIMIT_SECONDS == 900 and live_run.LIMIT_CALLS == 12
     assert live_run.REPLY_SECONDS == 20 * 60
 
