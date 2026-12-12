@@ -1671,3 +1671,10 @@ file = "tests/test_mutants.py"
 find = "        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN | {WAITED}"
 replace = "        if not isinstance(e, str) or not e.isidentifier() or e in BROAD | BROKEN"
 test = "tests/test_mutants.py::test_the_waits_exception_is_no_assertion_and_no_expect_may_name_it"
+
+[[mutant]]
+name = "the staleness check measures the pin against upstream's default branch (steering's audit, item 2)"
+file = "scripts/vendor_graph.py"
+find = "    return (f\"origin/{branch}\", branch)"
+replace = "    return (\"origin/HEAD\", \"origin/main\", \"main\")"
+test = "tests/test_vendor_graph.py::test_a_pin_behind_its_own_branch_is_reported_with_the_real_distance"

@@ -124,6 +124,52 @@ def test_the_check_says_how_far_behind_upstream_the_pin_is(template: Path, upstr
     assert behind == f"the pin {sha[:12]} is 3 commits behind main"
 
 
+def _clone_pinned_on_a_moving_branch(template: Path, upstream: Path, moves: int) -> Path:
+    """Upstream with `main` its default branch and the pin on `hardening`, which then moves
+    on `moves` commits; returns a clone made as CI makes its own."""
+    git(upstream, "checkout", "-qb", "hardening")
+    (upstream / "graph" / "h.py").write_text("H = 1\n", encoding="utf-8")
+    commit_all(upstream, "hardening")
+    sha = git(upstream, "rev-parse", "HEAD")
+    vendor_graph.vendor(template, upstream, sha, review(sha), "", "hardening")
+    commit_all(template, "vendor graph")
+    for n in range(moves):
+        git(upstream, "commit", "-q", "--allow-empty", "-m", f"hardening moves {n}")
+    git(upstream, "checkout", "-q", "main")
+    clone = upstream.parent / "clone"
+    git(upstream.parent, "clone", "-q", "--no-checkout", str(upstream), str(clone))
+    return clone
+
+
+@pytest.mark.scenario("A pin behind its own branch is reported with the real distance")
+def test_a_pin_behind_its_own_branch_is_reported_with_the_real_distance(
+    template: Path, upstream: Path
+) -> None:
+    """Steering's audit, item 2: the check measured the pin against upstream's default
+    branch, so it printed 0 while the branch the record names was 52 commits on."""
+    clone = _clone_pinned_on_a_moving_branch(template, upstream, 50)
+    sha = record(template)["commit"]
+    assert isinstance(sha, str)
+    problems, behind = vendor_graph.check(template, clone)
+    assert problems == []
+    assert behind == f"the pin {sha[:12]} is 50 commits behind origin/hardening"
+
+
+@pytest.mark.scenario("A recorded branch the checkout lacks fails the check")
+def test_a_recorded_branch_the_checkout_lacks_fails_the_check(
+    template: Path, upstream: Path
+) -> None:
+    """Steering's audit, item 2: with no branch to measure against, the check says it
+    can't tell, never falls back to the default branch."""
+    clone = _clone_pinned_on_a_moving_branch(template, upstream, 1)
+    rewrite(template, branch="gone")
+    problems, _ = vendor_graph.check(template, clone)
+    assert any("can't tell how far behind" in p and "gone" in p for p in problems), problems
+    rewrite(template, branch="")
+    problems, _ = vendor_graph.check(template, clone)
+    assert any("can't tell how far behind" in p for p in problems), problems
+
+
 def test_a_pin_off_the_named_branch_is_reported_with_the_commits_it_lacks(
     template: Path, upstream: Path
 ) -> None:

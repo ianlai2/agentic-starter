@@ -14,8 +14,12 @@ owner_decision, previous). Commit the result yourself.
 `check` exits 1 when the recorded commit is missing from the upstream checkout, when the
 recorded tree is not upstream's graph/ at that commit or not graph/ as committed here, when
 the verdict field is empty or unusable, or when it can't tell how far behind the pin is;
-it prints how many commits the pin is behind the named branch (default: the checkout's
-origin/HEAD, origin/main or main, the first that exists).
+it prints how many commits the pin is behind the branch the record names (`origin/<branch>`,
+else `<branch>`, in the upstream checkout; `--ref` names another), never the checkout's
+default branch (steering's audit, item 2: the pin is on a branch other than upstream's
+default, and the check printed 0 while that branch was 52 commits on). A record with no
+branch, or a branch the checkout lacks, fails the check. The distance is reported, not
+judged: only a re-vendor, on the owner's decision, could clear it.
 
 Can't check: that the verdict was really posted where the record says (no network), what
 the review said, or whether the owner's decision is genuine: the record carries what the
@@ -41,7 +45,6 @@ RECORD = Path("vendor") / "graph.json"
 REPO = "ianlai2/agentgraph"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"(PASS|FAIL)\b")  # "FAIL (codex round 8)" names the round
-DEFAULT_REFS = ("origin/HEAD", "origin/main", "main")
 
 
 class VendorError(Exception):
@@ -129,8 +132,22 @@ def read_record(root: Path) -> dict[str, object]:
     return data
 
 
-def _behind(upstream: Path, commit: str, ref: str | None) -> tuple[str | None, str]:
-    refs = (ref,) if ref else DEFAULT_REFS
+def _refs(branch: object, ref: str | None) -> tuple[str, ...]:
+    """The names to measure the pin against: `--ref`, else the record's branch as a clone
+    has it, then as a checkout of upstream has it; none when the record names no branch."""
+    if ref:
+        return (ref,)
+    if not isinstance(branch, str) or not branch.strip():
+        return ()
+    return (f"origin/{branch}", branch)
+
+
+def _behind(upstream: Path, commit: str, refs: tuple[str, ...]) -> tuple[str | None, str]:
+    if not refs:
+        return (
+            "can't tell how far behind the pin is: vendor/graph.json names no branch "
+            "(re-vendor with --branch, or name one with --ref)"
+        ), ""
     for name in refs:
         if _out(upstream, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"):
             break
@@ -174,7 +191,7 @@ def check(root: Path, upstream: Path, ref: str | None = None) -> tuple[list[str]
             f"graph/ as committed here ({str(ours)[:12]}) is not the recorded tree "
             f"{str(tree)[:12]}: don't edit graph/ here; fix it upstream and re-vendor"
         )
-    missing, behind = _behind(upstream, commit, ref)
+    missing, behind = _behind(upstream, commit, _refs(record.get("branch"), ref))
     if missing:
         problems.append(missing)
     return problems, behind

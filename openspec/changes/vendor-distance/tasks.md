@@ -1,7 +1,7 @@
 ## 1. The pin measured against its own branch
 
-- [ ] 1.1 Test first (red in `notes.md`): a clone whose default branch is `main`, a record pinned on a branch 50 commits ahead of the pin: the check says 50 behind that branch; a recorded branch the clone lacks fails the check. A mutant that puts the default branch back.
-- [ ] 1.2 `_behind` reads the record's branch: `origin/<branch>`, else `<branch>`; no branch or a missing one is a problem.
+- [x] 1.1 Test first (red in `notes.md`): a clone whose default branch is `main`, a record pinned on a branch 50 commits ahead of the pin: the check says 50 behind that branch; a recorded branch the clone lacks fails the check. A mutant that puts the default branch back.
+- [x] 1.2 `_behind` reads the record's branch: `origin/<branch>`, else `<branch>`; no branch or a missing one is a problem.
 
 ## 2. Records
 
