@@ -258,7 +258,10 @@ def _committed(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
     return repo, head.stdout.strip()
 
 
-SETTINGS = "[verify]\npreregistration = {files}\nseeds = [3, 4, 5, 6, 7]\n"
+SETTINGS = (
+    "[verify]\npreregistration = {files}\nseeds = [3, 4, 5, 6, 7]\n"
+    'baseline = "python b.py --seed {{seed}}"\n'
+)
 
 
 def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
@@ -278,11 +281,15 @@ def test_the_registered_terms_are_read_as_committed(tmp_path: Path) -> None:
         files=(("threshold.toml", terms), ("experiment.md", terms)),
         seeds=(3, 4, 5, 6, 7),
         used_seeds=None,
+        baselines={"default": "python b.py --seed {seed}"},
     )
 
 
 def _prereg(extra: str = "") -> str:
-    return THRESHOLD + "seeds = [3, 4, 5, 6, 7]\n" + extra + "[budget]\nmax_calls = 9\n"
+    statements = 'hypothesis = "C=0.5 lifts accuracy"\nbaseline = "default"\n'
+    return (
+        statements + THRESHOLD + "seeds = [3, 4, 5, 6, 7]\n" + extra + "[budget]\nmax_calls = 9\n"
+    )
 
 
 def _gate_on(tmp_path: Path, used: str | None) -> gates.ProposerGate:

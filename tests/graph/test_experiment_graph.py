@@ -964,7 +964,12 @@ def test_the_gpu_allowance_is_reserved_before_the_job_starts(
     seen: list[float] = []
 
     def verify(
-        self: gates.ExperimentJob, sha: str, ctx: RunContext, deadline: float, by: str
+        self: gates.ExperimentJob,
+        sha: str,
+        ctx: RunContext,
+        deadline: float,
+        by: str,
+        baseline: str,
     ) -> str:
         seen.append(Registry(self.registry.path).spent(ctx.run_id, "gpu_hours"))
         return ""

@@ -70,6 +70,7 @@ SOURCES = {
     "live_run.preflight: process": "the child's --doctor, trusted tree, pre-run; it only refuses",
     "live_child._git: process": "git on the driver's clone, pre-run (dry checkouts), fixed args",
     "live_run._git: process": "git itself on the repo or the driver's clone, fixed arguments",
+    "live_run.seeds_record: git show": "verify.toml at the run's base, from the driver's clone",
     "live_run._ro: sqlite3.connect": "the run's databases, read-only, outside the clone",
     "live_run.prepare: process": "git clone of the commit the caller named",
     "live_run._must: process": "git and the template's adopt.sh at the named commit, pre-run",

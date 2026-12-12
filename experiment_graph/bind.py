@@ -176,9 +176,9 @@ def problems(
             f" registers {sorted(settings.baselines)}",
         ]
     block = evidence.get("baseline")
-    recorded = block.get("per_seed") if isinstance(block, dict) else None
-    if not isinstance(recorded, dict):
+    if not isinstance(block, dict) or not isinstance(block.get("per_seed"), dict):
         return [*found, "the evidence has no per-seed baseline"]
+    recorded = block["per_seed"]
     ran = block.get("name", verify.DEFAULT_BASELINE)  # unnamed: evidence from before names
     if ran != baseline:
         return [
