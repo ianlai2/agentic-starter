@@ -721,7 +721,8 @@ def test_the_probe_sees_how_each_child_the_test_started_ended(tmp_path: Path) ->
                   baseline) == ""  # fmt: skip
     noisier = {**mutant, "replace": "VALUE = 2\nLATE = True\nRAISE = 'TypeError'"}
     why = caught(tmp_path, {**noisier, "test": v}, baseline)
-    assert "a child it started" in why and "TypeError" in why and "noise.py" in why, why
+    assert "a child it started" in why and "TypeError" in why, why
+    assert "(?)" not in why, why  # its argv, found by its pid though its line came late
 
 
 NOISY_CHILD = """

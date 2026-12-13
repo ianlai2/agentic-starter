@@ -4,6 +4,7 @@
 - [masked-failure] The sweep's run before a push at the first build (1500 collected) failed two mutants under the new rule. "a blocked run is reported dead" was refused for a grandchild's `CheckFailed` that the unchanged run had too: in the unchanged run that failure was in no test's row (its line was written after the test's result), and failures were compared by full path, which holds the test's temporary folder, numbered afresh in each run → each run's children are read from its whole record (the unchanged run's, in any of its tests; the mutant's run, which has one target), a failure's argv is found by its pid in the rows, and failures are compared by exception and file name. The first fix's test passed on the old logic too (its child died within the call, in a folder both runs shared), which a review before the push found; the small-repository test now has a child that dies after the test's row, from a file in the run's own temporary folder, through `caught`, red on each old behaviour, with a mutant of each.
 - [masked-failure] The same run refused "bind crashes on a console that can't show check marks" because its target's child, `experiment_graph.bind`, died by `UnicodeEncodeError`: the crash is the defect the mutant puts back, which the target sees only as an exit status → the target is renamed to say what it claims (`test_bind_reports_without_raising_on_a_console_that_cannot_show_check_marks`) and the mutant names `UnicodeEncodeError` in `expect`, as the rule allows for such a claim.
 - [masked-failure] The run before a push at `11aa07e7` failed shard mutants-2: all six child-probe mutants were refused because their target failed unchanged inside the harness's copy. There a child has two `mutant_child` folders on `PYTHONPATH` (the copy's and the outer run's); each hook ran the other as the `sitecustomize` it shadows, back and forth, adding a hook each time, so one child's failure was written 245 times. A set had hidden the repeats until the test compared a list → the hook never runs another `mutant_child` folder's `sitecustomize`; a test with two copies and a system `sitecustomize` (which still runs, once), red first, and a mutant.
+- [platform] CI at `d3446f01` (run 49044437859) failed on attempt 1 in `test (windows-latest, mutants-2)` alone: the small-repository test asserted the child's script name appears in the refusal, which shows a child's argv cut at 120 characters, and on Windows the interpreter's and the temporary folder's paths fill those 120 before the name → the test asserts what the refusal must carry whatever the paths' length (the exception, and an argv found by the child's pid rather than "(?)", red without that lookup).
 
 ## Proofs that checks fail
 
@@ -15,6 +16,7 @@
 
 ## Spec gaps not closed
 
+- No check finds a test that asserts a string inside text cut to a fixed length, whose position depends on a system's paths; the Windows CI run is what found this one.
 - A Python child run with `-I` or `-E` (none in this repository), or a child that isn't Python, is seen by its exit status only.
 
 ## Decisions made while user away
