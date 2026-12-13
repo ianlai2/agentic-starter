@@ -1,0 +1,13 @@
+== container claude 2.1.345: refused
+  template sha: fe22390ae10e928f129c2d6583e50d9d151513f8
+  project (clone) sha: 98da2b4e8a245cc35a6d8b025c1aa1cb9fe4ae2f
+  problem: check_graph refuses: agent 'coordinator' runs claude-cli, and its version 2.1.345 is not one the probe covered (2.1.303, 2.1.340); enable it explicitly with --allow-unprobed (Limits.allow_unprobed=True)
+  check_graph: agent 'coordinator' runs claude-cli, and its version 2.1.345 is not one the probe covered (2.1.303, 2.1.340); enable it explicitly with --allow-unprobed (Limits.allow_unprobed=True)
+  proposer_bound: 12
+  cli implementer: version 2.1.345
+  cli coordinator: version 2.1.345
+  cli proposer: version 2.1.345
+  cli verifier: version 2.1.345
+  cli finisher: version 2.1.345
+  ANTHROPIC_API_KEY in either environment: False
+  --bare in any argv: False

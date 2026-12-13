@@ -1,0 +1,87 @@
+{
+  "baseline": {
+    "per_seed": {
+      "3": {
+        "accuracy": 0.5
+      },
+      "4": {
+        "accuracy": 0.6
+      },
+      "5": {
+        "accuracy": 0.5
+      },
+      "6": {
+        "accuracy": 0.25
+      },
+      "7": {
+        "accuracy": 0.55
+      }
+    },
+    "summary": {
+      "accuracy": {
+        "mean": 0.48,
+        "n": 5,
+        "std": 0.13509256086106297
+      }
+    }
+  },
+  "code_sha": "2f66807569124ce7fb9de55ddf6dd89db8b84d87",
+  "commands": {
+    "baseline": "python train.py --baseline --seed {seed} --out {out}",
+    "eval": "python train.py --seed {seed} --out {out}",
+    "smoke": "python train.py --smoke"
+  },
+  "config": {
+    "inputs": {
+      "features": "noise",
+      "split": "patients"
+    },
+    "model": {
+      "C": 1.0,
+      "max_iter": 200
+    }
+  },
+  "data_hash": "d0f9ce757386e3681cafbb1f92830870a68dc3fa829038d1ddf6ba4c2297d49b",
+  "metrics": {
+    "per_seed": {
+      "3": {
+        "accuracy": 0.5
+      },
+      "4": {
+        "accuracy": 0.5375
+      },
+      "5": {
+        "accuracy": 0.5125
+      },
+      "6": {
+        "accuracy": 0.325
+      },
+      "7": {
+        "accuracy": 0.4875
+      }
+    },
+    "summary": {
+      "accuracy": {
+        "mean": 0.4725,
+        "n": 5,
+        "std": 0.08450221890577783
+      }
+    }
+  },
+  "schema_version": 1,
+  "seeds": [
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "versions": {
+    "packages": {
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.9.1"
+    },
+    "python": "3.13.18"
+  }
+}

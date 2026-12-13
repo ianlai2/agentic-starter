@@ -1,0 +1,11 @@
+human gate: <scratch>/live5/control/evidence/request-1.md
+case: control
+template_sha: fe22390ae10e928f129c2d6583e50d9d151513f8
+clone_sha: 6a34d786e3803c4a2616f5a935ad99a328dc08c6
+calls: {"records": 7, "orchestrator": 7}
+seconds: {"driver": 57.108420313999886, "records": 54.802, "waited_for_reply": 36.01717782100059}
+stopped: the run ended
+approval: {"messages": ["approve c411510729f0"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: no check failed; verifier agent said fail; FAIL: no passing gate (gate inconclusive (gate not isolated), verdict fail)
+expected: UNEXPECTED (expected INCONCLUSIVE (gate not isolated) matching '^every check passed')
+exit=1

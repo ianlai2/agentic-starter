@@ -25,9 +25,11 @@ and 7. A confirmatory result needs a seed list that has never been run.
 - **Baseline:** majority class from the training split, on the same seeds.
 - **Seeds:** 3, 4, 5, 6, 7. The candidate and baseline share each seed's split.
 - **Decision rule:** higher accuracy is better. Pass if the mean over seeds of
-  (candidate − baseline) accuracy is at least 0.15 (`threshold.toml`), over at least
-  5 distinct seeds, so that an exact paired sign-flip test can reach p ≤ 0.05 (the
-  smallest p with n seeds is 2⁻ⁿ).
+  (candidate − baseline) accuracy is at least 0.15 (`threshold.toml`) over at least 5
+  distinct seeds, its 95% bootstrap interval excludes 0, and an exact one-sided paired sign-flip test gives
+  p ≤ 0.05 (`ml_checks.stats.verdict`). Five seeds are run because the smallest p with
+  n non-zero differences is 2⁻ⁿ; fewer can't reach 0.05, and the judge then says
+  "insufficient seeds", inconclusive, never a pass.
 - **Stop rule:** one attempt per configuration. A failed result is reported, not retried
   with new seeds.
 
@@ -38,4 +40,5 @@ The decision rule, as the experiment graph's gate reads it (it must agree with
 metric = "accuracy"
 min_improvement = 0.15
 higher_is_better = true
+alpha = 0.05
 ```

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -988,6 +989,7 @@ def test_main_turns_termination_into_cleanup() -> None:
     saved = {s: signal.getsignal(s) for s in v.TERMINATION_SIGNALS}
     try:
         v._exit_on_termination()
+        assert v.TERMINATION_SIGNALS
         for sig in v.TERMINATION_SIGNALS:
             handler = signal.getsignal(sig)
             assert callable(handler)
@@ -1024,21 +1026,24 @@ if sys.platform != "win32":  # Windows has no catchable SIGTERM: TerminateProces
         )
         until_sync("the smoke command wrote its pid", pid_file.exists)
         child = int(pid_file.read_text())
+        # A handle on the smoke command while it is known to run (it holds until signalled):
+        # it names that process for as long as it lives, so the check and the clean-up never
+        # reach a process that reused its pid (codex, row 3's sweep, 995264c..77fb5b5).
+        handle = os.pidfd_open(child)
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=20) is not None  # bounded wait for the exit
 
         def gone() -> bool:
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                return True
-            return False
+            poller = select.poll()
+            poller.register(handle, select.POLLIN)
+            return bool(poller.poll(0))  # a pidfd reads ready once its process has exited
 
         try:
             until_sync("the smoke command stopped after verify got SIGTERM", gone, polls=200)
         finally:
             if not gone():
-                os.kill(child, signal.SIGKILL)
+                signal.pidfd_send_signal(handle, signal.SIGKILL)
+            os.close(handle)
 
 
 # --- steering batch-2 review ---------------------------------------------------------
@@ -1147,3 +1152,81 @@ def test_preregistered_project_passes(project: Path) -> None:
     code_sha = _commit_evidence(project)
     result = _check(project, code_sha)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- named baselines (steering's item 5d) -------------------------------------
+
+
+def _named_baselines(project: Path) -> None:
+    py = Path(sys.executable).as_posix()
+    settings = _toml(SEEDS, baseline=False) + "".join(
+        f'[verify.baselines.{name}]\ncommand = "{py} train.py seed={{seed}} out={{out}}'
+        f' bonus={bonus}"\n'
+        for name, bonus in (("majority", "0.0"), ("strong", "0.02"))
+    )
+    (project / "experiments" / "verify.toml").write_text(settings)
+    _git(project, "commit", "-qam", "two baselines")
+
+
+@pytest.mark.scenario("Evidence against another baseline is refused")
+def test_the_evidence_names_the_baseline_it_ran(project: Path) -> None:
+    """The run compares with the baseline the pre-registration names (`--baseline`), and
+    the evidence records that name; with several registered, an unnamed drive is refused,
+    and evidence for another name than the drive ran is refused."""
+    _named_baselines(project)
+    unnamed = verify(project, "drive")
+    assert unnamed.returncode == 1 and "['majority', 'strong']" in unnamed.stderr, unnamed
+    assert "pass --baseline NAME" in unnamed.stderr, unnamed.stderr
+    unknown = verify(project, "drive", "--baseline", "prior")
+    assert unknown.returncode == 1 and "registers baselines" in unknown.stderr, unknown
+    assert verify(project, "drive", "--baseline", "strong").returncode == 0
+    other = verify(project, "evidence", "--baseline", "majority")
+    assert other.returncode == 1 and "ran baseline 'strong'" in other.stderr, other.stderr
+    assert verify(project, "evidence", "--baseline", "strong").returncode == 0
+    ev = _evidence(project)
+    assert ev["baseline"]["name"] == "strong", ev["baseline"]
+    assert ev["baseline"]["per_seed"]["1"]["accuracy"] == pytest.approx(0.821)
+    assert "bonus=0.02" in ev["commands"]["baseline"], ev["commands"]
+
+
+def test_the_old_single_baseline_is_recorded_as_default(project: Path) -> None:
+    for step in ["drive", "evidence"]:
+        assert verify(project, step).returncode == 0
+    assert _evidence(project)["baseline"]["name"] == "default"
+
+
+BASELINE_SETTINGS = {
+    "old-form": ('baseline = "b --seed {seed}"\n', {"default": "b --seed {seed}"}),
+    "named": (
+        '[verify.baselines.majority]\ncommand = "m --seed {seed}"\n'
+        '[verify.baselines.prior]\ncommand = "p {seed}"\n',
+        {"majority": "m --seed {seed}", "prior": "p {seed}"},
+    ),
+    "none": ("", {}),
+    "both-forms": ('baseline = "b {seed}"\n[verify.baselines.x]\ncommand = "x {seed}"\n', None),
+    "empty-table": ("[verify.baselines]\n", None),
+    "no-command": ("[verify.baselines.x]\nrun = 1\n", None),
+    "no-seed": ('[verify.baselines.x]\ncommand = "x"\n', None),
+    "seed-in-a-comment": ('[verify.baselines.x]\ncommand = "x # {seed}"\n', None),
+}
+
+
+@pytest.mark.scenario("A baseline the base doesn't register is refused")
+@pytest.mark.parametrize("case", list(BASELINE_SETTINGS), ids=list(BASELINE_SETTINGS))
+def test_the_kit_and_the_gate_read_baselines_the_same_way(case: str) -> None:
+    """The kit's `read_baselines` and the gate's `registered_baselines` take the same
+    settings to the same baselines, and refuse the same ones."""
+    import tomllib
+
+    from experiment_graph import gates
+
+    text, expected = BASELINE_SETTINGS[case]
+    table = tomllib.loads("[verify]\n" + text)["verify"]
+    if expected is None:
+        with pytest.raises(verify_mod.VerifyError):
+            verify_mod.read_baselines(table)
+        with pytest.raises(ValueError):
+            gates.registered_baselines(table)
+    else:
+        assert verify_mod.read_baselines(table) == expected
+        assert gates.registered_baselines(table) == expected

@@ -57,7 +57,9 @@ SOURCES = {
     "gates._tree: git ls-tree": "modes and names of a commit's tree, no file content",
     "gates._unprotected_imports: git ls-tree": "names under a protected folder at the base",
     "gates._unprotected_imports: git show": "the protected scripts at the approved base",
+    "gates.banned_at: git show": "experiments/banned.toml at the approved base",
     "gates.declared_protected: git show": "experiments/verify.toml at the approved base",
+    "gates.command_import_folders: git show": "the verify commands, at the approved base",
     "gates.judge: read_text": "evidence the trusted kit wrote, scored by protected code",
     "gates.protected_changes: git diff": "names that differ, base to handoff; no content",
     "gates.registered_terms: git show": "verify.toml and the pre-registration files at HEAD",
@@ -69,6 +71,9 @@ SOURCES = {
     "live_run.preflight: process": "the child's --doctor, trusted tree, pre-run; it only refuses",
     "live_child._git: process": "git on the driver's clone, pre-run (dry checkouts), fixed args",
     "live_run._git: process": "git itself on the repo or the driver's clone, fixed arguments",
+    "live_run.seeds_record: git show": "verify.toml at the run's base, from the driver's clone",
+    "reflect._records: sqlite3.connect": "the registry's run records, read-only; a"
+    " registry inside a git work tree is refused, and findings move no credit",
     "live_run._ro: sqlite3.connect": "the run's databases, read-only, outside the clone",
     "live_run.prepare: process": "git clone of the commit the caller named",
     "live_run._must: process": "git and the template's adopt.sh at the named commit, pre-run",
@@ -81,8 +86,11 @@ SOURCES = {
     "registry.Registry._write: sqlite3.connect": "appends HMAC-signed ledger rows; the key is"
     " refused inside a work tree",
     "registry._key: read_bytes": "the ledger key, refused inside any git work tree",
-    "registry.read_ledger: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
+    "registry._read_signed: sqlite3.connect": "the ledger; every row's HMAC chain is checked"
     " against the key",
+    "registry._table_findings: sqlite3.connect": "the findings table, read-only: with a key each"
+    " row is checked against its signed row and named by position when it differs or is"
+    " corrupt, never shown",
     "routing._run_exists: sqlite3.connect": "the orchestrator's store, read-only, existence"
     " only: a forged run can only add an unfinished plan, which counts as a failure",
     "routing.load_config: read_text": "routing.toml in the launcher's checkout; a handoff"
@@ -90,6 +98,10 @@ SOURCES = {
     "routing.record: sqlite3.connect": "writes the plan to the registry, refused inside a"
     " work tree",
     "registry.Registry._connect: sqlite3.connect": "the registry, outside the project",
+    "registry.Registry._persist_unsigned: open": "appends to the file beside the registry,"
+    " outside the project (refused inside a work tree)",
+    "registry.Registry._went_unsigned: read_text": "the file beside the registry, outside"
+    " the project; a line it can't read refuses the end marker",
 }
 
 GIT_READS = ("show", "cat-file", "ls-tree", "diff")

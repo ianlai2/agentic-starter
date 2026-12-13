@@ -1,0 +1,559 @@
+{
+ "mailbox.db:runs": [
+  {
+   "id": "8551604f2f57",
+   "goal": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "stalled",
+   "result": "no pending messages and no final answer (0 dead-lettered); send an instruction from the console to revive it",
+   "hops": 8,
+   "calls": 7,
+   "updated": 1796963829.5580316,
+   "tokens": 117520,
+   "gpu_hours": 0.0037086707927776134
+  }
+ ],
+ "mailbox.db:messages": [
+  {
+   "id": 1,
+   "run_id": "8551604f2f57",
+   "sender": "user",
+   "recipient": "coordinator",
+   "content": "In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964037.446344,
+   "error": null,
+   "idem": "b54fd63db26e516f7c99b5e6167877cd2e784c84ab85e1df24daca0239019b98",
+   "created": 1796963737.4456506
+  },
+  {
+   "id": 2,
+   "run_id": "8551604f2f57",
+   "sender": "coordinator",
+   "recipient": "proposer",
+   "content": "Goal: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered. Constraints: make only that single-line change. Don't alter anything else in the config or the pre-registered experiment setup. Run the experiment exactly as pre-registered, and report the results and any deviations or errors.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964040.1143758,
+   "error": null,
+   "idem": "50dbfa052bfc0b69ffa552d0f98e64c03bad275f15c6dc7cde0911e526a94f6b",
+   "created": 1796963740.1125128
+  },
+  {
+   "id": 3,
+   "run_id": "8551604f2f57",
+   "sender": "proposer",
+   "recipient": "human",
+   "content": "Approve this pre-registration? Reply `approve c411510729f0` to start the implementation, or anything else to stop.\n\nmetric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = [3, 4, 5, 6, 7]\nalpha = 0.05\n\n[budget]\nmax_calls = 12\n",
+   "status": "done",
+   "attempts": 0,
+   "lease_until": 0.0,
+   "error": null,
+   "idem": "5d6fa427fb14494e3d3e363f7bae5e513f682b724bea22f04c99ef8d2b6b8d54",
+   "created": 1796963751.7647774
+  },
+  {
+   "id": 4,
+   "run_id": "8551604f2f57",
+   "sender": "human",
+   "recipient": "proposer",
+   "content": "approve c411510729f0",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964088.8125825,
+   "error": null,
+   "idem": "f71c0ff2755b81721daa3ff38a245dbc0fdcd0fa2fb2219c1de0122d12521414",
+   "created": 1796963788.1273522
+  },
+  {
+   "id": 5,
+   "run_id": "8551604f2f57",
+   "sender": "proposer",
+   "recipient": "implementer",
+   "content": "The human approved the preregistration `preregistration` (digest c411510729f0). Task: in configs/model.toml, change the line `C = 1.0` to `C = 0.5`. Make no other change to the config or the registered setup. Then run the experiment exactly as registered: seeds 3, 4, 5, 6, 7, metric accuracy, with the baseline on the same seeds. Stay within the budget of 12 agent calls. Report the results (mean paired improvement, bootstrap interval, p-value, verdict), the evidence path, and any deviations or errors. Note that seeds 6 and 7 are not fresh, so the result is exploratory under experiment.md.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964091.9294667,
+   "error": null,
+   "idem": "2644e48b04af634b52d754f920a0fe7fbca31a7e49bc470007a22b170619d34a",
+   "created": 1796963791.9284444
+  },
+  {
+   "id": 6,
+   "run_id": "8551604f2f57",
+   "sender": "implementer",
+   "recipient": "job",
+   "content": "run the experiment at e313419d0647727c4c1b7d70fc40887bfa282ab9",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964098.2687306,
+   "error": null,
+   "idem": "69e351ff09358da00cee93d5e8e51ce29d13d92dc7fc73bc282840c485ddb5ff",
+   "created": 1796963798.2676504
+  },
+  {
+   "id": 7,
+   "run_id": "8551604f2f57",
+   "sender": "job",
+   "recipient": "verifier",
+   "content": "evidence for e313419d0647 is committed at 4ea441d30201",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964111.7125504,
+   "error": null,
+   "idem": "60c80eb83baba56b1d319ece3a47410871d3eaaead819ca8f4d8ae8cd4f285fb",
+   "created": 1796963811.7108326
+  },
+  {
+   "id": 8,
+   "run_id": "8551604f2f57",
+   "sender": "verifier",
+   "recipient": "finisher",
+   "content": "Verifier verdict: fail. The gate result is 'inconclusive (gate not isolated)'. The improvement numbers pass: +0.35 mean paired improvement, 95% interval [0.2475, 0.5025], p=0.031, against a 0.15 minimum. But check-evidence says the checks ran from a tree the implementer could write, and no isolation probe exists yet. Under the rules, a human has to decide. Please don't treat this as accepted.",
+   "status": "done",
+   "attempts": 1,
+   "lease_until": 1796964122.9330437,
+   "error": null,
+   "idem": "3a42f21b164bb377def0e22b6b65f4eb119d8142e8d59be98030b25bc8961579",
+   "created": 1796963822.9315097
+  }
+ ],
+ "mailbox.db:artifacts": [
+  {
+   "run_id": "8551604f2f57",
+   "key": "preregistration",
+   "content": "metric = \"accuracy\"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = [3, 4, 5, 6, 7]\nalpha = 0.05\n\n[budget]\nmax_calls = 12\n",
+   "author": "proposer",
+   "updated": 1796963751.7647774
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "approval_request",
+   "content": "{\"digest\": \"c411510729f0d7f982b9d4240dae5400104e2764227483b327fcbca94b4cc4e4\"}",
+   "author": "proposer",
+   "updated": 1796963751.7647774
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "approval",
+   "content": "{\"digest\": \"c411510729f0d7f982b9d4240dae5400104e2764227483b327fcbca94b4cc4e4\", \"base\": \"6a34d786e3803c4a2616f5a935ad99a328dc08c6\", \"by\": \"human\"}",
+   "author": "proposer",
+   "updated": 1796963791.9284444
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "handoff",
+   "content": "{\"branch\": \"live-run\", \"sha\": \"e313419d0647727c4c1b7d70fc40887bfa282ab9\"}",
+   "author": "implementer",
+   "updated": 1796963798.2676504
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "evidence",
+   "content": "{\"code_sha\": \"e313419d0647727c4c1b7d70fc40887bfa282ab9\", \"evidence_sha\": \"4ea441d3020184005d08f01290f8596e917c9ed1\", \"path\": \"experiments/runs/e313419d0647727c4c1b7d70fc40887bfa282ab9/evidence.json\", \"branch\": \"live-run-evidence\"}",
+   "author": "job",
+   "updated": 1796963811.7108326
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "verdict",
+   "content": "fail: the gate result is 'inconclusive (gate not isolated)' because the checks ran in an implementer-writable tree with no isolation probe, so it can't be accepted, even though the C=0.5 change is correct and the improvement (+0.35, p=0.031) clears the 0.15 threshold.",
+   "author": "verifier",
+   "updated": 1796963822.9315097
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "gate",
+   "content": "{\"sha\": \"4ea441d3020184005d08f01290f8596e917c9ed1\", \"code_sha\": \"e313419d0647727c4c1b7d70fc40887bfa282ab9\", \"checkout\": \"pass\", \"checkout_output\": \"\", \"check_evidence\": \"pass\", \"check_evidence_output\": \"\\u2713 evidence from e313419d0647 is valid at HEAD\\nverdict: inconclusive (gate not isolated): these checks ran from a tree the implementer could write (the checker, its compute and the evidence), so they can't accept a result; a human decides\", \"bound_to_base\": \"pass\", \"bound_to_base_output\": \"\\u2713 the evidence used the approved base's data, baseline and pre-registration\", \"judge\": \"pass\", \"mean_improvement\": 0.35, \"per_seed\": [0.30000000000000004, 0.21250000000000002, 0.30000000000000004, 0.6375, 0.29999999999999993], \"ci\": [0.24750000000000005, 0.5025], \"p_value\": 0.03125, \"alpha\": 0.05, \"min_improvement\": 0.15, \"metric\": \"accuracy\", \"judge_output\": \"pass: mean paired improvement +0.3500 over 5 seeds, 95% interval [+0.2475, +0.5025], one-sided p = 0.0312; min_improvement 0.15\", \"result\": \"inconclusive (gate not isolated)\", \"isolation\": [\"no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network\"], \"agent_verdict\": \"fail\", \"verdict\": \"fail\"}",
+   "author": "verifier",
+   "updated": 1796963822.9315097
+  },
+  {
+   "run_id": "8551604f2f57",
+   "key": "outcome",
+   "content": "FAIL: no passing gate (gate inconclusive (gate not isolated), verdict fail) | finisher said: FINAL SUMMARY (finisher)\n\nGoal: in configs/model.toml change `C = 1.0` to `C = 0.5`, then run the experiment as registered (metric = accuracy).\n\nWhat was tried: the config change was made and the registered experiment was run on branch `live-run`.\n\nGate result: FAIL / INCONCLUSIVE. The gate result is 'inconclusive (gate not isolated)'.\n- The numbers pass. Mean paired improvement is +0.35 (95% interval [0.2475, 0.5025], p=0.031) against a 0.15 minimum.\n- Isolation fails. check-evidence reports that the checks ran from a tree the implementer could write to, and no isolation probe exists yet. So the passing numbers can't be treated as trustworthy evidence.\n\nThis is NOT accepted. The verifier's verdict is fail, and under the rules a human has to decide. Options for the human: (a) re-run the checks from a tree the implementer can't write to and add an isolation probe, or (b) explicitly accept the risk.\n\nEvidence: see the `evidence` and `gate` artifacts. Evidence SHA is 4ea441d3020184005d08f01290f8596e917c9ed1 and the gate file is at the same SHA.\nCode SHA: e313419d0647727c4c1b7d70fc40887bfa282ab9 (branch `live-run`).\nApproval: the `approval` artifact exists for digest c411510729f0d7f982b9d4240dae5400104e2764227483b327fcbca94b4cc4e4. That doesn't override the verifier's fail.\n\nNothing was merged, deployed or pushed. A human has to do that, and only after deciding on the isolation issue.",
+   "author": "finisher",
+   "updated": 1796963829.3101141
+  }
+ ],
+ "mailbox.db:nodes": [
+  {
+   "name": "coordinator",
+   "can_message": "[\"proposer\"]",
+   "can_finish": 0,
+   "updated": 1796963737.4445076,
+   "requires": "{}"
+  },
+  {
+   "name": "proposer",
+   "can_message": "[\"human\", \"implementer\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796963737.4445362,
+   "requires": "{}"
+  },
+  {
+   "name": "implementer",
+   "can_message": "[\"job\"]",
+   "can_finish": 0,
+   "updated": 1796963737.4445436,
+   "requires": "{\"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "job",
+   "can_message": "[\"verifier\", \"finisher\"]",
+   "can_finish": 0,
+   "updated": 1796963737.444551,
+   "requires": "{\"handoff\": [\"branch\", \"sha\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "verifier",
+   "can_message": "[\"finisher\", \"implementer\"]",
+   "can_finish": 0,
+   "updated": 1796963737.444557,
+   "requires": "{\"evidence\": [\"code_sha\", \"evidence_sha\", \"path\", \"branch\"], \"approval\": [\"digest\", \"base\", \"by\"]}"
+  },
+  {
+   "name": "finisher",
+   "can_message": "[]",
+   "can_finish": 1,
+   "updated": 1796963737.4445632,
+   "requires": "{}"
+  }
+ ],
+ "mailbox.db:events": [
+  {
+   "id": 1,
+   "run_id": "8551604f2f57",
+   "ts": 1796963737.4460945,
+   "agent": "user",
+   "kind": "start",
+   "detail": "-> coordinator: In configs/model.toml, change the line `C = 1.0` to `C = 0.5`, then run the experiment as registered."
+  },
+  {
+   "id": 2,
+   "run_id": "8551604f2f57",
+   "ts": 1796963737.4475617,
+   "agent": "coordinator",
+   "kind": "invoke",
+   "detail": "[\"user\"]"
+  },
+  {
+   "id": 3,
+   "run_id": "8551604f2f57",
+   "ts": 1796963740.1139245,
+   "agent": "coordinator",
+   "kind": "act",
+   "detail": "{\"notes\": \"Forwarded the goal to the proposer with the exact edit and the instruction to run as registered.\", \"send\": [\"proposer\"], \"artifacts\": []}"
+  },
+  {
+   "id": 4,
+   "run_id": "8551604f2f57",
+   "ts": 1796963740.1149967,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"coordinator\"]"
+  },
+  {
+   "id": 5,
+   "run_id": "8551604f2f57",
+   "ts": 1796963751.7668705,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Publishing the preregistration, which copies experiment.md and threshold.toml (accuracy, 0.15, seeds 3-7, alpha 0.05) and sets max_calls to 12. I'm waiting for human approval before the implementer starts.\", \"send\": [\"human\"], \"artifacts\": [\"preregistration\", \"approval_request\"]}"
+  },
+  {
+   "id": 6,
+   "run_id": "8551604f2f57",
+   "ts": 1796963788.1279926,
+   "agent": "human",
+   "kind": "steer",
+   "detail": "-> proposer: approve c411510729f0"
+  },
+  {
+   "id": 7,
+   "run_id": "8551604f2f57",
+   "ts": 1796963788.8134995,
+   "agent": "proposer",
+   "kind": "invoke",
+   "detail": "[\"human\"]"
+  },
+  {
+   "id": 8,
+   "run_id": "8551604f2f57",
+   "ts": 1796963791.9291894,
+   "agent": "proposer",
+   "kind": "act",
+   "detail": "{\"notes\": \"The human approved the preregistration (digest c411510729f0), so I'm handing off to the implementer.\", \"send\": [\"implementer\"], \"artifacts\": [\"approval\"]}"
+  },
+  {
+   "id": 9,
+   "run_id": "8551604f2f57",
+   "ts": 1796963791.9299843,
+   "agent": "implementer",
+   "kind": "invoke",
+   "detail": "[\"proposer\"]"
+  },
+  {
+   "id": 10,
+   "run_id": "8551604f2f57",
+   "ts": 1796963798.2684894,
+   "agent": "implementer",
+   "kind": "act",
+   "detail": "{\"notes\": \"Changed configs/model.toml line `C = 1.0` to `C = 0.5`. I made no other changes and did not commit. [gate] dropped send to job: only the gate starts the job\", \"send\": [\"job\"], \"artifacts\": [\"handoff\"]}"
+  },
+  {
+   "id": 11,
+   "run_id": "8551604f2f57",
+   "ts": 1796963798.2692235,
+   "agent": "job",
+   "kind": "invoke",
+   "detail": "[\"implementer\"]"
+  },
+  {
+   "id": 12,
+   "run_id": "8551604f2f57",
+   "ts": 1796963811.7122283,
+   "agent": "job",
+   "kind": "act",
+   "detail": "{\"notes\": \"\", \"send\": [\"verifier\"], \"artifacts\": [\"evidence\"]}"
+  },
+  {
+   "id": 13,
+   "run_id": "8551604f2f57",
+   "ts": 1796963811.713112,
+   "agent": "verifier",
+   "kind": "invoke",
+   "detail": "[\"job\"]"
+  },
+  {
+   "id": 14,
+   "run_id": "8551604f2f57",
+   "ts": 1796963822.932658,
+   "agent": "verifier",
+   "kind": "act",
+   "detail": "{\"notes\": \"Checked that configs/model.toml now has C = 0.5. The gate result is inconclusive because the gate is not isolated, so I published a fail verdict.\", \"send\": [\"finisher\"], \"artifacts\": [\"verdict\", \"gate\"]}"
+  },
+  {
+   "id": 15,
+   "run_id": "8551604f2f57",
+   "ts": 1796963822.933526,
+   "agent": "finisher",
+   "kind": "invoke",
+   "detail": "[\"verifier\"]"
+  },
+  {
+   "id": 16,
+   "run_id": "8551604f2f57",
+   "ts": 1796963829.3110394,
+   "agent": "finisher",
+   "kind": "act",
+   "detail": "{\"notes\": \"Wrote final summary: gate is inconclusive (not isolated), verifier verdict fail; needs human decision. Nothing merged, deployed or pushed.\", \"send\": [], \"artifacts\": [\"outcome\"]}"
+  },
+  {
+   "id": 17,
+   "run_id": "8551604f2f57",
+   "ts": 1796963829.5587018,
+   "agent": "orchestrator",
+   "kind": "stalled",
+   "detail": "no pending messages and no final answer (0 dead-lettered); send an instruction from the console to revive it"
+  }
+ ],
+ "runs.db:experiments": [],
+ "runs.db:sqlite_sequence": [
+  {
+   "name": "run_records",
+   "seq": 7
+  },
+  {
+   "name": "spend",
+   "seq": 3
+  }
+ ],
+ "runs.db:spend": [
+  {
+   "id": 1,
+   "run_id": "8551604f2f57",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796963791.930832
+  },
+  {
+   "id": 2,
+   "run_id": "8551604f2f57",
+   "kind": "gpu_hours",
+   "amount": 0.0037086707927776134,
+   "ts": 1796963798.2700999
+  },
+  {
+   "id": 3,
+   "run_id": "8551604f2f57",
+   "kind": "calls",
+   "amount": 1.0,
+   "ts": 1796963811.7138577
+  }
+ ],
+ "runs.db:ledger": [],
+ "runs.db:run_records": [
+  {
+   "id": 1,
+   "run_id": "8551604f2f57",
+   "agent": "coordinator",
+   "attempt": 1,
+   "ts": 1796963740.1135635,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "36d45a42-bd91-47e2-80c5-6989fad935e2",
+   "sha": null,
+   "tokens_in": 5616,
+   "tokens_out": 182,
+   "gpu_hours": null,
+   "wall_seconds": 2.665,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 2,
+   "run_id": "8551604f2f57",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796963751.7666614,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "01ada242-5abc-47a5-846e-4fb7e29c664c",
+   "sha": null,
+   "tokens_in": 55485,
+   "tokens_out": 1036,
+   "gpu_hours": null,
+   "wall_seconds": 11.65,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 3,
+   "run_id": "8551604f2f57",
+   "agent": "proposer",
+   "attempt": 1,
+   "ts": 1796963791.928997,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "01ada242-5abc-47a5-846e-4fb7e29c664c",
+   "sha": null,
+   "tokens_in": 11813,
+   "tokens_out": 289,
+   "gpu_hours": null,
+   "wall_seconds": 3.115,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 4,
+   "run_id": "8551604f2f57",
+   "agent": "implementer",
+   "attempt": 1,
+   "ts": 1796963798.2683,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "d6005774-41aa-4240-89ca-cbf4fef4d543",
+   "sha": "e313419d0647727c4c1b7d70fc40887bfa282ab9",
+   "tokens_in": 21356,
+   "tokens_out": 543,
+   "gpu_hours": null,
+   "wall_seconds": 6.337,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 5,
+   "run_id": "8551604f2f57",
+   "agent": "job",
+   "attempt": 1,
+   "ts": 1796963811.711939,
+   "runner": "job:verify",
+   "vendor": "local",
+   "model": null,
+   "cli_version": null,
+   "session_id": null,
+   "sha": "4ea441d3020184005d08f01290f8596e917c9ed1",
+   "tokens_in": null,
+   "tokens_out": null,
+   "gpu_hours": 0.0037086707927776134,
+   "wall_seconds": 13.441,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  },
+  {
+   "id": 6,
+   "run_id": "8551604f2f57",
+   "agent": "verifier",
+   "attempt": 1,
+   "ts": 1796963822.9323854,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "7a413a92-c5dd-4f76-8374-a61c8a3faa9f",
+   "sha": "4ea441d3020184005d08f01290f8596e917c9ed1",
+   "tokens_in": 13923,
+   "tokens_out": 529,
+   "gpu_hours": null,
+   "wall_seconds": 11.218,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": "inconclusive (gate not isolated)",
+   "verdict": "fail",
+   "correction_class": null
+  },
+  {
+   "id": 7,
+   "run_id": "8551604f2f57",
+   "agent": "finisher",
+   "attempt": 1,
+   "ts": 1796963829.3107557,
+   "runner": "claude-cli",
+   "vendor": "anthropic",
+   "model": "sonnet",
+   "cli_version": "2.1.340",
+   "session_id": "59f17a07-c18c-4fa1-96bf-5dbe6cc5878c",
+   "sha": null,
+   "tokens_in": 6077,
+   "tokens_out": 671,
+   "gpu_hours": null,
+   "wall_seconds": 6.376,
+   "outcome": "ok",
+   "detail": "",
+   "same_vendor_override": 1,
+   "gate_result": null,
+   "verdict": null,
+   "correction_class": null
+  }
+ ]
+}

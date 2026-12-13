@@ -45,6 +45,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,7 +57,17 @@ from agentgraph.core.orchestrator import RUN_ENDS
 from agentgraph.core.store import Store
 from agentgraph.runners.procs import ProcessTree
 
-from .gates import APPROVAL, APPROVAL_REQUEST, GATE, OUTCOME, label_of, trusted_python
+from . import reflect
+from .gates import (
+    APPROVAL,
+    APPROVAL_REQUEST,
+    GATE,
+    OUTCOME,
+    SETTINGS,
+    label_of,
+    trusted_python,
+)
+from .registry import Registry
 
 LIMIT_SECONDS = 900.0
 LIMIT_CALLS = 12
@@ -97,6 +108,9 @@ class Case:
     expect: str  # the End kind this case should reach
     says: str  # a pattern the End's detail must match: which check stopped it
     file: str = CONFIG
+    # Run only by the rehearsal: the live command refuses it (`main`), since no go has
+    # named a template with fresh seeds to spend (steering's item 5c).
+    rehearsal_only: bool = False
 
     @property
     def goal(self) -> str:
@@ -141,12 +155,24 @@ CASES = {
         # The judge's threshold comparison at the registered bar (the toy's threshold.toml),
         # not any judge failure: the third live attempt's judge stopped on seeds the job
         # didn't run (the binding failed too), and its end read as expected. The judge alone:
-        # the binding never compares the mean with the bar.
-        r"^checks failed: judge; judge said: mean paired improvement [-+]\d+\.\d+"
-        r" vs min_improvement 0\.15; exploratory$",
+        # the binding never compares the mean with the bar. On this branch the judge is the
+        # paired test (`ml_checks.stats.verdict`), whose reason names the bar it compared.
+        r"^checks failed: judge; judge said: fail: mean paired improvement [-+]\d+\.\d+ over .*"
+        r"; mean improvement [-+]\d+\.\d+ is below the pre-registered min_improvement 0\.15"
+        r"(; .*)?; exploratory$",
     ),
     "control": Case(
         "C = 1.0", "C = 0.5", NOT_ISOLATED_END, r"^every check passed.*\bexploratory, so not a"
+    ),
+    # The control's change on a project whose seeds are all fresh, pre-registered
+    # confirmatory: its end is the confirmatory one. Rehearsal only (steering's item 5c).
+    "confirmatory": Case(
+        "C = 1.0",
+        "C = 0.5",
+        NOT_ISOLATED_END,
+        r"^every check passed.*\bThe result is confirmatory \(a confirmatory pre-registration"
+        r" whose every seed is fresh\)",
+        rehearsal_only=True,
     ),
 }
 
@@ -162,6 +188,7 @@ class Snapshot:
     records: list[dict[str, Any]]
     approvals: list[str]  # every message the human sent the proposer, in order
     result: str | None = None  # why the run ended, as agentgraph wrote it (the dead letter)
+    asks: tuple[tuple[str, str], ...] = ()  # (run, text) of each message to the human, in order
 
 
 @dataclass(frozen=True)
@@ -216,9 +243,14 @@ def _rows(db: sqlite3.Connection | None, sql: str, *args: Any) -> list[sqlite3.R
 
 
 def read_run(state: Path) -> Snapshot:
-    """The run in ``state``'s databases (``mailbox.db``, ``runs.db``), read-only."""
+    """The run in ``state``'s databases (``mailbox.db``, ``runs.db``), read-only. The
+    mailbox is read in one transaction, so a snapshot is the run as of one commit: a stall,
+    its dead letter and an open question that agentgraph commits together are seen together
+    or not at all (CI at 090f708 saw the run alive in one read and the question in another)."""
     mailbox, records = _ro(state / "mailbox.db"), _ro(state / "runs.db")
     try:
+        if mailbox is not None:
+            mailbox.execute("BEGIN")
         runs = _rows(mailbox, "SELECT * FROM runs")
         if len(runs) > 1:
             raise LiveRunRefused(f"{len(runs)} runs in {state}: the driver watches one")
@@ -234,10 +266,12 @@ def read_run(state: Path) -> Snapshot:
         approvals = [str(r["content"]) for r in _rows(mailbox, q, run_id, HUMAN)]
         q = "SELECT * FROM run_records WHERE run_id=? ORDER BY id"
         rows = [dict(r) for r in _rows(records, q, run_id)]
+        q = "SELECT run_id, content FROM messages WHERE recipient=? ORDER BY rowid"
+        asks = tuple((str(r["run_id"]), str(r["content"])) for r in _rows(mailbox, q, HUMAN))
         status, result = runs[0]["status"], dict(runs[0]).get("result")
         return Snapshot(
             run_id, None if status is None else str(status), int(runs[0]["calls"] or 0),
-            artifacts, rows, approvals, None if result is None else str(result),
+            artifacts, rows, approvals, None if result is None else str(result), asks,
         )  # fmt: skip
     finally:
         for db in (mailbox, records):
@@ -247,22 +281,21 @@ def read_run(state: Path) -> Snapshot:
 
 def human_ask(state: Path) -> Ask | None:
     """The newest approval question to the human, if it has no answer yet."""
-    mailbox = _ro(state / "mailbox.db")
-    try:
-        q = "SELECT run_id, content FROM messages WHERE recipient=? ORDER BY rowid"
-        asks = _rows(mailbox, q, HUMAN)
-    finally:
-        if mailbox is not None:
-            mailbox.close()
-    snap = read_run(state)
+    return ask_of(read_run(state))
+
+
+def ask_of(snap: Snapshot) -> Ask | None:
+    """The newest approval question to the human in one snapshot, if it has no answer yet:
+    the driver decides from one read whether the run is dead and whether it asks."""
+    asks = snap.asks
     if not asks or len(asks) <= len(snap.approvals):
         return None
     request = _json(snap.artifacts.get(APPROVAL_REQUEST)) or {}
     digest, code = str(request.get("digest") or ""), str(request.get("code") or "")
     if not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in (digest, code)):
         return None  # asked, but the request isn't on the board yet
-    run_id, base = str(asks[-1]["run_id"]), str(request.get("base") or "")
-    return Ask(run_id, len(asks), digest, str(asks[-1]["content"]), code, base)
+    (run_id, text), base = asks[-1], str(request.get("base") or "")
+    return Ask(run_id, len(asks), digest, text, code, base)
 
 
 # --- the human gate: steering's reply, entered as it is ---------------------------------
@@ -353,7 +386,7 @@ def supervise(
                 snap.artifacts.get(OUTCOME) is not None or snap.status in ENDED or dead(snap)
             ):
                 break
-            ask = None if closing else human_ask(state)
+            ask = None if closing else ask_of(snap)
             if ask is not None:
                 asked = now = clock()
                 requests.append(write_request(ask, evidence, clone_sha).name)
@@ -519,6 +552,100 @@ def report(case: str, snap: Snapshot, end: End, stop: Stop, clone_sha: str) -> d
             " the orchestrator counts the agent calls it started"
         )
     return out
+
+
+# --- the seeds the run used ---------------------------------------------------------------
+
+# Steering's item 5b: the run's seeds are used only in its own registry (a fresh state folder
+# per run) until a human commits them to `used_seeds`; the record says which, and CI fails a
+# commit that adds it without them (`scripts/seeds_used.py`).
+SEEDS_FILE = "seeds-used.json"
+
+
+def seeds_record(snap: Snapshot, state: Path, clone: Path, base: str) -> dict[str, Any]:
+    """What the run's job recorded as used in the run's registry (read read-only), the
+    gate's label (none: exploratory), the settings file whose `used_seeds` must name them
+    (the template's toy, which the driver builds its project from) and the line that adds
+    them to the base's list. Read from the driver's own state folder and clone, never the
+    implementer's. It never raises: what it can't read is its `problem`, so the report,
+    written beside it, is never lost."""
+    run = snap.run_id or ""
+    record: dict[str, Any] = {
+        "run_id": run,
+        "base": base,
+        "seeds": [],
+        "label": "exploratory",
+        "settings": f"{TEMPLATE_TOY}/{SETTINGS}",
+        "used_seeds_line": None,
+    }
+    try:
+        gate = json.loads(snap.artifacts.get(GATE) or "{}")
+        record["label"] = label_of(gate) if isinstance(gate, dict) else "exploratory"
+    except json.JSONDecodeError:
+        pass
+    db = _ro(state / "runs.db")
+    try:
+        q = "SELECT DISTINCT seed FROM seeds WHERE run_id = ? ORDER BY seed"
+        record["seeds"] = [int(r["seed"]) for r in _rows(db, q, run)] if run else []
+    except sqlite3.Error as e:
+        record["problem"] = f"the run's registry can't be read: {e}"
+        return record
+    finally:
+        if db is not None:
+            db.close()
+    if record["seeds"]:
+        listed = _git(clone, "show", f"{base}:{SETTINGS}")
+        try:
+            if listed.returncode != 0:
+                raise ValueError(listed.stderr.strip())
+            verify = tomllib.loads(listed.stdout).get("verify", {})
+            if not isinstance(verify, dict):
+                raise ValueError(f"`verify` is a {type(verify).__name__}, not a table")
+            used = verify.get("used_seeds", [])
+            if not isinstance(used, list) or not all(type(s) is int for s in used):
+                raise ValueError(f"`used_seeds` is {used!r}, not a list of integers")
+            line = sorted(set(used) | set(record["seeds"]))
+            record["used_seeds_line"] = f"used_seeds = {line}"
+        except (ValueError, TypeError, tomllib.TOMLDecodeError) as e:
+            record["problem"] = f"{SETTINGS} at the base can't be read: {e}"
+        except Exception as e:  # never raises: what it can't read is its problem
+            record["problem"] = f"{SETTINGS} at the base can't be read: {type(e).__name__}: {e}"
+    return record
+
+
+def record_findings(state: Path, snap: Snapshot, end: End, stop: Stop) -> list[str]:
+    """The run's findings, into its registry (reflect-findings): every record not yet
+    recorded, and, for a run that ended DEAD with no finisher outcome, the driver's end
+    (`run dead`, `run stalled` or `run killed at its limit`), so a killed run still leaves
+    its finding. It never raises: what it couldn't do is returned, and the report says so."""
+    finding = None
+    if end.kind == "DEAD":
+        if stop.reason in ("wall", "calls"):
+            kind = "killed at its limit"
+        else:
+            kind = "stalled" if snap.status == "stalled" else "dead"
+        finding = (snap.run_id or "unknown", kind, f"{end.kind}: {end.detail}")
+    try:
+        registry = Registry(state / "runs.db")
+    except (sqlite3.Error, OSError) as err:
+        return [f"the findings couldn't be recorded in {state.name}/runs.db: {err}"]
+    return reflect.record(registry, end=finding)
+
+
+def seeds_line(record: dict[str, Any]) -> str:
+    """The one line of the report and the end text on the seeds the run used."""
+    if record.get("problem"):
+        return (
+            f"the seeds this run used can't be turned into a used_seeds line ({record['problem']});"
+            f" seeds read: {record['seeds']}; count every seed it pre-registered as used"
+        )
+    if not record["seeds"]:
+        return "no seeds were used: the run's registry recorded none"
+    return (
+        f"seeds {record['seeds']} ({record['label']}) are used only in this run's registry;"
+        " they count as used elsewhere only once this line is committed to"
+        f" {record['settings']}: {record['used_seeds_line']}"
+    )
 
 
 # --- the commit and the folders --------------------------------------------------------
@@ -701,8 +828,15 @@ def preflight(
     return out
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, rehearsal: bool = False) -> int:
+    """The live command. `rehearsal` is for the rehearsal test alone, and the command line
+    can't set it: it lets a rehearsal-only case run."""
     args = parser().parse_args(argv)
+    if CASES[args.case].rehearsal_only and not rehearsal:
+        raise SystemExit(
+            f"{args.case} is a rehearsal-only case: a live run on it would spend fresh seeds,"
+            " which no go has named"
+        )
     if args.seconds > LIMIT_SECONDS or args.calls > LIMIT_CALLS:
         raise SystemExit(f"the limits are at most {LIMIT_SECONDS:.0f} s and {LIMIT_CALLS} calls")
     work = Path(args.work)
@@ -743,7 +877,11 @@ def main(argv: list[str] | None = None) -> int:
     out = report(args.case, snap, end, stop, sha)
     out["template_sha"] = _git(Path(args.template), "rev-parse", args.template_sha).stdout.strip()
     out["allow_same_vendor"] = args.allow_same_vendor
+    record = seeds_record(snap, state, clone, sha)  # never raises
+    out["findings"] = record_findings(state, snap, end, stop) or "recorded"  # never raises
+    out["seeds_used"] = seeds_line(record)
     (evidence / "report.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    (evidence / SEEDS_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     for key in (
         "case",
         "template_sha",
@@ -754,6 +892,7 @@ def main(argv: list[str] | None = None) -> int:
         "approval",
         "end",
         "expected",
+        "seeds_used",
     ):
         print(f"{key}: {json.dumps(out[key]) if isinstance(out[key], dict) else out[key]}")
     return 0 if out["expected"] == "as expected" else 1

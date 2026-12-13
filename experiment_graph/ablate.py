@@ -76,7 +76,7 @@ class Stratum:
     counted: int  # pairs where both runs count
     arm_passes: int  # over counted pairs
     normal_passes: int
-    mean_difference: float | None  # over pairs with a difference
+    mean_difference: float | None  # over counted pairs with a difference
     differences: int
 
 
@@ -195,7 +195,8 @@ def compare(runs_db: Path, key_file: Path) -> Comparison:
     for key in sorted({(q.arm, q.implementer) for q in pairs}):
         group = [q for q in pairs if (q.arm, q.implementer) == key]
         counted = [q for q in group if q.counted]
-        diffs = [q.difference for q in group if q.difference is not None]
+        # Only pairs whose runs both ended and count (codex, PR 4 row 4).
+        diffs = [q.difference for q in counted if q.difference is not None]
         strata.append(
             Stratum(
                 key[0], key[1], len(group), len(counted),
@@ -232,8 +233,8 @@ def _table(c: Comparison) -> list[str]:
     lines += [
         "",
         "A pair is an ablation run and a normal run with the same seed and implementer.",
-        "Passes are over counted pairs (both runs count by `routing.outcome`); the paired",
-        "difference is over every pair with two gate results, passing or not.",
+        "Passes are over counted pairs (both runs ended and count by `routing.outcome`); the",
+        "paired difference is over counted pairs with two gate results, passing or not.",
     ]
     return lines
 
@@ -268,6 +269,14 @@ def _proposal(c: Comparison, date: str) -> str:
 
 def ablate(repo: Path, runs_db: Path, key_file: Path, *, date: str | None = None) -> Result:
     c = compare(runs_db, key_file)
+    if c.mismatched:  # a deleted or changed routing row blocks, never drops (PR 4 row 5)
+        return Result(
+            c,
+            f"not proposing: the routing table doesn't match the signed plan of run(s)"
+            f" {', '.join(c.mismatched)} (rows deleted or changed, or a signed arm that"
+            " isn't the planned one); find what changed the routing table, then rerun",
+            None,
+        )
     arms = c.arms()
     if not arms:
         return Result(c, "no ablation arm in the routing plans: nothing to compare", None)

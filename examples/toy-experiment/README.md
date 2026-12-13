@@ -39,7 +39,8 @@ python judge.py experiments/runs/<code_sha>/evidence.json
 
 - `experiment.md`: the pre-registration. `threshold.toml` is its machine-readable bar.
 - `train.py`: candidate (`--seed`, `--out`), baseline (`--baseline`) and `--smoke`.
-- `judge.py`: passes only if the mean paired improvement meets `min_improvement`.
+- `judge.py`: passes only if the mean paired improvement meets `min_improvement`, its
+  interval excludes 0 and p ≤ `alpha` (`ml_checks.stats`); too few seeds is inconclusive.
 - `make_data.py`: regenerates `data/patients.csv`.
 - `experiments/verify.toml`: settings for `verify`, and `protected`, the files that score
   the candidate.

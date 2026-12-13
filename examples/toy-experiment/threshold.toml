@@ -2,3 +2,4 @@
 metric = "accuracy"
 min_improvement = 0.15
 higher_is_better = true
+alpha = 0.05

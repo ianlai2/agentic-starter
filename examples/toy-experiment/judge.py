@@ -5,14 +5,17 @@
 Runs ``verify check-evidence`` on the evidence first (it must match the code and
 data, and the pre-registration must have been committed before the code that
 produced it), then reads ``threshold.toml`` (``metric``, ``min_improvement``,
-``higher_is_better``) and passes only if the mean improvement over at least 5
-distinct seeds is at least ``min_improvement``. The improvement is candidate -
-baseline when higher is better, and baseline - candidate when lower is better
-(a loss); a threshold that doesn't declare the direction is refused.
+``higher_is_better``, and ``alpha``, default 0.05) and judges the paired
+differences with ``ml_checks.stats.verdict``: PASS only if the mean improvement is
+at least ``min_improvement``, its 95% interval excludes 0, and the one-sided
+sign-flip p is at most ``alpha``. The improvement is candidate - baseline when
+higher is better, and baseline - candidate when lower is better (a loss); the
+direction is applied once, in ``stats``. Too few seeds to reach ``alpha`` (5 for
+0.05) is INCONCLUSIVE ("insufficient seeds"), exit 3, never a pass.
 Fails closed: evidence check-evidence refuses, fewer than 5 distinct seeds, a
 repeated seed, a missing baseline, seed pair or metric, a metric that isn't a number
 (a boolean included), a metric block that isn't an object, unparseable evidence or an
-incomplete threshold are failures, never a pass. It makes no significance claim.
+incomplete threshold are failures, never a pass.
 
 ``verify`` records; this decides. Run it from the project root.
 """
@@ -25,15 +28,21 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from ml_checks import stats
 from ml_checks.errors import CheckFailed
-from ml_checks.regression import assert_golden_metric
 from ml_checks.verify import VerifyError, check_evidence
 
 THRESHOLD = Path("threshold.toml")
 MIN_SEEDS = 5
+DEFAULT_ALPHA = 0.05
+EXIT_INCONCLUSIVE = 3  # 0 pass, 1 fail, 2 usage
 
 
-def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool]:
+class Inconclusive(CheckFailed):
+    """Too few seeds to test at the pre-registered alpha: never a pass."""
+
+
+def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool, float]:
     if not path.is_file():
         raise CheckFailed(f"{path} not found: pre-register the threshold before judging")
     try:
@@ -43,15 +52,23 @@ def load_threshold(path: Path = THRESHOLD) -> tuple[str, float, bool]:
     metric, bar = data.get("metric"), data.get("min_improvement")
     if not isinstance(metric, str) or not metric:
         raise CheckFailed(f'{path} needs metric = "<name>"')
-    if not isinstance(bar, int | float) or isinstance(bar, bool):
-        raise CheckFailed(f"{path} needs min_improvement = <number>, got {bar!r}")
+    if not isinstance(bar, int | float) or isinstance(bar, bool) or not math.isfinite(bar):
+        raise CheckFailed(f"{path} needs min_improvement = <finite number>, got {bar!r}")
     higher = data.get("higher_is_better")
     if not isinstance(higher, bool):
         raise CheckFailed(
             f"{path} needs higher_is_better = true (accuracy, AUC) or false (a loss, an error"
             f" rate), got {higher!r}: without it a worse loss reads as a gain"
         )
-    return metric, float(bar), higher
+    alpha = data.get("alpha", DEFAULT_ALPHA)
+    if (
+        not isinstance(alpha, int | float)
+        or isinstance(alpha, bool)
+        or not math.isfinite(alpha)
+        or not 0 < alpha < 1
+    ):
+        raise CheckFailed(f"{path}: alpha must be a number in (0, 1), got {alpha!r}")
+    return metric, float(bar), higher, float(alpha)
 
 
 def _per_seed(evidence: dict[str, Any], side: str) -> dict[str, Any]:
@@ -107,22 +124,22 @@ def paired_improvements(evidence: dict[str, Any], metric: str) -> list[float]:
 
 
 def decide(evidence: object, threshold_path: Path = THRESHOLD) -> str:
-    """The verdict on evidence already checked; raises CheckFailed below the bar."""
-    metric, bar, higher_is_better = load_threshold(threshold_path)
+    """The verdict on evidence already checked. Raises CheckFailed on a fail, and
+    Inconclusive (a CheckFailed) on insufficient seeds."""
+    metric, bar, higher_is_better, alpha = load_threshold(threshold_path)
     if not isinstance(evidence, dict):
         raise CheckFailed("evidence is not valid JSON evidence (not an object)")
-    raw = paired_improvements(evidence, metric)  # candidate - baseline
-    diffs = raw if higher_is_better else [-d for d in raw]  # the direction, applied once
-    mean = math.fsum(diffs) / len(diffs)
+    raw = paired_improvements(evidence, metric)  # candidate - baseline; stats orients it
+    v = stats.verdict(raw, min_improvement=bar, higher_is_better=higher_is_better, alpha=alpha)
     summary = (
-        f"mean paired improvement in {metric} over {len(diffs)} seeds: {mean:+.4f} "
-        f"(per seed {', '.join(f'{d:+.4f}' for d in diffs)}); min_improvement {bar},"
-        f" {'higher' if higher_is_better else 'lower'} is better"
+        f"{metric}, {'higher' if higher_is_better else 'lower'} is better: {v.summary()}"
+        f" (per seed {', '.join(f'{d:+.4f}' for d in v.per_seed)}); min_improvement {bar},"
+        f" alpha {alpha:g}"
     )
-    try:
-        assert_golden_metric(mean, golden=bar, tolerance=0.0, name=f"{metric} improvement")
-    except CheckFailed as err:
-        raise CheckFailed(f"{summary}: below the pre-registered bar. {err}") from None
+    if v.status == "inconclusive":
+        raise Inconclusive(f"{summary}: " + "; ".join(v.reasons))
+    if v.status != "pass":
+        raise CheckFailed(f"{summary}: " + "; ".join(v.reasons))
     return summary
 
 
@@ -142,6 +159,9 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         summary = judge(Path(argv[1]))
+    except Inconclusive as err:
+        print(f"INCONCLUSIVE: {err}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE
     except CheckFailed as err:
         print(f"FAIL: {err}", file=sys.stderr)
         return 1

@@ -7,7 +7,9 @@ something ran on.
 
 Finds: home-directory paths (`/home/<name>/`, `/Users/<name>/`, `C:\\Users\\<name>\\`,
 `/root/`), email addresses outside the reserved example domains and no-reply senders,
-and the phrases "my PC" and "the user's PC".
+the phrases "my PC" and "the user's PC", a coding agent's session-page address or session id
+(`claude.ai/code/session_...`, `session_01...`), and an operating system's version on a line
+with the word "machine" (`a machine running Linux 6.18`).
 
 Can't catch: a person's or account's name written as plain words, a path written
 relative or with `~`, hostnames, tokens or keys (other scanners), text inside images or
@@ -39,7 +41,16 @@ PATTERNS = (
         re.compile(r"\bthe user['\u2019]s PC\b", re.I),
         'the phrase "the user\'s PC" (say what ran, not whose machine)',
     ),
+    (
+        re.compile(r"claude\.ai/code/session_\w+|\bsession_01[A-Za-z0-9]{16,}"),
+        "a session page (an account's page: leave it out of public text)",
+    ),
 )
+# An operating system and its version, which beside "machine" says what someone's machine is.
+SYSTEM_VERSION = re.compile(
+    r"\b(?:Linux|Windows|macOS|OS X|Darwin|Ubuntu|Debian|Fedora|kernel)\s+v?\d+(?:\.\d+)*\b", re.I
+)
+MACHINE = re.compile(r"\bmachines?\b", re.I)
 # Addresses that identify nobody: RFC 2606 example domains and no-reply senders.
 ALLOWED_EMAIL = re.compile(
     r"@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|example|invalid|test|localhost)$"
@@ -59,6 +70,10 @@ def problems(text: str, where: str = "") -> list[str]:
             for match in pattern.finditer(line):
                 if what == "an email address" and ALLOWED_EMAIL.search(match.group(0)):
                     continue
+                found.append(f"{where}{n}: {what}: {match.group(0)!r}")
+        if MACHINE.search(line):
+            for match in SYSTEM_VERSION.finditer(line):
+                what = 'a system version beside "machine" (say what ran, not what machine)'
                 found.append(f"{where}{n}: {what}: {match.group(0)!r}")
     return found
 

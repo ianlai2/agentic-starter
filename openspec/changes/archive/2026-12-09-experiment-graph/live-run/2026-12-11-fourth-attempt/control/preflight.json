@@ -1,0 +1,73 @@
+{
+  "problems": [],
+  "python": "<scratch>/livevenv/bin/python",
+  "child_env": [
+    "HOME",
+    "HTTPS_PROXY",
+    "LC_CTYPE",
+    "NODE_EXTRA_CA_CERTS",
+    "NO_PROXY",
+    "PATH",
+    "PYTHONIOENCODING",
+    "PYTHONPATH",
+    "REQUESTS_CA_BUNDLE",
+    "SHELL",
+    "SSL_CERT_FILE",
+    "TEMP",
+    "TERM",
+    "TMP",
+    "TMPDIR",
+    "XDG_DATA_DIRS",
+    "https_proxy",
+    "no_proxy"
+  ],
+  "agent_env": [
+    "HOME",
+    "HTTPS_PROXY",
+    "LC_CTYPE",
+    "NODE_EXTRA_CA_CERTS",
+    "NO_PROXY",
+    "PATH",
+    "REQUESTS_CA_BUNDLE",
+    "SHELL",
+    "SSL_CERT_FILE",
+    "TEMP",
+    "TERM",
+    "TMP",
+    "TMPDIR",
+    "XDG_DATA_DIRS",
+    "https_proxy",
+    "no_proxy"
+  ],
+  "cli": {
+    "implementer": {
+      "exe": "<scratch>/claude340/node_modules/.bin/claude",
+      "version": "2.1.340"
+    },
+    "coordinator": {
+      "exe": "<scratch>/claude340/node_modules/.bin/claude",
+      "version": "2.1.340"
+    },
+    "proposer": {
+      "exe": "<scratch>/claude340/node_modules/.bin/claude",
+      "version": "2.1.340"
+    },
+    "verifier": {
+      "exe": "<scratch>/claude340/node_modules/.bin/claude",
+      "version": "2.1.340"
+    },
+    "finisher": {
+      "exe": "<scratch>/claude340/node_modules/.bin/claude",
+      "version": "2.1.340"
+    }
+  },
+  "proposer_bound": 12,
+  "check_graph": "passes",
+  "argv": {
+    "implementer": "<scratch>/claude340/node_modules/.bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob,Edit,Write,MultiEdit --permission-mode dontAsk --model sonnet",
+    "coordinator": "<scratch>/claude340/node_modules/.bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob --permission-mode dontAsk --model sonnet",
+    "proposer": "<scratch>/claude340/node_modules/.bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob --permission-mode dontAsk --model sonnet",
+    "verifier": "<scratch>/claude340/node_modules/.bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob --permission-mode dontAsk --model sonnet",
+    "finisher": "<scratch>/claude340/node_modules/.bin/claude -p --output-format json --strict-mcp-config --settings <scratch>/claude-settings.json --restricted --tools Read,Grep,Glob --permission-mode dontAsk --model sonnet"
+  }
+}

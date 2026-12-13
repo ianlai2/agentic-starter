@@ -53,7 +53,7 @@ Routing and ablation SHALL read results only from ledger rows the gates signed w
 - **THEN** it refuses, naming the work tree, so no implementer worktree can reach the file its reward comes from
 
 ### Requirement: Rewards read only signed, ordered, ended runs
-Routing rewards and ablation SHALL take each run's implementer, arm and seed from the plan the ledger signed (`routing.record` signs it), never from the unsigned routing table, and one plan per run SHALL be a uniqueness constraint. A run SHALL count only once its signed `end` marker (signed by the finisher, with the number of the run's stage rows before it) is its last stage row; then the latest decisive row SHALL decide, in order. The ledger SHALL refuse a detail that is not a finite JSON object, and the gates SHALL never sign one. A routing proposal's shares SHALL load back as a config, and an ablation proposal SHALL say an arm is a label while `graph.build(arm=...)` switches nothing off.
+Routing rewards and ablation SHALL take each run's implementer, arm and seed from the plan the ledger signed (`routing.record` signs it), never from the unsigned routing table, and one plan per run SHALL be a uniqueness constraint. A run SHALL count only once its signed `end` marker (signed by the finisher, with the number of the run's stage rows before it) is its last stage row; then the latest decisive row SHALL decide, in order. Once a stage row of a run can't be signed, the registry SHALL refuse that run's `end` marker, also after a restart: it SHALL persist the failed stage before `sign` returns, in the registry, or in the file beside it (`<runs.db>.unsigned`) when the database refuses that row too, and SHALL refuse the end marker when either names the run or can't be read. When neither can record it, `sign` SHALL raise `UnrecordedSign`, naming the run, and refuse every later sign of that run in the same process; a process started after that can't know of the failure, which is why the error is raised and not kept quiet. The ledger SHALL refuse a detail that is not a finite JSON object, and the gates SHALL never sign one. A routing proposal's shares SHALL load back as a config, and an ablation proposal SHALL say an arm is a label while `graph.build(arm=...)` switches nothing off.
 
 #### Scenario: A later failure outranks an earlier gate pass
 - **GIVEN** a run whose gate passed, then a reworked handoff whose job failed, then its end marker
@@ -85,13 +85,28 @@ Routing rewards and ablation SHALL take each run's implementer, arm and seed fro
 - **WHEN** the finisher signs the end marker
 - **THEN** the registry refuses the end marker, so the run never ends and counts neither way, and the old pass earns nothing
 
+#### Scenario: A failed sign that can't be recorded anywhere fails closed
+- **GIVEN** a stage row that can't be signed, while neither the database nor the file beside it can record the failure
+- **WHEN** the gate signs it, and then signs the run's end marker
+- **THEN** the first sign raises `UnrecordedSign` naming the run, the end marker is refused the same way, and another run still signs
+
+#### Scenario: A stage that failed to sign keeps the run from ending after a restart
+- **GIVEN** a run with a signed gate pass, whose later stage row could not be signed, because its detail isn't finite or because the database was locked
+- **WHEN** the orchestrator restarts (a new registry on the same file) and the finisher signs the end marker
+- **THEN** the end marker is refused, so the run counts neither way, while another run's end marker is still signed
+
+#### Scenario: A ledger cut before the end marker is refused
+- **GIVEN** a run with a signed gate pass and a later signed failing job, whose failing job row is deleted from the end of the ledger before the end marker is signed (the chain stays valid)
+- **WHEN** a restarted orchestrator (a new registry on the same file) signs the end marker
+- **THEN** the end marker is refused, because the registry counted the run's stage rows as it signed them and the ledger now holds fewer, so the run counts neither way; a run whose rows are all there still ends
+
 #### Scenario: One plan per run, even from two connections
 - **GIVEN** a run with a recorded plan
 - **WHEN** a second plan row for it is inserted directly
 - **THEN** the database refuses it
 
 #### Scenario: A signed number must be finite
-- **GIVEN** a gate outcome with a NaN gain, and ledger rows whose detail is NaN or not an object under a valid MAC
+- **GIVEN** a gate outcome with a NaN gain, and ledger rows whose detail is NaN, a number such as `1e999` that parses to infinity (at the top or nested), or not an object, under a valid MAC
 - **WHEN** the gate signs it, and the ledger is read
 - **THEN** nothing is signed, and reading refuses the ledger
 
@@ -181,6 +196,16 @@ Each routing plan SHALL be written to a `routing` table in `runs.db`, one row pe
 - **GIVEN** a run planned with an ablation arm whose gates signed a different arm
 - **WHEN** ablation compares runs
 - **THEN** that run is left out and listed
+
+#### Scenario: Ablation means only over ended pairs
+- **GIVEN** six pairs of one arm, one of whose ablation runs never ended, with a large gain
+- **WHEN** ablation compares them
+- **THEN** the mean paired difference is over the five counted pairs only, and says so
+
+#### Scenario: Deleted routing rows block the proposal
+- **GIVEN** enough pairs for a proposal, and the unsigned routing rows of one ablation run deleted
+- **WHEN** ablation runs
+- **THEN** it writes no proposal, and its message names the run whose signed plan the routing table no longer matches
 
 #### Scenario: Enough runs
 - **GIVEN** an ablation arm with at least the minimum counted pairs

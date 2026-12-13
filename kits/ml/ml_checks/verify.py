@@ -5,7 +5,9 @@ Steps, in order (the verify-experiment skill walks an agent through them):
 * ``doctor``          environment and config checks; names the fix for each problem
 * ``launch``          the smoke command, bounded by ``launch_timeout`` seconds
 * ``drive``           the eval command once per seed (at least 5, none repeated), plus the
-                      optional ``baseline`` command on the same seeds
+                      registered baseline on the same seeds (``--baseline NAME`` picks one
+                      of ``[verify.baselines.<name>]``; the old single ``baseline`` is
+                      ``default``), whose name the evidence records
 * ``evidence``        writes ``experiments/runs/<code_sha>/evidence.json``
 * ``check-evidence``  is this evidence still valid at the current HEAD?
 * ``cleanup``         removes temporary outputs listed in ``verify.toml``
@@ -111,7 +113,9 @@ class Settings:
     smoke: str
     eval: str
     seeds: list[int]
-    baseline: str | None
+    # name -> command: each [verify.baselines.<name>] command, or the old single
+    # `baseline` read as "default" (read_baselines).
+    baselines: dict[str, str]
     launch_timeout: float
     run_timeout: float
     data: list[str]
@@ -155,6 +159,65 @@ def _changed_since(root: Path, code_sha: str) -> list[str]:
     return [p for p in changed if p and not TOOL_OUTPUT.fullmatch(p)]
 
 
+DEFAULT_BASELINE = "default"
+
+
+def read_baselines(raw: dict[str, Any]) -> dict[str, str]:
+    """The baselines a [verify] table registers, name -> command: each
+    `[verify.baselines.<name>] command = "..."`, or the old single `baseline = "..."` read
+    as "default"; none is {}. Both forms at once, an empty table, a name without a command
+    or a command without {seed} is refused, naming the fix. The experiment graph's gate
+    reads the same way (`gates.registered_baselines`), and a test holds the two together."""
+    old, named = raw.get("baseline"), raw.get("baselines")
+    if old is not None and named is not None:
+        raise VerifyError(
+            f"{CONFIG_PATH}: [verify] has both 'baseline' and [verify.baselines]: keep one,"
+            " moving the single command to [verify.baselines.default]"
+        )
+    if named is None and old is None:
+        return {}
+    if named is None:
+        named = {DEFAULT_BASELINE: {"command": old}}
+    if not isinstance(named, dict) or not named:
+        raise VerifyError(
+            f"{CONFIG_PATH}: [verify.baselines] names no baseline: add"
+            ' [verify.baselines.<name>] with command = "<command with {seed}>"'
+        )
+    out = {}
+    for name, entry in named.items():
+        command = entry.get("command") if isinstance(entry, dict) else None
+        if not isinstance(command, str) or not command.strip():
+            raise VerifyError(
+                f'{CONFIG_PATH}: baseline {name!r} needs command = "<command with {{seed}}>"'
+            )
+        if not _uses_seed(command):
+            raise VerifyError(
+                f"{CONFIG_PATH}: the baseline {name!r} command has no {{seed}}, so every seed"
+                " would run the same thing. Pass the seed to your script with {seed}"
+            )
+        out[str(name)] = command
+    return out
+
+
+def choose_baseline(settings: Settings, name: str | None) -> str | None:
+    """The baseline a run compares with: `name` (`--baseline`), which must be registered;
+    unnamed, the only registered one, or none when none is registered. Several and none
+    named is refused: the run would have to guess which one the pre-registration meant."""
+    if name is not None:
+        if name not in settings.baselines:
+            raise VerifyError(
+                f"--baseline {name!r}: {CONFIG_PATH} registers baselines"
+                f" {sorted(settings.baselines)}"
+            )
+        return name
+    if len(settings.baselines) > 1:
+        raise VerifyError(
+            f"{CONFIG_PATH} registers baselines {sorted(settings.baselines)}: pass --baseline"
+            " NAME, the one the pre-registration names"
+        )
+    return next(iter(settings.baselines), None)
+
+
 def load_settings(root: Path) -> Settings:
     path = root / CONFIG_PATH
     if not path.is_file():
@@ -178,17 +241,16 @@ def load_settings(root: Path) -> Settings:
             'experiment.md"]). check-evidence refuses results run in the same commit that wrote '
             "them, and an empty list would switch that check off"
         )
-    for key in ("eval", "baseline"):
-        if raw.get(key) and not _uses_seed(str(raw[key])):
-            raise VerifyError(
-                f"{CONFIG_PATH}: the '{key}' command has no {{seed}}, so every seed would run "
-                "the same thing. Pass the seed to your script with {seed}"
-            )
+    if not _uses_seed(str(raw["eval"])):
+        raise VerifyError(
+            f"{CONFIG_PATH}: the 'eval' command has no {{seed}}, so every seed would run "
+            "the same thing. Pass the seed to your script with {seed}"
+        )
     return Settings(
         smoke=str(raw["smoke"]),
         eval=str(raw["eval"]),
         seeds=[int(s) for s in raw["seeds"]],
-        baseline=str(raw["baseline"]) if raw.get("baseline") else None,
+        baselines=read_baselines(raw),
         launch_timeout=float(raw.get("launch_timeout", 120)),
         run_timeout=float(raw.get("run_timeout", 3600)),
         data=[str(p) for p in raw.get("data", [])],
@@ -476,9 +538,10 @@ def _seed_metrics(root: Path, command: str, seed: int, out: Path, timeout: float
     return data
 
 
-def drive(root: Path) -> Path:
+def drive(root: Path, baseline: str | None = None) -> Path:
     runs = _runs_root(root)
     settings = load_settings(root)
+    name = choose_baseline(settings, baseline)
     _require_seeds(settings)
     dirty = _dirty_outside_runs(root)
     if dirty:
@@ -496,11 +559,12 @@ def drive(root: Path) -> Path:
         record["per_seed"][str(seed)] = _seed_metrics(
             root, settings.eval, seed, run_dir / f"seed-{seed}.json", settings.run_timeout, "eval"
         )
-    if settings.baseline:
+    if name is not None:
+        record["baseline_name"] = name
         record["baseline"] = {
             str(seed): _seed_metrics(
                 root,
-                settings.baseline,
+                settings.baselines[name],
                 seed,
                 run_dir / f"baseline-seed-{seed}.json",
                 settings.run_timeout,
@@ -524,10 +588,17 @@ def _latest_drive(root: Path) -> dict[str, Any]:
     return data
 
 
-def evidence(root: Path) -> Path:
+def evidence(root: Path, baseline: str | None = None) -> Path:
     runs = _runs_root(root)
     settings = load_settings(root)
     record = _latest_drive(root)
+    # A drive from before named baselines ran the single one, "default".
+    ran = str(record.get("baseline_name", DEFAULT_BASELINE)) if "baseline" in record else None
+    if baseline is not None and ran != baseline:
+        raise VerifyError(
+            f"--baseline {baseline!r}, but the latest drive ran baseline {ran!r}:"
+            f" repeat drive with --baseline {baseline}"
+        )
     bad = _non_finite(record["per_seed"], "metric") + _non_finite(
         record.get("baseline", {}), "baseline"
     )
@@ -553,11 +624,16 @@ def evidence(root: Path) -> Path:
         "metrics": {"per_seed": record["per_seed"], "summary": _summary(record["per_seed"])},
         "config": _resolved_config(root, settings.config),
         "data_hash": data_hash,
-        "commands": {"smoke": settings.smoke, "eval": settings.eval, "baseline": settings.baseline},
+        "commands": {
+            "smoke": settings.smoke,
+            "eval": settings.eval,
+            "baseline": settings.baselines.get(ran) if ran is not None else None,
+        },
         "versions": _versions(settings.required_packages),
     }
     if "baseline" in record:
         data["baseline"] = {
+            "name": ran,
             "per_seed": record["baseline"],
             "summary": _summary(record["baseline"]),
         }
@@ -629,6 +705,9 @@ def validate_evidence(data: dict[str, Any]) -> list[str]:
         problems += _non_finite(base, "baseline")
         problems += _uneven_metrics(base, "baseline")
         problems += _summary_mismatch(baseline, "baseline")
+        named = data["baseline"].get("name") if isinstance(data["baseline"], dict) else None
+        if named is not None and (not isinstance(named, str) or not named.strip()):
+            problems.append(f"baseline name must be a non-empty string, got {named!r}")
     versions = data.get("versions")
     packages = versions.get("packages") if isinstance(versions, dict) else None
     if not isinstance(packages, dict):
@@ -913,6 +992,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("path", nargs="?", help="evidence.json for check-evidence")
     parser.add_argument("--root", default=".", help="repository root (default: .)")
     parser.add_argument(
+        "--baseline",
+        metavar="NAME",
+        help="drive, evidence: the registered baseline to run (the one the pre-registration"
+        " names); may be left out when one is registered",
+    )
+    parser.add_argument(
         "--skip-data-hash",
         action="store_true",
         help="check-evidence: don't re-hash the data (for CI without the dataset)",
@@ -936,9 +1021,9 @@ def main(argv: list[str] | None = None) -> int:
             print(launch(root), end="")
             print("✓ smoke run passed")
         elif args.step == "drive":
-            print(f"✓ runs recorded in {drive(root).relative_to(root)}")
+            print(f"✓ runs recorded in {drive(root, args.baseline).relative_to(root)}")
         elif args.step == "evidence":
-            print(f"✓ evidence written to {evidence(root).relative_to(root)}")
+            print(f"✓ evidence written to {evidence(root, args.baseline).relative_to(root)}")
         elif args.step == "check-evidence":
             if not args.path:
                 parser.error("check-evidence needs the path to an evidence.json")

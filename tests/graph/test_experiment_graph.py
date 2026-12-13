@@ -12,6 +12,7 @@ import dataclasses
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import tomllib
@@ -24,6 +25,7 @@ import pytest
 from agentgraph.core import (
     HUMAN,
     AgentInput,
+    InvalidAction,
     Limits,
     Orchestrator,
     PreconditionMissing,
@@ -40,8 +42,13 @@ from experiment_graph.registry import Registry
 SEEDS = tomllib.loads((EXAMPLE / "experiments" / "verify.toml").read_text(encoding="utf-8"))[
     "verify"
 ]["seeds"]
+# Steering's item 5d: every pre-registration states its hypothesis and names its baseline.
+HYPOTHESIS = 'hypothesis = "C=0.5 lifts accuracy over the majority baseline by the bar"\n'
+BASELINE = 'baseline = "default"\n'
 PREREG = (
-    f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
+    HYPOTHESIS
+    + BASELINE
+    + f'metric = "accuracy"\nmin_improvement = 0.15\nhigher_is_better = true\nseeds = {SEEDS}\n'
     "[budget]\nmax_calls = 30\n"
 )
 
@@ -438,9 +445,21 @@ def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, bud
         seen.append((inp.system, inp.retry_error))
         return propose(inp, ctx)
 
-    during = _approve_when_asked() if budget <= 5 else None
-    # A refused budget ends the run in seconds (it stalls); 30 s keeps a mutant that asks
-    # the human anyway from waiting out the default 120 s on every CI run.
+    async def never_asked(orc: Orchestrator, run_id: str) -> None:
+        # Fails at the first question to the human, never by waiting out a clock: the
+        # refusal shows in the proposer's next call, a question in the human's mailbox.
+        def refused() -> bool:
+            return any("above the run's bound" in error for _, error in seen)
+
+        await until(
+            "the proposer gate refused or the human was asked",
+            lambda: refused() or bool(_human_asks(orc, run_id)),
+        )
+        asked = _human_asks(orc, run_id)
+        assert asked == [], f"a budget above the run's bound went to the human: {asked}"
+
+    during = _approve_when_asked() if budget <= 5 else never_asked
+    # A refused budget ends the run in seconds (it stalls).
     run = run_graph(
         project,
         tmp_path,
@@ -463,7 +482,8 @@ def test_the_proposer_gets_the_runs_call_bound(toy: Project, tmp_path: Path, bud
     ("old", "new", "said"),
     [("min_improvement = 0.15", "min_improvement = 0.01", "min_improvement 0.15"),
      ('metric = "accuracy"', 'metric = "auc"', "metric 'accuracy'"),
-     ("higher_is_better = true", "higher_is_better = false", "higher_is_better True")],
+     ("higher_is_better = true", "higher_is_better = false", "higher_is_better True"),
+     ("higher_is_better = true", "higher_is_better = true\nalpha = 0.1", "alpha 0.05")],
 )  # fmt: skip
 def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
     toy: Project, tmp_path: Path, old: str, new: str, said: str
@@ -474,6 +494,7 @@ def test_the_proposer_cant_pre_register_other_terms_than_the_projects(
     base-binding check caught it, after the implementer and the job had spent their calls.
     The proposer gate compares the same files at the base before the human is asked."""
     refused = _refused_before_the_human(toy, tmp_path, PREREG, old, new)
+    assert refused
     assert all("threshold.toml at the base registers" in e and said in e for e in refused), refused
 
 
@@ -528,6 +549,7 @@ def test_the_proposer_cant_pre_register_seeds_the_job_wont_run(
         toy, tmp_path, PREREG, f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]"
     )
     said = f"experiments/verify.toml at the base lists seeds {SEEDS}, the seeds the job runs"
+    assert refused
     assert all(said in e and f"write seeds = {SEEDS}" in e for e in refused), refused
 
 
@@ -537,8 +559,11 @@ def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> Non
     and the gate refused the budget, then the terms, then the seeds, one per retry. A
     proposal wrong in all three now gets one refusal that names each, so one retry can fix
     them all."""
-    wrong = PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05").replace(
-        f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]"
+    wrong = (
+        PREREG.replace("min_improvement = 0.15", "min_improvement = 0.05")
+        .replace(f"seeds = {SEEDS}", "seeds = [1, 2, 3, 4, 5, 6, 7, 8]")
+        .replace(HYPOTHESIS, "")  # steering's item 5d: and neither statement
+        .replace(BASELINE, "")
     )
     refused = _refused_before_the_human(
         toy, tmp_path, wrong, "max_calls = 30", "max_calls = 30", max_calls=12
@@ -546,7 +571,10 @@ def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> Non
     first = refused[0]
     # agentgraph keeps only the first 500 characters of a refusal (the seeds' reason falls
     # past them here), so every fix comes first, in that span.
-    fixes = f"write min_improvement = 0.15, seeds = {SEEDS}, max_calls at most 12; why:"
+    fixes = (
+        f"write min_improvement = 0.15, seeds = {SEEDS}, max_calls at most 12,"
+        ' hypothesis = "<one line, at most 300 characters>", baseline = "default"; why:'
+    )
     assert fixes in first[:500], first
     for said in (
         "max_calls = 30, above the run's bound of 12 agent calls",
@@ -554,6 +582,95 @@ def test_one_refusal_names_every_difference(toy: Project, tmp_path: Path) -> Non
     ):
         assert said in first, first
     assert len(set(refused)) == 1, refused  # the same proposal, the same single refusal
+
+
+STATEMENT_CASES = {
+    "no-hypothesis": (HYPOTHESIS, "", 'hypothesis = "<one line'),
+    "empty-hypothesis": (HYPOTHESIS, 'hypothesis = "  "\n', "hypothesis is empty"),
+    "two-lines": (HYPOTHESIS, 'hypothesis = "it lifts\\naccuracy"\n', "one line"),
+    "line-separator": (HYPOTHESIS, 'hypothesis = "it lifts\\u2028accuracy"\n', "one line"),
+    "too-long": (HYPOTHESIS, f'hypothesis = "{"x" * 301}"\n', "301 characters, at most 300"),
+    "not-text": (HYPOTHESIS, "hypothesis = 3\n", 'hypothesis = "<one line'),
+    "no-baseline": (BASELINE, "", 'baseline = "default"'),
+    "unregistered-baseline": (BASELINE, 'baseline = "other"\n', "registers baselines ['default']"),
+}
+
+
+@pytest.mark.scenario("A pre-registration without its hypothesis or baseline is refused")
+@pytest.mark.parametrize("case", list(STATEMENT_CASES), ids=list(STATEMENT_CASES))
+def test_a_preregistration_must_state_its_hypothesis_and_baseline(
+    toy: Project, tmp_path: Path, case: str
+) -> None:
+    """Steering's item 5d: a pre-registration states what the change should show (one line,
+    at most 300 characters; a TOML escape that breaks the line counts) and the baseline it
+    is compared against, by a name the base registers. Each problem is refused before the
+    human is asked, led by its fix."""
+    old, new, said = STATEMENT_CASES[case]
+    refused = _refused_before_the_human(toy, tmp_path, PREREG, old, new)
+    first = refused[0]
+    assert first.removeprefix("InvalidAction: ").startswith("write ") and said in first, first
+    assert first.index("; why:") < 500, first
+
+
+@pytest.mark.scenario("A baseline the base doesn't register is refused")
+def test_a_baseline_registered_only_in_the_working_copy_is_refused(
+    toy: Project, tmp_path: Path
+) -> None:
+    """The baselines are read at the base with `git show`, never from a working copy: one
+    added to experiments/verify.toml without a commit is not registered."""
+    project = copy_project(toy, tmp_path / "p")
+    settings = project.root / "experiments" / "verify.toml"
+    text = settings.read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("baseline = "))
+    command = line.split("=", 1)[1].strip()
+    moved = text.replace(line + "\n", "") + f"\n[verify.baselines.other]\ncommand = {command}\n"
+    settings.write_text(moved, encoding="utf-8")  # valid settings, never committed
+    reg = gates.registered_terms(project.root, project.git("rev-parse", "HEAD").strip())
+    assert reg.baselines == {"default": "python train.py --baseline --seed {seed} --out {out}"}
+    proposer = gates.ProposerGate(None, [], project.root)
+    other = gates.parse_preregistration(PREREG.replace(BASELINE, 'baseline = "other"\n'))
+    with pytest.raises(InvalidAction, match=re.escape("registers baselines ['default']")):
+        proposer._registered(other, "this-run")
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ('baseline = "b --seed {seed}"\n', {"default": "b --seed {seed}"}),
+        ('[verify.baselines.majority]\ncommand = "m --seed {seed}"\n'
+         '[verify.baselines.prior]\ncommand = "p {seed}"\n',
+         {"majority": "m --seed {seed}", "prior": "p {seed}"}),
+        ("", {}),
+        ('baseline = "b {seed}"\n[verify.baselines.x]\ncommand = "x {seed}"\n', "both"),
+        ("[verify.baselines]\n", "names no baseline"),
+        ("[verify.baselines.x]\nrun = 1\n", "command"),
+        ('[verify.baselines.x]\ncommand = "x"\n', "{seed}"),
+    ],
+    ids=["old-form", "named", "none", "both-forms", "empty-table", "no-command", "no-seed"],
+)  # fmt: skip
+def test_the_base_registers_baselines_by_name(
+    tmp_path: Path, settings: str, expected: dict[str, str] | str
+) -> None:
+    """`[verify.baselines.<name>] command = "..."`, or the old `baseline = "..."` read as `default`;
+    both at once, an empty table, a name without a command or a command without `{seed}` is
+    refused, naming the fix."""
+    repo = tmp_path / "repo"
+    (repo / "experiments").mkdir(parents=True)
+    head = '[verify]\npreregistration = ["t.toml"]\nseeds = [1]\n'
+    (repo / "experiments" / "verify.toml").write_text(head + settings, encoding="utf-8")
+    (repo / "t.toml").write_text(
+        'metric = "a"\nmin_improvement = 0.1\nhigher_is_better = true\n', encoding="utf-8"
+    )
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    base = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    if isinstance(expected, dict):
+        assert gates.registered_terms(repo, base.stdout.strip()).baselines == expected
+    else:
+        with pytest.raises(ValueError, match=re.escape(expected)):
+            gates.registered_terms(repo, base.stdout.strip())
 
 
 @pytest.mark.scenario("Code hands the proposer the registered terms")
@@ -575,7 +692,8 @@ def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Pa
         block = re.search(r"```toml\n(.*?)```", inp.system, re.S)
         if block is None:  # nothing to copy: decline, so the run ends at once
             return act(send=[("finisher", "the input offers no pre-registration")])
-        return act(artifacts={"preregistration": block.group(1)})
+        # The brief asks for the hypothesis in the proposer's words (steering's item 5d).
+        return act(artifacts={"preregistration": HYPOTHESIS + block.group(1)})
 
     async def approve_if_offered(orc: Orchestrator, run_id: str) -> None:
         await until("the proposer was called", lambda: bool(briefs))
@@ -597,14 +715,122 @@ def test_code_hands_the_proposer_the_registered_terms(toy: Project, tmp_path: Pa
         'metric = "accuracy"',
         "min_improvement = 0.15",
         "higher_is_better = true",
+        "alpha = 0.05",  # this branch compares alpha too; unstated, it is the default
         f"seeds = {SEEDS}",
         "max_calls = 12",
+        'baseline = "default"',
+        "- baselines (experiments/verify.toml), name: command at the base: default: python"
+        " train.py --baseline --seed {seed} --out {out}",
+        "A pre-registration the gate accepts once you add its hypothesis line",
     ):
         assert line in brief, (line, brief)
+    assert "hypothesis =" not in brief.split("```toml")[1], brief  # the proposer's own words
     assert "used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]" in brief
     assert "fresh: none, so leave confirmatory out" in brief, brief
     assert errors == [""], errors  # accepted on the first try
     assert run.artifact("approval") is not None
+
+
+@pytest.mark.scenario("A pre-registration without its hypothesis or baseline is refused")
+@pytest.mark.scenario("Code hands the proposer the registered terms")
+def test_a_verbatim_copy_of_the_brief_is_refused_once_with_the_hypothesis_fix(
+    toy: Project, tmp_path: Path
+) -> None:
+    """The brief's block carries no hypothesis (steering's item 5d: the proposer states it
+    in its own words); a proposer that copies the block as it stands is refused once, and
+    the refusal leads with the one line to add."""
+    project = copy_project(toy, tmp_path / "p")
+    base = gates._git(project.root, "rev-parse", "HEAD")
+    found = re.search(r"```toml\n(.*?)```", gates.proposer_brief(project.root, base, 12), re.S)
+    assert found is not None
+    proposer = gates.ProposerGate(None, [], project.root)
+    with pytest.raises(InvalidAction) as refused:
+        proposer._registered(gates.parse_preregistration(found.group(1)), "this-run")
+    assert str(refused.value).startswith(f"write {gates.HYPOTHESIS_FIX}; why:"), refused.value
+    proposer._registered(gates.parse_preregistration(HYPOTHESIS + found.group(1)), "this-run")
+
+
+@pytest.mark.scenario("The question shows the hypothesis and the baseline's command at the base")
+def test_the_question_shows_the_hypothesis_and_the_baselines_command_at_the_base(
+    toy: Project, tmp_path: Path
+) -> None:
+    """Steering's item 5d: the human approves what the change should show and what it is
+    compared with, so the question says both before the terms: the hypothesis, the
+    baseline's name and its command as registered at the base (read there, never in a
+    working copy), and the limit: no code checks that the change tests the hypothesis."""
+    project = copy_project(toy, tmp_path / "p")
+    run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
+    ask = _human_asks(run.orc, run.run_id)[0]
+    base = project.git("rev-parse", "HEAD").strip()[:12]
+    command = "python train.py --baseline --seed {seed} --out {out}"
+    said = [
+        "Hypothesis: C=0.5 lifts accuracy over the majority baseline by the bar",
+        f"Baseline: default, registered at {base} as: {command}",
+        "The verifier is asked to check that the change tests this hypothesis; no code checks it.",
+        f"The proposal beside what the base {base} registers:",
+    ]
+    at = [ask.rfind(line) for line in said]
+    assert all(i >= 0 for i in at) and at == sorted(at), (at, ask)
+
+
+@pytest.mark.scenario("The verifier is handed the approved hypothesis")
+def test_the_verifier_is_handed_the_approved_hypothesis_whole(toy: Project, tmp_path: Path) -> None:
+    """Steering's item 5d: the verifier is asked to fail a change that doesn't test the
+    approved hypothesis, so code hands it that hypothesis, whole, read from the approved
+    pre-registration, and says no code checks it."""
+    project = copy_project(toy, tmp_path / "p")
+    long = "x" * 120 + " the change lifts accuracy " + "y" * 150  # 296 characters, one line
+    prereg = PREREG.replace(HYPOTHESIS, f'hypothesis = "{long}"\n')
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=proposing(prereg)), _approve_when_asked()
+    )
+    assert run.agents["verifier"].calls, "the verifier was never reached"
+    shown = run.agents["verifier"].calls[0].system
+    assert f"> {long}\n" in shown, shown[-3000:]
+    assert "Fail a change whose diff doesn't test this hypothesis" in shown, shown[-3000:]
+    assert "No code checks that" in shown, shown[-3000:]
+    assert shown.index("## The approved hypothesis") < shown.index("## The change you judge")
+
+
+@pytest.mark.scenario("Evidence against another baseline is refused")
+def test_the_job_runs_the_approved_baseline_by_name(toy: Project, tmp_path: Path) -> None:
+    """Steering's item 5d: with two baselines registered at the base, the job runs the one
+    the approved pre-registration names (an unnamed drive is refused when several are
+    registered), the evidence records it, and bind holds the evidence to it."""
+    project = copy_project(toy, tmp_path / "p")
+    path = project.root / "experiments" / "verify.toml"
+    text = path.read_text(encoding="utf-8")
+    old = next(x for x in text.splitlines() if x.startswith("baseline = "))
+    command = old.split("=", 1)[1].strip()
+    tables = "".join(
+        f"\n[verify.baselines.{n}]\ncommand = {command}\n" for n in ("majority", "prior")
+    )
+    path.write_text(text.replace(old + "\n", "") + tables, encoding="utf-8")
+    project.commit_all("two named baselines")
+    prereg = PREREG.replace(BASELINE, 'baseline = "prior"\n')
+    run = run_graph(
+        project, tmp_path, cooperative(proposer=proposing(prereg)), _approve_when_asked()
+    )
+    record = json.loads(run.artifact("evidence") or "{}")
+    assert record, run.artifact("gate")
+    evidence = json.loads(project.git("show", f"{record['evidence_sha']}:{record['path']}"))
+    assert evidence["baseline"]["name"] == "prior", evidence["baseline"]
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate["bound_to_base"] != "fail", gate["bound_to_base_output"]
+
+
+def test_an_approved_block_without_its_statements_fails_every_consumer() -> None:
+    """Every consumer after approval refuses a pre-registration without a hypothesis or
+    baseline (it can't have passed the proposer gate): the job and bind through
+    `approved_statements`, the verifier's input by saying so and asking for a fail."""
+    bare = gates.parse_preregistration(PREREG.replace(HYPOTHESIS, "").replace(BASELINE, ""))
+    with pytest.raises(ValueError, match="lacks a usable hypothesis or baseline"):
+        gates.approved_statements(bare)
+    assert "Code could not read it" in gates.verifier_hypothesis(bare)
+    assert gates.approved_statements(gates.parse_preregistration(PREREG)) == (
+        "C=0.5 lifts accuracy over the majority baseline by the bar",
+        "default",
+    )
 
 
 @pytest.mark.scenario("The human sees the registered terms beside the proposal")
@@ -613,7 +839,9 @@ def test_the_human_sees_the_registered_terms_beside_the_proposal(
 ) -> None:
     """The request held only the proposer's text: steering saw that 0.01 differed from the
     registered 0.15 only because the driver's operator looked it up. The gate adds what the
-    base registers, kept apart from the proposer's text (the digest is over that text only)."""
+    base registers, kept apart from the proposer's text: the digest is over that text only,
+    and the code the human types binds that text, the run and the base together (codex,
+    PR 5 row 6: the scenario still said the code was the text's digest alone)."""
     project = copy_project(toy, tmp_path / "p")
     run = run_graph(project, tmp_path, cooperative(), _approve_when_asked())
     ask = _human_asks(run.orc, run.run_id)[0]
@@ -623,12 +851,17 @@ def test_the_human_sees_the_registered_terms_beside_the_proposal(
     for term, value in (("metric", "'accuracy'"), ("min_improvement", "0.15")):
         assert f"- {term}: proposed {value}; " + side.format(v=value) in ask, ask
     assert "- higher_is_better: proposed true; " + side.format(v="true") in ask, ask
+    assert "- alpha: proposed 0.05; " + side.format(v="0.05") in ask, ask
     assert "- seeds: proposed [3, 4, 5, 6, 7]; experiments/verify.toml [3, 4, 5, 6, 7]" in ask
     used = "used seeds (experiments/verify.toml used_seeds): [0, 1, 2, 3, 4, 5, 6, 7]"
     assert f"- {used}; fresh among the proposed: none" in ask, ask
     assert "an exploratory pre-registration (confirmatory = false)" in ask, ask
     assert ask.index("The proposal beside") > ask.index(PREREG.splitlines()[0]), ask
-    assert run.artifact("approval") is not None
+    approval = json.loads(run.artifact("approval") or "null")
+    text, full = run.artifact("preregistration") or "", project.git("rev-parse", "HEAD").strip()
+    assert approval["digest"] == gates.digest(text), approval
+    assert approval["code"] == gates.approval_code(text, run.run_id, full), approval
+    assert approval["code"] not in (gates.digest(text), gates.approval_code(text, "", "")), approval
 
 
 def asks_for_rework(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
@@ -731,7 +964,12 @@ def test_the_gpu_allowance_is_reserved_before_the_job_starts(
     seen: list[float] = []
 
     def verify(
-        self: gates.ExperimentJob, sha: str, ctx: RunContext, deadline: float, by: str
+        self: gates.ExperimentJob,
+        sha: str,
+        ctx: RunContext,
+        deadline: float,
+        by: str,
+        baseline: str,
     ) -> str:
         seen.append(Registry(self.registry.path).spent(ctx.run_id, "gpu_hours"))
         return ""
@@ -1000,11 +1238,14 @@ sys.modules[__name__] = _real
 def test_gate_kit_ignores_modules_planted_in_the_checkout(
     toy: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A root-level json.py in the implementer's commit (no protected script lives at the
-    root here, so the handoff's shadow rule lets it through) can't replace the standard
-    library inside the gate: the gate's check-evidence runs the real json."""
+    """A root-level json.py in the implementer's commit can't replace the standard library
+    inside the gate: the gate's check-evidence runs the real json. The handoff's shadow
+    rule would refuse it first, since the toy's verify commands run `train.py` from the
+    root (`gates.command_import_folders`, codex PR 3 row 2); this test checks the layer
+    behind that rule, so it switches the rule's folders off, and nothing else."""
     project = copy_project(toy, tmp_path / "p")
-    open_scoring(project, monkeypatch)  # no protected script at the root: json.py reaches the gate
+    open_scoring(project, monkeypatch)  # no protected script at the root
+    monkeypatch.setattr(gates, "command_import_folders", lambda *_: set())  # json.py gets through
 
     def plants_json(workdir: Path) -> None:
         _tune(workdir)
@@ -1514,6 +1755,136 @@ def test_the_gate_records_seed_freshness_and_labels_the_result(
     assert run.result.startswith(f"PASS ({label})"), run.result
     if label == "exploratory":
         assert "not a confirmed pass" in run.result, run.result
+    # Steering's item 5a: the registry's pass row carries the label too, so a reader of
+    # the registry alone never takes an exploratory pass for a confirmed one.
+    assert [r["label"] for r in run.registry.rows()] == [label], run.registry.rows()
+
+
+@pytest.mark.scenario("A rework round on the same seeds is exploratory")
+def test_a_rework_round_on_the_same_seeds_is_exploratory(toy: Project, tmp_path: Path) -> None:
+    """Codex, PR 5 row 1: a rework round reran the run's own seeds and kept the label
+    confirmatory, although the first results on them informed the reworked candidate.
+    Only the first evaluation on fresh seeds can confirm; after a rework the result on
+    the same seeds is exploratory, and the label, the outcome and the end say why."""
+    project = copy_project(toy, tmp_path / "p")
+    _mark_used(project, [])  # every seed fresh at the base
+    confirm = PREREG.replace("[budget]", "confirmatory = true\n[budget]")
+    verdicts: list[str] = []
+
+    def propose_this(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": confirm})
+
+    def rework_once(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        verdicts.append(json.loads(inp.artifacts.get("gate") or "{}").get("label", ""))
+        if len(verdicts) == 1:
+            return asks_for_rework(inp, ctx)
+        return verifier("pass")(inp, ctx)
+
+    agents = cooperative(proposer=propose_this, verifier=rework_once)
+    run = run_graph(project, tmp_path, agents, _approve_when_asked())
+    assert len(run.agents["implementer"].calls) == 2, "no rework round ran"
+    assert verdicts == ["confirmatory", "exploratory"], verdicts
+    gate = json.loads(run.artifact("gate") or "{}")
+    assert gate.get("label") == "exploratory", gate
+    assert "rework" in str(gate.get("label_why")), gate
+    assert "fresh seeds" in str(gate.get("label_why")), gate
+    assert "not a confirmed pass" in run.result and "rework" in run.result, run.result
+
+
+@pytest.mark.scenario("A seed a run recorded as used is not fresh again")
+def test_a_seed_a_run_recorded_as_used_is_not_fresh_again(toy: Project, tmp_path: Path) -> None:
+    """Steering, on the confirmatory rehearsal: nothing recorded the seeds a run used, so
+    a second run on them could be confirmatory again. The job records the approved seeds
+    in the registry before it runs them; for any later run in that registry the proposer's
+    brief lists them as used, the proposer gate refuses `confirmatory = true` on them
+    before the human is asked, and the verifier's label is exploratory, naming the run."""
+    project = copy_project(toy, tmp_path / "p")
+    _mark_used(project, [0, 1, 2])  # seeds 3 to 7 are fresh at the base
+    confirm = PREREG.replace("[budget]", "confirmatory = true\n[budget]")
+
+    def propose_this(inp: AgentInput, ctx: RunContext) -> dict[str, Any]:
+        if any(m["from"] == HUMAN for m in inp.inbox):
+            return act()
+        return act(artifacts={"preregistration": confirm})
+
+    first = run_graph(project, tmp_path, cooperative(proposer=propose_this), _approve_when_asked())
+    gate = json.loads(first.artifact("gate") or "{}")
+    assert gate.get("label") == "confirmatory", gate  # its own seeds don't make it stale
+    assert first.registry.used_seeds() == {s: [first.run_id] for s in SEEDS}
+    assert first.registry.used_seeds(besides=first.run_id) == {}
+
+    base = gates._git(project.root, "rev-parse", "HEAD")
+    later = "a-later-run"
+    recorded = gates.recorded_seeds(first.registry, later)
+    brief = gates.proposer_brief(project.root, base, 12, recorded)
+    assert f"recorded as used by earlier runs in this registry: {SEEDS}" in brief, brief
+    assert "fresh: none, so leave confirmatory out" in brief, brief
+    proposer = gates.ProposerGate(None, [], project.root, registry=first.registry)
+    with pytest.raises(InvalidAction, match=r"confirmatory = true, but seeds \[3, 4, 5, 6, 7\]"):
+        proposer._registered(gates.parse_preregistration(confirm), later)
+    label = gates.seed_label(
+        project.root, base, gates.parse_preregistration(confirm), first.registry, later
+    )
+    assert label["label"] == "exploratory", label
+    assert label["used_seeds"] == [0, 1, 2] and label["recorded_seeds"] == SEEDS, label
+    assert f"recorded as used by run {first.run_id} in the registry" in label["label_why"], label
+
+
+@pytest.mark.scenario("The brief offers confirmatory only when every seed is fresh")
+@pytest.mark.parametrize(
+    ("used", "recorded", "offered"),
+    [
+        ([0, 1, 2], {}, True),  # seeds 3 to 7, all fresh
+        ([0, 1, 2, 3], {}, False),  # one seed the project marks used
+        ([0, 1, 2], {5: ["an-earlier-run"]}, False),  # one seed another run recorded
+        ([0, 1, 2], None, False),  # the registry's recorded seeds couldn't be read
+    ],
+    ids=["all fresh", "one marked used", "one recorded used", "registry unread"],
+)
+def test_the_brief_offers_confirmatory_only_when_every_seed_is_fresh(
+    toy: Project,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    used: list[int],
+    recorded: dict[int, list[str]] | None,
+    offered: bool,
+) -> None:
+    """Steering, on the confirmatory rehearsal: the brief's block never said `confirmatory`,
+    so a proposer that copies it is always exploratory, and an exploratory run on fresh
+    seeds uses them up without anyone choosing that. When every seed the job runs is fresh
+    the block carries `confirmatory = true` and one line says what an exploratory run on
+    them costs; when any seed is used it carries no such line. The gate accepts the block
+    either way, and the human's question says which it is. When code couldn't read the
+    seeds other runs recorded, nothing is offered: the gate refuses confirmatory then."""
+    project = copy_project(toy, tmp_path / "p")
+    _mark_used(project, used)
+    base = gates._git(project.root, "rev-parse", "HEAD")
+    brief = gates.proposer_brief(
+        project.root, base, 12, recorded or {}, seeds_read=recorded is not None
+    )
+    found = re.search(r"```toml\n(.*?)```", brief, re.S)
+    assert found is not None, brief
+    block = found.group(1)
+    assert ("confirmatory = true" in block) is offered, block
+    warned = "an exploratory run on these fresh seeds uses them up" in brief
+    assert warned is offered, brief
+    prereg = gates.parse_preregistration(HYPOTHESIS + block)  # the proposer adds its line
+    assert prereg.confirmatory is offered, block
+    registry = Registry(tmp_path / "state" / "runs.db")
+    registry.use_seeds("an-earlier-run", list(recorded or {}))
+    proposer = gates.ProposerGate(None, [], project.root, registry=registry)
+    proposer._registered(prereg, "this-run")  # the gate accepts what the brief offers
+    # The gate's own brief, as the proposer gets it: the registry read, or not, by the gate.
+    monkeypatch.setattr(proposer, "_recorded", lambda run_id: recorded)
+    inp = AgentInput(
+        run_id="this-run", goal="g", agent="proposer", system="", inbox=[], artifacts={},
+        can_message=[], can_finish=False,
+    )  # fmt: skip
+    told = re.search(r"```toml\n(.*?)```", proposer.brief(inp).system, re.S)
+    assert told is not None
+    assert ("confirmatory = true" in told.group(1)) is offered, told.group(1)
 
 
 @pytest.mark.scenario("The verifier is handed the diff against the approved base")
@@ -1575,12 +1946,12 @@ def test_a_patch_that_isnt_utf8_is_named_not_shown_or_mangled(tmp_path: Path) ->
     tgit(repo, "add", "-A")
     tgit(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "b")
     base = tgit(repo, "rev-parse", "HEAD")
-    (repo / "a.txt").write_bytes("caf\u00e9\n".encode("latin-1"))
+    (repo / "a.txt").write_bytes("quixotic caf\u00e9\n".encode("latin-1"))
     tgit(repo, "add", "-A")
     tgit(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c")
     shown = gates.verifier_diff(repo, base, tgit(repo, "rev-parse", "HEAD"))
     assert "a.txt" in shown and "isn't UTF-8" in shown and "fail" in shown, shown
-    assert "caf" not in shown, shown
+    assert "quixotic" not in shown, shown  # no hex word: commit ids in the text hold any
 
 
 @pytest.mark.scenario("The verifier judges the change only")

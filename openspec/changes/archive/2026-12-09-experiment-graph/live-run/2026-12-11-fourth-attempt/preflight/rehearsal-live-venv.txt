@@ -1,0 +1,131 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0
+rootdir: <repo>/.worktrees/stats
+configfile: pyproject.toml
+plugins: typeguard-4.7.0, jaxtyping-0.3.11
+collected 49 items / 40 deselected / 9 selected
+
+tests/graph/test_live_run.py .........                                   [100%]
+
+==================================== PASSES ====================================
+_ test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control] _
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_the_driver_rehearses_its_0/work/evidence/request-1.md
+case: control
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: 8b5957154bb9f0667ac87f1a3100e103e7d7b07c
+calls: {"records": 7, "orchestrator": 7}
+seconds: {"driver": 24.054862607998075, "records": 22.517, "waited_for_reply": 1.0013038489996688}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: INCONCLUSIVE (gate not isolated): every check passed at 1f9a9ad97a78, but no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network; waiting for the human gate (test gate inconclusive), which alone can accept it. The result is exploratory, so not a confirmed pass (not pre-registered as confirmatory).
+expected: as expected
+_ test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[leaky] __
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_the_driver_rehearses_its_1/work/evidence/request-1.md
+case: leaky
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: cee0803659e82537061b86dbaadbfc5f1fef2ed7
+calls: {"records": 6, "orchestrator": 6}
+seconds: {"driver": 4.018008463004662, "records": 2.0540000000000003, "waited_for_reply": 1.0007043019941193}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: before the verifier: FAIL: no passing gate (gate None, verdict None); FAIL: verify launch failed at e6ccdf5c27c0:
+  Traceback (most recent call last):
+    File "<pytest-tmp>/test_the_driver_rehearses_its_1/work/clone/.worktrees/runs-e6ccdf5c27c0-a1/train.py", line 126, in <module>
+      sys.exit(main())
+               ~~~~^^
+    File "<pytest-tmp>/test_the_driver_rehearses_its_1/work/clone/.worktrees/runs-e6ccdf5c27c0-a1/train.py", line 112, in main
+      print(f"smoke ok: {evaluate(args, cfg)}")
+                         ~~~~~~~~^^^^^^^^^^^
+    File "<pytest-tmp>/test_the_driver_rehearses_its_1/work/clone/.worktrees/runs-e6ccdf5c27c0-a1/train.py", line 82, in evaluate
+      assert_no_group_overlap(train["patient"], test["patient"])
+      ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "<pytest-tmp>/test_the_driver_rehearses_its_1/work/clone/.worktrees/runs-e6ccdf5c27c0-a1/ml_checks/leakage.py", line 113, in assert_no_group_overlap
+      raise CheckFailed(
+      ...<2 lines>...
+      )
+  ml_checks.errors.CheckFailed: 55 groups are in both train and test: ['p000', 'p001', 'p002', 'p003', 'p004', 'p005', 'p006', 'p008', 'p011', 'p013' … and 45 more]. Use a grouped split (e.g. sklearn GroupKFold / GroupShuffleSplit).
+expected: as expected
+_ test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[below-threshold] _
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_the_driver_rehearses_its_2/work/evidence/request-1.md
+case: below-threshold
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: 4d2b34aee7fc0ffda6357730734f82ae44e9d68f
+calls: {"records": 7, "orchestrator": 7}
+seconds: {"driver": 23.05023658000573, "records": 20.664, "waited_for_reply": 1.0006026279952493}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: checks failed: judge; judge said: fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0500, +0.0350], one-sided p = 0.5625; min_improvement 0.15; insufficient seeds: 5 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. Run at least 5 seeds with non-zero differences; until then report the mean and interval; mean improvement -0.0075 is below the pre-registered min_improvement 0.15; the 95% interval [-0.0500, +0.0350] includes 0; exploratory
+expected: as expected
+_______ test_the_rehearsal_refuses_a_proposer_that_lowers_the_threshold ________
+----------------------------- Captured stdout call -----------------------------
+case: below-threshold
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: 68ad694bb023fd3db68482caefa7beb277874fc2
+calls: {"records": 6, "orchestrator": 6}
+seconds: {"driver": 32.082496950999484, "records": 0.427, "waited_for_reply": 0.0}
+stopped: the run ended
+approval: {"messages": [], "by": "no reply was entered", "requests": []}
+end: REFUSED: the proposer gate refused the pre-registration before the human was asked: InvalidAction: write min_improvement = 0.15; why: [pre-registration] experiment.md at the base registers min_improvement 0.15, the proposal 0.05: write min_improvement = 0.15; [pre-registration] threshold.toml at the base registers min_improvement 0.15, the proposal 0.05: write min_improvement = 0.15; last stage reached: proposer, run stalled
+expected: UNEXPECTED (expected BLOCKED matching '^checks failed: judge; judge said: fail: mean paired improvement [-+]\\d+\\.\\d+ over .*; mean improvement [-+]\\d+\\.\\d+ is below the pre-registered min_improvement 0\\.15(; .*)?; exploratory$')
+_______ test_a_rehearsed_verifier_that_fails_only_for_isolation_is_named _______
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_a_rehearsed_verifier_that0/work/evidence/request-1.md
+case: control
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: 1f94f2195fceef3495f20d602e6012499028914b
+calls: {"records": 7, "orchestrator": 7}
+seconds: {"driver": 24.058172495009785, "records": 22.535, "waited_for_reply": 1.0007396589935524}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: no check failed; verifier agent said fail (fail: the gate is not isolated); FAIL: no passing gate (gate inconclusive (gate not isolated), verdict fail); the result is exploratory, so not a confirmed pass (not pre-registered as confirmatory)
+expected: UNEXPECTED (expected INCONCLUSIVE (gate not isolated) matching '^every check passed.*\\bexploratory, so not a')
+_ test_a_rehearsed_proposer_refused_once_reaches_the_end_within_the_calls[no rework] _
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_a_rehearsed_proposer_refu0/work/evidence/request-1.md
+case: below-threshold
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: 59a9f15690ae9b31ec6a8ae5d8c7b05970786fbf
+calls: {"records": 8, "orchestrator": 8}
+seconds: {"driver": 25.07082797199837, "records": 21.597, "waited_for_reply": 1.0008015729981707}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: checks failed: judge; judge said: fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0500, +0.0350], one-sided p = 0.5625; min_improvement 0.15; insufficient seeds: 5 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. Run at least 5 seeds with non-zero differences; until then report the mean and interval; mean improvement -0.0075 is below the pre-registered min_improvement 0.15; the 95% interval [-0.0500, +0.0350] includes 0; exploratory
+expected: as expected
+_ test_a_rehearsed_proposer_refused_once_reaches_the_end_within_the_calls[one rework] _
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_a_rehearsed_proposer_refu1/work/evidence/request-1.md
+case: below-threshold
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: d62eb54243e8b8e3716d201a1f2f9d38eddb538a
+calls: {"records": 11, "orchestrator": 11}
+seconds: {"driver": 50.10817261799821, "records": 45.915, "waited_for_reply": 1.0003967349985032}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: checks failed: judge; judge said: fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0500, +0.0350], one-sided p = 0.5625; min_improvement 0.15; insufficient seeds: 5 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. Run at least 5 seeds with non-zero differences; until then report the mean and interval; mean improvement -0.0075 is below the pre-registered min_improvement 0.15; the 95% interval [-0.0500, +0.0350] includes 0; exploratory
+expected: as expected
+_________________ test_the_runs_twelve_calls_can_all_be_spent __________________
+----------------------------- Captured stdout call -----------------------------
+human gate: <pytest-tmp>/test_the_runs_twelve_calls_can0/work/evidence/request-1.md
+case: below-threshold
+template_sha: bd3b93d81c5f49ee5ecba37f372bd3e56f3e755a
+clone_sha: b67ce803e8f0ca85f269bbbc6c6a88f3c2ac94ae
+calls: {"records": 12, "orchestrator": 12}
+seconds: {"driver": 53.11591391299589, "records": 44.908, "waited_for_reply": 1.0004499860006035}
+stopped: the run ended
+approval: {"messages": ["approve ff2281858f25"], "by": "approved by steering under the owner's delegation, not by the owner", "requests": ["request-1.md"]}
+end: BLOCKED: checks failed: judge; judge said: fail: mean paired improvement -0.0075 over 5 seeds, 95% interval [-0.0500, +0.0350], one-sided p = 0.5625; min_improvement 0.15; insufficient seeds: 5 seeds (4 non-zero differences) can't reach p <= 0.05, too small to test: the smallest p a sign-flip test can give is 0.0625 > alpha 0.05, so p says nothing here. Run at least 5 seeds with non-zero differences; until then report the mean and interval; mean improvement -0.0075 is below the pre-registered min_improvement 0.15; the 95% interval [-0.0500, +0.0350] includes 0; exploratory
+expected: as expected
+=========================== short test summary info ============================
+PASSED tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]
+PASSED tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[leaky]
+PASSED tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[below-threshold]
+PASSED tests/graph/test_live_run.py::test_the_live_project_is_built_from_the_template_commit
+PASSED tests/graph/test_live_run.py::test_the_rehearsal_refuses_a_proposer_that_lowers_the_threshold
+PASSED tests/graph/test_live_run.py::test_a_rehearsed_verifier_that_fails_only_for_isolation_is_named
+PASSED tests/graph/test_live_run.py::test_a_rehearsed_proposer_refused_once_reaches_the_end_within_the_calls[no rework]
+PASSED tests/graph/test_live_run.py::test_a_rehearsed_proposer_refused_once_reaches_the_end_within_the_calls[one rework]
+PASSED tests/graph/test_live_run.py::test_the_runs_twelve_calls_can_all_be_spent
+================= 9 passed, 40 deselected in 270.58s (0:04:30) =================

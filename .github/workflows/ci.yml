@@ -80,6 +80,8 @@ jobs:
     timeout-minutes: 15  # measured: under 1 min
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0  # the seed record check reads every commit since the base
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
@@ -100,6 +102,10 @@ jobs:
         run: actionlint
       - name: governance (rule → enforcement table, corrections)
         run: python scripts/governance.py
+      - name: seed record (a commit adding a run's evidence names its seeds in used_seeds)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/seeds_used.py --base "$BASE"
 
   graph:
     # graph/ is vendored from ianlai2/agentgraph (vendor/graph.json) with its own lint, types and
@@ -107,7 +113,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 10.5 min at most (runs 48762984735, 48767720915, 48767725175). Twice that, and
+    # Measured: 10.7 min at most (runs 48762984735, 48767720915, 48767725175, 48913580586).
+    # Twice that, rounded up, and
     # tests/test_tooling.py fails when a limit is under twice its measured time.
     timeout-minutes: 22
     steps:
@@ -142,14 +149,24 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # tests/shards.py says which shard runs each test; on each system the shards together
         # are the whole suite (tests/test_tooling.py lists them and checks it)
-        shard: [graph, live, rest, mutants-1, mutants-2]
+        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3, mutants-4]
     runs-on: ${{ matrix.os }}
     # Run whole, windows-latest took 50 min 43 s of 52 (run 48762984735), then ran into the 52 on
     # PRs 4 and 5 (runs 48767720915, 48767725175). In shards, the slowest took 16.5 min on
-    # Windows and 9.2 on Linux (runs 48781300640, 48783284709, 48785210651); the limit is
-    # twice the slowest, rounded up, and tests/test_tooling.py fails when a limit is under
-    # twice the measured time (MEASURED).
-    timeout-minutes: 35
+    # Windows and 9.2 on Linux (runs 48781300640, 48783284709, 48785210651); with 168
+    # mutants, mutants-1 took 27.4 min on Windows and 11.5 on Linux (run 48888289116). With
+    # the mutants in three shards, the slowest took 16.4 min on Windows (graph) and 10.3 on
+    # Linux (run 48904420443); then 21.6 on Windows (graph) and 12.7 on Linux (run
+    # 48913580586), and 21.8 on Windows (mutants-2, run 48918771110); graph took 21.2 and 18.2
+    # on Windows (runs 48918771110, 48923344883), so it is split in two by measured time; after
+    # the split the slowest took 19.1 on Windows (mutants-2) and 10.9 on Linux, graph-1 11.2 and
+    # graph-2 12.1 on Windows (run 48988809079); then mutants-3 took 21.4 on Windows (run
+    # 48993811380) and 24.1 (run 48999180151), so the mutants are dealt between four shards.
+    # The measured time is the largest of the last three green runs (TEST_RUNS in
+    # tests/test_tooling.py: 24.1 on Windows, 12.2 on Linux, all three-shard runs until three
+    # green four-shard runs replace them). The limit is twice that, rounded up, and
+    # tests/test_tooling.py fails when a limit is under twice the measured time (MEASURED).
+    timeout-minutes: 49
     defaults:
       run:
         shell: bash  # Git Bash on Windows, matching how adopt.sh is run there

@@ -1,0 +1,9 @@
+end: INCONCLUSIVE (gate not isolated): every check passed at 2560b1ee5bda, but no isolation probe: gate isolation and its canary probe are agentgraph's work and have not landed; the candidate's code ran with this process's files, credentials and network; waiting for the human gate (test gate inconclusive), which alone can accept it.
+end: BLOCKED: before the verifier: FAIL: no passing gate (gate None, verdict None); FAIL: verify launch failed at 921ad1238b2c:
+end: BLOCKED: checks failed: judge
+PASSED tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[control]
+PASSED tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[leaky]
+PASSED tests/graph/test_live_run.py::test_the_driver_rehearses_its_real_path_with_only_the_model_stood_in[below-threshold]
+PASSED tests/graph/test_live_run.py::test_the_live_project_is_built_from_the_template_commit
+4 passed, 31 deselected in 67.19s (0:01:07)
+agentgraph IDENTICAL to graph/agentgraph (tree 256e32c27a762114ecfea407596423fb512c8fdb)

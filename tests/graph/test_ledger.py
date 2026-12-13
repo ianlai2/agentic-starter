@@ -146,12 +146,13 @@ def test_a_passing_run_signs_every_stage(toy: Project, tmp_path: Path) -> None: 
     )  # fmt: skip
     assert run.result.startswith("PASS"), run.result
     got = events(tmp_path / "runs.db", k, run.run_id)
-    assert [e for e, _ in got] == ["approved", "handoff", "job", "gate", "end"]
-    assert got[4][1] == {"rows": 4}  # the end marker counts the stage rows before it
+    assert [e for e, _ in got] == ["approved", "handoff", "seeds", "job", "gate", "end"]
+    assert got[5][1] == {"rows": 5}  # the end marker counts the stage rows before it
     assert got[0][1]["arm"] == "no-reflect"
     assert got[1][1]["result"] == "accepted"
-    assert got[2][1]["result"] == "pass"
-    gate = got[3][1]
+    assert got[2][1] == {"seeds": [3, 4, 5, 6, 7]}  # the toy's seeds, signed before the job
+    assert got[3][1]["result"] == "pass"
+    gate = got[4][1]
     assert gate["result"] == "pass" and isinstance(gate["mean_improvement"], float)
     assert gate["code_sha"] == got[1][1]["sha"]
 
@@ -167,3 +168,38 @@ def test_a_refused_handoff_is_signed(toy: Project, tmp_path: Path) -> None:  # n
     assert [e for e, _ in got] == ["approved", "handoff", "job", "end"]
     assert got[1][1]["result"] == "refused" and "protected" in str(got[1][1]["reason"])
     assert got[2][1]["result"] == "fail"
+
+
+@pytest.mark.scenario("A pass row from before labels reads as exploratory")
+def test_a_pass_row_from_before_labels_reads_as_exploratory(tmp_path: Path) -> None:
+    """Steering's item 5a: the registry's pass row carries the result's label. A registry
+    written before the column existed gets it on opening, and its old rows read as
+    exploratory, as a gate artifact without a label does; a new row must name its label."""
+    db = tmp_path / "runs.db"
+    with sqlite3.connect(db) as con:
+        con.execute(
+            "CREATE TABLE experiments(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,"
+            " change TEXT NOT NULL, ts REAL NOT NULL, code_sha TEXT NOT NULL,"
+            " evidence_sha TEXT NOT NULL, evidence_path TEXT NOT NULL, metric TEXT NOT NULL,"
+            " mean_improvement REAL NOT NULL, min_improvement REAL NOT NULL,"
+            " verdict TEXT NOT NULL)"
+        )
+        con.execute(
+            "INSERT INTO experiments(run_id, change, ts, code_sha, evidence_sha, evidence_path,"
+            " metric, mean_improvement, min_improvement, verdict)"
+            " VALUES('old', 'c', 1, 'a', 'b', 'p', 'accuracy', 0.2, 0.15, 'pass')"
+        )
+    con.close()
+    reg = Registry(db)
+    assert [(r["run_id"], r.get("label")) for r in reg.rows()] == [("old", "exploratory")]
+    row = {
+        "run_id": "new", "change": "c", "code_sha": "a", "evidence_sha": "b",
+        "evidence_path": "p", "metric": "accuracy", "mean_improvement": 0.2,
+        "min_improvement": 0.15, "verdict": "pass",
+    }  # fmt: skip
+    with pytest.raises(ValueError, match="label"):
+        reg.record(**row)
+    with pytest.raises(ValueError, match="label"):
+        reg.record(**row, label="confirmed")
+    reg.record(**row, label="confirmatory")
+    assert [r["label"] for r in Registry(db).rows()] == ["exploratory", "confirmatory"]

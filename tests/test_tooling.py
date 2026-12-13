@@ -1,15 +1,18 @@
 """The scratch_repo fixture must give each test an empty git repo and an isolated HOME."""
 
+import ast
 import functools
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import governance
 from paths import REPO_ROOT
 
 
@@ -154,22 +157,87 @@ def _decide(step: dict[str, Any], event: str, files: tuple[str, ...], tmp: Path)
 # system the union must be the whole suite. TEST_SHARD is a shard name or exactly
 # `${{ matrix.shard }}`: any other form is refused, never evaluated.
 SHARD_FROM_MATRIX = "${{ matrix.shard }}"
-NARROWING = ("-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--sw", "-x")
+# The only arguments a CI pytest step may pass, each a whole-argument pattern with its value
+# form (codex's second round, row 3: an allow-list, not a list of what narrows). Anything
+# else is refused, a path, a filter, `-o`/`--override-ini`, `-p` or an unknown option alike;
+# a new argument needs a form here, with the reason it can't run less than the shard.
+PYTEST_ALLOWED = {
+    r"-r[fEsxXpPaAwN]+": "-r with report letters attached (-rs): what the summary shows",
+    r"--durations=[0-9]+": "--durations=N, value attached: prints the slowest N",
+    r"-q": "-q: quieter output",
+    r"-v": "-v: longer output",
+}
+
+
+# pytest reads arguments and plugins from these too, so a step or job that sets one passes
+# them around the allow-list.
+AROUND_THE_LIST = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+
+
+def unlisted(args: list[str]) -> list[str]:
+    """The arguments in `args` (pytest's, after the program) that no PYTEST_ALLOWED form
+    matches whole."""
+    return [a for a in args if not any(re.fullmatch(form, a) for form in PYTEST_ALLOWED)]
+
+
 # Each job's limit must be at least MARGIN times its measured minutes (the highest seen per
 # system), so growth shows as this rule failing, not as a cancelled run. Runs 48762984735
 # (PR 3 at 51e6481), 48767720915 and 48767725175 (PRs 4 and 5): changes 0.0, openspec 0.2,
 # lint 0.7, graph 10.5. The test job's shards, from the first sharded runs 48781300640,
 # 48783284709 and 48785210651 (PRs 3, 4 and 5 at d77382e, dad79a2 and e81f303): the slowest
-# shard on Linux took 9.2 min (graph, PR 3), on Windows 16.5 (graph, PR 5). Update a value
-# when a run takes longer.
+# shard on Linux took 9.2 min (graph, PR 3), on Windows 16.5 (graph, PR 5). Then run
+# 48888289116 (PR 5 at 25c8b43, 168 mutants): mutants-1 took 11.5 on Linux and 27.4 on
+# Windows. Then the mutants in three shards, run 48904420443 (PR 5 at 66b97ee): on Windows
+# mutants-1 12.8, mutants-2 14.2, mutants-3 15.1, live 12.9, rest 15.9 and graph 16.4, the
+# slowest; on Linux graph 10.3, the slowest. The test values were that run's, as steering asked
+# once the mutants were split; otherwise update a value when a run takes longer. Run
+# 48913580586 (PR 5 at 1937f092) took longer: the graph job 10.7, the graph shard 21.6 on
+# Windows and 12.7 on Linux, the slowest of each; then run 48918771110 (at 9b5f07e) took
+# 21.8 on Windows (mutants-2). Then the graph file split between graph-1 and graph-2
+# (graph-shard-split): run 48988809079 (PR 5 at 1e4a109, every test job green on attempt 1)
+# took 19.1 on Windows (mutants-2), the slowest, and 10.9 on Linux (mutants-3); graph-1 11.2
+# and graph-2 12.1 on Windows. The test values were that run's, as for the mutants' split;
+# then run 48993811380 (at 52f441a) took 21.4 on Windows (mutants-3, green), longer.
+# Since steering's word of 12 Dec, the test job's time is the largest of the last three green
+# runs, kept by run id below. A green run is a CI run in which every leg of the test job (each
+# shard on each system) ended in success on attempt 1: a leg that failed or was re-run may
+# have stopped early, so its time says nothing about the limit. Each value is the slowest
+# leg's minutes on that system, from the job's start to its end. Add each new green run and
+# drop the oldest; the times of the three-shard runs stay until three green runs of four
+# mutant shards replace them.
+TEST_RUNS: dict[str, dict[str, float]] = {
+    "48918771110": {"ubuntu-latest": 12.2, "windows-latest": 21.9},  # 9b5f07e
+    "48988809079": {"ubuntu-latest": 10.9, "windows-latest": 19.1},  # 1e4a109
+    "48999180151": {"ubuntu-latest": 10.6, "windows-latest": 24.1},  # 77fb5b5
+}
+
+
+def largest(runs: dict[str, dict[str, float]]) -> dict[str, float]:
+    """Per system, the largest minutes any of `runs` took: never only the latest run's."""
+    systems = {system for times in runs.values() for system in times}
+    return {system: max(t[system] for t in runs.values() if system in t) for system in systems}
+
+
 MARGIN = 2
 MEASURED: dict[str, float | dict[str, float]] = {
     "changes": 0.1,
     "openspec": 0.2,
     "lint": 0.7,
-    "graph": 10.5,
-    "test": {"ubuntu-latest": 9.2, "windows-latest": 16.5},
+    "graph": 10.7,
+    "test": largest(TEST_RUNS),
 }
+
+
+@pytest.mark.scenario("The test job's measured time is the largest of the last three green runs")
+def test_the_test_jobs_time_is_the_largest_of_the_last_three_green_runs() -> None:
+    """Steering, 12 Dec: one run's time set the limit, and the next run took longer (21.4
+    then 24.1 minutes on Windows). The test job's measured time is the largest of the last
+    three green runs, kept by run id, never the latest alone."""
+    assert len(TEST_RUNS) == 3, "keep exactly the last three green runs"
+    assert all(run.isdigit() for run in TEST_RUNS), list(TEST_RUNS)
+    assert MEASURED["test"] == largest(TEST_RUNS)
+    older, latest = {"ubuntu-latest": 12.0}, {"ubuntu-latest": 10.0}
+    assert largest({"1": older, "2": latest}) == {"ubuntu-latest": 12.0}
 
 
 def _pytest_steps(job: Any) -> list[tuple[list[str], dict[str, Any]]]:
@@ -225,6 +293,13 @@ def shard_gaps(
         runs_on = job.get("runs-on")
         oses = matrix.get("os") if runs_on == "${{ matrix.os }}" else [runs_on]
         for argv, env in _pytest_steps(job):
+            if around := sorted(k for k in env if k in AROUND_THE_LIST):
+                gaps.append(
+                    f"job {name}: its pytest step sets {', '.join(around)}, which passes pytest"
+                    " arguments around the allow-list; put them on the pytest line, where"
+                    " PYTEST_ALLOWED reads them"
+                )
+                continue
             raw = str(env.get("TEST_SHARD", ""))
             shards: Any = (
                 matrix.get("shard") if raw == SHARD_FROM_MATRIX
@@ -244,13 +319,12 @@ def shard_gaps(
             if unknown or not shards:
                 gaps.append(f"job {name}: shards {unknown or shards} aren't in tests/shards.py")
                 continue
-            narrowed = [
-                a for a in argv[1:] if not a.startswith("-") or a.split("=")[0] in NARROWING
-            ]
-            if narrowed:
+            if extra := unlisted(argv[1:]):
                 gaps.append(
-                    f"job {name}: its pytest step narrows the suite ({' '.join(narrowed)}); a shard"
-                    " is chosen by TEST_SHARD alone"
+                    f"job {name}: its pytest step passes {' '.join(extra)}, which the allow-list"
+                    " doesn't name (PYTEST_ALLOWED in tests/test_tooling.py:"
+                    f" {'; '.join(PYTEST_ALLOWED.values())}); a shard is chosen by TEST_SHARD"
+                    " alone, so take it out or add its form there with why it runs the whole shard"
                 )
                 continue
             for system in oses if isinstance(oses, list) else []:
@@ -402,8 +476,8 @@ WINDOWS_DROPPED = {
         " .jobs.test.steps[5].if",
     ),
     "continue-on-error": (
-        "    timeout-minutes: 35\n",
-        "    timeout-minutes: 35\n    continue-on-error: true\n",
+        "    timeout-minutes: 49\n",
+        "    timeout-minutes: 49\n    continue-on-error: true\n",
         "no continue-on-error (a failure must fail the run): .jobs.test",
     ),
     "runs-on-ubuntu": (
@@ -414,10 +488,13 @@ WINDOWS_DROPPED = {
 }
 
 
+MATRIX = (
+    "        shard: [graph-1, graph-2, live, rest, mutants-1, mutants-2, mutants-3, mutants-4]\n"
+)
 SHARDS_BROKEN = {
     "a-shard-dropped": (
-        "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
-        "        shard: [graph, live, rest, mutants-1]\n",
+        MATRIX,
+        MATRIX.replace(", mutants-4]", "]"),
         "on windows-latest no job runs",
     ),
     "a-shard-written-inline": (
@@ -427,30 +504,89 @@ SHARDS_BROKEN = {
     ),
     "a-shard-by-expression": (
         "          TEST_SHARD: ${{ matrix.shard }}\n",
-        "          TEST_SHARD: ${{ matrix.os == 'windows-latest' && 'graph' || matrix.shard }}\n",
+        "          TEST_SHARD: ${{ matrix.os == 'windows-latest' && 'graph-1' || matrix.shard }}\n",
         "job test: a TEST_SHARD this check cannot read",
     ),
     "an-unknown-shard": (
-        "        shard: [graph, live, rest, mutants-1, mutants-2]\n",
-        "        shard: [graph, live, rest, mutants-1, mutants-2, extra]\n",
+        MATRIX,
+        MATRIX.replace("mutants-4]", "mutants-4, extra]"),
         "job test: shards ['extra'] aren't in tests/shards.py",
     ),
     "a-filter-beside-the-shard": (
         "        run: pytest -rs --durations=30  # ",
         "        run: pytest -rs --durations=30 -k graph  # ",
-        "job test: its pytest step narrows the suite (-k graph)",
+        "job test: its pytest step passes -k graph, which the allow-list doesn't name",
+    ),
+    "a-filter-attached-to-its-flag": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -kgraph  # ",
+        "job test: its pytest step passes -kgraph, which the allow-list doesn't name",
+    ),
+    "an-ini-override-that-collects-only": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -o addopts=--collect-only  # ",
+        "job test: its pytest step passes -o addopts=--collect-only, which the allow-list",
+    ),
+    "an-ini-override-by-its-long-name": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 --override-ini=addopts=-x  # ",
+        "job test: its pytest step passes --override-ini=addopts=-x, which the allow-list",
+    ),
+    "an-unknown-long-option": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 --frobnicate  # ",
+        "job test: its pytest step passes --frobnicate, which the allow-list doesn't name",
+    ),
+    "a-plugin-loaded-by-p": (
+        "        run: pytest -rs --durations=30  # ",
+        "        run: pytest -rs --durations=30 -p myplugin  # ",
+        "job test: its pytest step passes -p myplugin, which the allow-list doesn't name",
+    ),
+    "addopts-in-the-env": (
+        '          FAIL_ON_SKIP: "1"\n',
+        '          FAIL_ON_SKIP: "1"\n          PYTEST_ADDOPTS: -x\n',
+        "job test: its pytest step sets PYTEST_ADDOPTS",
     ),
     "the-test-limit-under-twice-its-time": (
-        "    timeout-minutes: 35\n",
-        "    timeout-minutes: 32\n",
-        "job test on windows-latest: timeout 32 min is under 2x its measured 16.5 min",
+        "    timeout-minutes: 49\n",
+        "    timeout-minutes: 48\n",
+        "job test on windows-latest: timeout 48 min is under 2x its measured 24.1 min",
     ),
     "the-graph-limit-under-twice-its-time": (
         "    timeout-minutes: 22\n",
         "    timeout-minutes: 19\n",
-        "job graph on ubuntu-latest: timeout 19 min is under 2x its measured 10.5 min",
+        "job graph on ubuntu-latest: timeout 19 min is under 2x its measured 10.7 min",
     ),
 }
+
+
+@pytest.mark.scenario("A pytest step passes only the arguments the allow-list names")
+def test_a_pytest_step_passes_only_listed_arguments() -> None:
+    """Codex, second round on 661709c..25c8b43, row 3 (the owner's decision, 2026-12-11):
+    the deny-list missed `-o addopts=--collect-only`, `--override-ini`, an unknown long
+    option and a `-p` plugin, any of which can run less than the shard. Every argument of a
+    pytest step must now be one `PYTEST_ALLOWED` names, in its allowed form; anything else
+    is refused, and the message names the forms."""
+    for argv in (
+        ["-o", "addopts=--collect-only"], ["-oaddopts=-x"], ["--override-ini=addopts=-x"],
+        ["--override-ini", "addopts=-x"], ["-kgraph"], ["-k", "graph"], ["-mslow"], ["-qx"],
+        ["-x"], ["--exitfirst"], ["--last-failed"], ["--lf"], ["--maxfail=1"],
+        ["--deselect=t.py"], ["--co"], ["--frobnicate"], ["--durations-min=1"],
+        ["-p", "myplugin"], ["-pmyplugin"], ["-p", "no:cacheprovider"], ["tests/graph"],
+        ["-q", "t.py::f"], ["--durations", "30"], ["--durations=x"], ["-r"], ["-rk"],
+    ):  # fmt: skip
+        assert unlisted(argv), argv
+    for argv in (["-rs"], ["-rsx"], ["-rfE"], ["--durations=30"], ["-q"], ["-v"], []):
+        assert unlisted(argv) == [], argv
+    import yaml
+
+    from paths import REPO_ROOT
+
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    steps = [argv for job in jobs.values() for argv, _ in _pytest_steps(job)]
+    assert steps, "ci.yml has no pytest step: this test checks nothing"
+    for argv in steps:
+        assert unlisted(argv[1:]) == [], argv
 
 
 @pytest.mark.parametrize("case", list(SHARDS_BROKEN), ids=list(SHARDS_BROKEN))
@@ -487,30 +623,124 @@ def test_the_shards_split_the_suite_and_a_missing_test_is_seen() -> None:
     assert "on windows-latest no job runs 1 tests" in " ".join(shard_gaps(jobs, short))
 
 
+@pytest.mark.scenario("The graph tests are dealt between two shards")
+def test_the_graph_tests_are_dealt_between_two_shards() -> None:
+    """Steering's item 2 (2026-12-12): the graph file's tests are dealt between `graph-1`
+    and `graph-2` by the Windows seconds `tests/graph_seconds.json` measured, longest first
+    to the shard with the least so far; together they run each of the file's tests once,
+    neither is empty, and their loads differ by at most the longest test's time (a test the
+    file doesn't time counts at the shortest it gives). Every timed test is still collected,
+    so a renamed test can't leave its time behind unseen."""
+    from shards import GRAPH_FILE, GRAPH_SHARDS, graph_measured
+
+    seconds = graph_measured()
+    assert seconds, "tests/graph_seconds.json times no test"
+    fallback = min(seconds.values())
+    whole = {t for t in _collected(None) if t.startswith(GRAPH_FILE + "::")}
+    each = {s: _collected(s) for s in GRAPH_SHARDS}
+    assert all(each.values()), {s: len(t) for s, t in each.items()}
+    assert set().union(*each.values()) == whole, "the graph shards don't run the graph file"
+    assert sum(len(t) for t in each.values()) == len(whole), "a graph test in two shards"
+
+    def took(test: str) -> float:
+        return seconds.get(test.split("::", 1)[1], fallback)
+
+    load = {s: sum(took(t) for t in tests) for s, tests in each.items()}
+    assert max(load.values()) - min(load.values()) <= max(took(t) for t in whole), load
+    timed = {t.split("::", 1)[1] for t in whole}
+    assert set(seconds) <= timed, sorted(set(seconds) - timed)
+
+
+def test_the_graph_seconds_come_from_a_runs_log() -> None:
+    """`python tests/shards.py --graph LOG` reads the `--durations` lines of a graph shard's
+    log (with the runner's timestamps or without): each graph test's call, by its id in the
+    file; set-up and tear-down lines, other files' tests and lines that aren't a time are
+    skipped."""
+    from shards import graph_seconds_from_log
+
+    log = "\n".join([
+        "2026-12-12T03:26:48.9578779Z 58.10s call     tests/graph/test_experiment_graph.py::test_a",
+        "49.19s call     tests/graph/test_experiment_graph.py::test_b[second-verify-refused]",
+        "2026-12-12T03:26:48.9Z 30.51s call     tests/graph/test_experiment_graph.py::test_c[x, y]",
+        "12.00s setup    tests/graph/test_experiment_graph.py::test_a",
+        "9.00s call     tests/graph/test_live_run.py::test_d",
+        "============== 104 passed, 1287 deselected in 997.45s (0:16:37) ===============",
+        "6.25s call     tests\\graph\\test_experiment_graph.py::test_e",
+    ])  # fmt: skip
+    assert graph_seconds_from_log(log) == {
+        "test_a": 58.1, "test_b[second-verify-refused]": 49.19, "test_c[x, y]": 30.51,
+        "test_e": 6.25,
+    }  # fmt: skip
+    assert graph_seconds_from_log("no times here\n") == {}
+
+
 def test_the_long_mutant_runs_come_first_in_their_shard() -> None:
-    """In each mutants shard the mutants run in the order of their test file's measured
-    Windows minutes, the longest first."""
+    """The mutants are dealt by measured time (steering, 2026-12-11): every mutant of one
+    target test is in one shard, whose baseline runs that test once; each shard runs its
+    groups longest first; and no shard's load is ahead of another's by more than one group,
+    at the Windows seconds `tests/mutant_seconds.json` measured."""
+    import statistics
     import tomllib
 
-    from shards import FILE_MINUTES
+    from shards import MUTANT_SHARDS, measured
 
     from paths import REPO_ROOT
 
     mutants = tomllib.loads((REPO_ROOT / "tests" / "mutants.toml").read_text(encoding="utf-8"))
-    target = {m["name"]: m["test"].split("::")[0] for m in mutants["mutant"]}
-    for shard in ("mutants-1", "mutants-2"):
+    target = {m["name"]: m["test"] for m in mutants["mutant"]}
+    seconds = measured()
+    fallback = statistics.median(seconds.values())
+    where: dict[str, str] = {}
+    load = dict.fromkeys(MUTANT_SHARDS, 0.0)
+    biggest = 0.0
+    for shard in MUTANT_SHARDS:
         res = subprocess.run(
             [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
             cwd=REPO_ROOT, env={**os.environ, "TEST_SHARD": shard}, capture_output=True,
-            text=True, encoding="utf-8", check=True,
+            text=True, encoding="utf-8", check=False,
         )  # fmt: skip
+        assert res.returncode == 0, (shard, "collects nothing or fails", res.stdout[-500:])
         order = [
             line.split("[", 1)[1][:-1]
             for line in res.stdout.splitlines()
             if line.startswith("tests/test_mutants.py::test_mutant_is_caught[")
         ]
-        minutes = [FILE_MINUTES.get(target[n], 0.0) for n in order]
-        assert order and minutes == sorted(minutes, reverse=True), (shard, minutes)
+        tests = [target[n] for n in order]
+        groups = list(dict.fromkeys(tests))
+        assert order and tests == sorted(tests, key=groups.index), (shard, "a group split")
+        cost = [(tests.count(t) + 1) * seconds.get(t, fallback) for t in groups]
+        assert cost == sorted(cost, reverse=True), (shard, cost)
+        for t in groups:
+            assert where.setdefault(t, shard) == shard, (t, "in two shards")
+        load[shard] = sum(cost)
+        biggest = max(biggest, *cost)
+    assert len(where) == len(set(target.values()))
+    assert max(load.values()) - min(load.values()) <= biggest, load
+
+
+def test_the_measured_times_come_from_a_runs_log() -> None:
+    """`python tests/shards.py LOG` reads the lines the mutant shards print (with the
+    runner's timestamps or without), each target's longest mutant call (a line with a call
+    column gives the call, not the whole, which for a shard's first mutant includes the
+    harness's set-up); a mutant it doesn't time is left out, and a line that isn't a time
+    is skipped."""
+    from shards import seconds_from_log
+
+    mutants = [
+        {"name": "a", "test": "t::one"},
+        {"name": "b (x)", "test": "t::one"},
+        {"name": "c", "test": "t::two"},
+        {"name": "d", "test": "t::three"},
+    ]
+    log = (
+        "2026-12-11T22:49:33.9054557Z slowest mutant: b (x) (9.5 s); 3 mutants\n"
+        "2026-12-11T22:49:33.9054557Z    9.5 s  b (x)\n"
+        "   2.0 s  a\n"
+        "  12.0 s  c\n"
+        "2026-12-12T01:00:00.0000000Z  700.0 s  call    4.0 s  d\n"
+        "collected 3 items\n"
+    )
+    assert seconds_from_log(log, mutants) == {"t::one": 9.5, "t::two": 12.0, "t::three": 4.0}
 
 
 def test_an_unknown_shard_is_refused() -> None:
@@ -578,6 +808,50 @@ def test_the_bash_rule_catches_the_windows_mistake() -> None:
     assert bare_bash_calls(past) == [2]
 
 
+HEX_ONLY = re.compile(r"[0-9a-fA-F]+")
+
+
+def hex_absence_checks(source: str) -> list[int]:
+    """Lines that assert a string of fewer than 40 hex digits is absent: text that names a
+    commit holds 40 hex digits that change with every run, so such a string turns up in it
+    now and then and the test fails at random. Assert on a word with a letter past `f`."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Compare) or not isinstance(node.left, ast.Constant):
+            continue
+        left = node.left.value
+        if (
+            isinstance(left, str)
+            and len(left) < 40
+            and HEX_ONLY.fullmatch(left)
+            and any(isinstance(op, ast.NotIn) for op in node.ops)
+        ):
+            found.append(node.lineno)
+    return found
+
+
+def test_no_test_asserts_a_short_hex_string_is_absent() -> None:
+    """[nondeterminism] `assert "caf" not in shown` failed in CI on both systems (run
+    48906545755): each run's commit ids held `caf`. This fails on any such check."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in hex_absence_checks(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, (
+        f"a short hex string asserted absent at {found}: commit ids in the text can hold it;"
+        " assert on a word with a letter past `f`"
+    )
+
+
+def test_the_hex_absence_rule_catches_the_ci_mistake() -> None:
+    """The check as it was committed, and one the rule must leave alone."""
+    assert hex_absence_checks('assert "caf" not in shown, shown\n') == [1]
+    assert hex_absence_checks('assert "quixotic" not in shown, shown\n') == []
+
+
 DOTGIT_WRITE = re.compile(r"""["']\.git["']\)\.write_(?:text|bytes)\(""")
 NEW_FILE = "# a new file, not one git made"
 
@@ -616,6 +890,56 @@ def test_the_dotgit_rule_catches_the_windows_mistake() -> None:
     assert dotgit_overwrites(past) == [2]
     fixed = f"    {git}.unlink()\n    {git}.write_text(text)\n"
     assert dotgit_overwrites(fixed) == []
+
+
+GIT_HEAD_NAMES = {"HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD"}
+BRANCH_FLAGS = {"-b", "-B", "-c", "-C", "--orphan", "branch"}
+
+
+def head_named_branches(source: str) -> list[int]:
+    """Lines where a test names a git branch HEAD in any case (`-b head`): on Windows, whose
+    file system ignores case, git reads the branch `head` as `HEAD`, so a checkout or merge of
+    it does nothing and the test checks nothing."""
+    import ast
+    import itertools
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        items: list[ast.expr]
+        if isinstance(node, ast.Call):
+            items = list(node.args)
+        elif isinstance(node, ast.List | ast.Tuple):
+            items = node.elts
+        else:
+            continue
+        words = [i.value if isinstance(i, ast.Constant) else None for i in items]
+        for flag, name in itertools.pairwise(words):
+            if flag in BRANCH_FLAGS and isinstance(name, str) and name.upper() in GIT_HEAD_NAMES:
+                found.append(node.lineno)
+    return sorted(set(found))
+
+
+def test_tests_never_name_a_branch_head() -> None:
+    """[platform] The merge-checkout test named its branch `head` and failed only on Windows
+    (run 48993811380): `checkout head` and `merge head` read `HEAD` there, so its first half
+    passed checking nothing and its second failed."""
+    from paths import REPO_ROOT
+
+    found = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
+        for line in head_named_branches(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"a git branch named HEAD in some case at {found}: name it otherwise"
+
+
+def test_the_head_branch_rule_catches_the_windows_mistake() -> None:
+    """The line as it was committed, the same name in a list, and the fix."""
+    flag = '"-b"'  # split, so this file doesn't match its own rule
+    past = f'_git(root, "checkout", "-q", {flag}, "he" "ad")\n'
+    assert head_named_branches(past.replace('"he" "ad"', '"head"')) == [1]
+    assert head_named_branches('run(["git", "switch", "-c", "Head"])\n') == [1]
+    assert head_named_branches(f'_git(root, "checkout", "-q", {flag}, "pr")\n') == []
 
 
 PRODUCT_DIRS = ("kits", "scripts", "experiment_graph")
@@ -902,3 +1226,503 @@ def test_the_conflict_lint_catches_the_committed_mistake() -> None:
         "tests/mutants.toml:3",
         "tests/mutants.toml:9",
     ]
+
+
+# --- a test can't pass by checking nothing ------------------------------------------------
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_LOOPS = (ast.For, ast.AsyncFor, ast.While)
+
+
+def _own(node: ast.AST) -> Iterator[tuple[ast.AST, list[ast.AST]]]:
+    """Each node in `node`'s own body (not in a nested def, class or lambda), with the
+    loops around it."""
+    stack: list[tuple[ast.AST, list[ast.AST]]] = [(c, []) for c in ast.iter_child_nodes(node)]
+    while stack:
+        n, loops = stack.pop()
+        if isinstance(n, _SCOPES):
+            continue
+        yield n, loops
+        inner = [*loops, n] if isinstance(n, _LOOPS) else loops
+        stack.extend((c, inner) for c in ast.iter_child_nodes(n))
+
+
+def _a_check(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Assert):
+        return True
+    if isinstance(stmt, ast.With):  # with pytest.raises(...) / pytest.warns(...)
+        return any(
+            isinstance(w.context_expr, ast.Call) and "pytest." in ast.unparse(w.context_expr.func)
+            for w in stmt.items
+        )
+    return False
+
+
+def _never_empty(loop: ast.AST) -> bool:
+    it = getattr(loop, "iter", None)
+    if isinstance(it, (ast.List, ast.Tuple, ast.Set)):
+        return bool(it.elts)
+    if isinstance(it, ast.Dict):
+        return bool(it.keys)
+    return False
+
+
+def vacuous_paths(source: str, path: str = "<test>") -> list[str]:
+    """Test functions in `source` that can end without checking anything on some path:
+    (1) a `return` not right after an assert or a `with pytest.raises(...)` block; (2) every
+    assert inside loops, and a loop over something that may be empty; (3) `assert not
+    [... for x in NAME ...]` or `assert all(... for x in NAME)` with no other assert on
+    NAME. It can't see: asserts in helpers (a test with none of its own isn't judged), an
+    `if` that skips the asserts, an iterable other than a plain name in rule 3, and an
+    exception caught and dropped."""
+    found: list[str] = []
+    for fn in ast.walk(ast.parse(source)):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not fn.name.startswith("test_"):
+            continue
+        where = f"{path}:{fn.lineno} {fn.name}"
+        nodes = list(_own(fn))
+        for block in (n for n, _ in nodes if hasattr(n, "body")):
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                stmts = getattr(block, field, None)
+                if not isinstance(stmts, list):
+                    continue
+                for i, s in enumerate(stmts):
+                    if isinstance(s, ast.Return) and not (i and _a_check(stmts[i - 1])):
+                        found.append(f"{where}: returns at line {s.lineno} before any check")
+        for i, s in enumerate(fn.body):
+            if isinstance(s, ast.Return) and not (i and _a_check(fn.body[i - 1])):
+                found.append(f"{where}: returns at line {s.lineno} before any check")
+        asserts = [(n, loops) for n, loops in nodes if isinstance(n, ast.Assert)]
+        if asserts and all(loops for _, loops in asserts):
+            open_loops = {id(lp): lp for _, loops in asserts for lp in loops[:1]}
+            if not all(_never_empty(lp) for lp in open_loops.values()):
+                found.append(f"{where}: every assert is in a loop that may run zero times")
+        for a, _ in asserts:
+            t = a.test.operand if isinstance(a.test, ast.UnaryOp) else a.test
+            negated = isinstance(a.test, ast.UnaryOp) and isinstance(a.test.op, ast.Not)
+            comp = None
+            if negated and isinstance(t, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+                comp = t
+            elif (
+                isinstance(t, ast.Call)
+                and ast.unparse(t.func) == "all"
+                and t.args
+                and isinstance(t.args[0], ast.GeneratorExp)
+            ):
+                comp = t.args[0]
+            if comp is None or not isinstance(comp.generators[0].iter, ast.Name):
+                continue
+            name = comp.generators[0].iter.id
+            others = [
+                b for b, _ in asserts if b is not a and name in {
+                    n.id for n in ast.walk(b.test) if isinstance(n, ast.Name)
+                }
+            ]  # fmt: skip
+            if not others:
+                found.append(
+                    f"{where}: line {a.lineno} passes when `{name}` is empty; assert it isn't"
+                )
+    return sorted(set(found))
+
+
+# What the vacuity rule must read to count as having checked the suite: the test files and
+# test functions under tests/ at the commit that set them (40 and 619), rounded down. Lower
+# them only when tests are removed on purpose.
+VACUITY_FLOOR_FILES = 40
+VACUITY_FLOOR_TESTS = 600
+
+
+def vacuity_problems(root: Path) -> list[str]:
+    """What `vacuous_paths` finds in every `test_*.py` under `root`/tests, and, when it read
+    fewer test files or test functions than the floors, that too (a rule that read nothing
+    checked nothing)."""
+    found: list[str] = []
+    files = sorted((root / "tests").rglob("test_*.py"))
+    tests = 0
+    for p in files:
+        rel = p.relative_to(root).as_posix()
+        source = p.read_text(encoding="utf-8")
+        found += vacuous_paths(source, rel)
+        tests += sum(
+            isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name.startswith("test_")
+            for f in ast.walk(ast.parse(source))
+        )
+    if len(files) < VACUITY_FLOOR_FILES:
+        found.append(f"read {len(files)} test files, fewer than {VACUITY_FLOOR_FILES}")
+    if tests < VACUITY_FLOOR_TESTS:
+        found.append(f"read {tests} test functions, fewer than {VACUITY_FLOOR_TESTS}")
+    return found
+
+
+def test_no_test_can_pass_by_checking_nothing() -> None:
+    """Codex, PR 4 row 8 and PR 3 row 6 (2026-12-11): a wording test that searched the
+    source, found nothing and passed; a symlink test that returned when it couldn't make
+    the symlink. Every test under tests/ checks something on every path it can end by
+    (`vacuous_paths` says what it can't see)."""
+    found = vacuity_problems(REPO_ROOT)
+    assert not found, (
+        "these tests can pass without checking anything; assert what they search is"
+        " non-empty, or fail instead of returning:\n" + "\n".join(found)
+    )
+
+
+def test_the_vacuity_rule_fails_when_it_reads_too_few_tests(tmp_path: Path) -> None:
+    """Codex's second round on PR 5, row 7: the rule passed when it scanned no files (a
+    moved `tests/`, a changed pattern), checking nothing itself. It names the files and
+    tests it read against floors, and an empty or thin tree is a problem, not a pass."""
+    (tmp_path / "tests").mkdir()
+    empty = vacuity_problems(tmp_path)
+    assert any("test files" in p and "fewer than" in p for p in empty), empty
+    (tmp_path / "tests" / "test_one.py").write_text("def test_a():\n    assert 1\n")
+    thin = vacuity_problems(tmp_path)
+    assert any("test functions" in p and "fewer than" in p for p in thin), thin
+
+
+VACUOUS_WORDING = """
+def test_an_ablation_proposal_never_claims_a_component_was_switched_off() -> None:
+    source = Path(ablate.__file__).read_text(encoding="utf-8")
+    texts = re.findall(r'"([^"]*switched off[^"]*)"', source)
+    assert not [t for t in texts if "nothing" not in t], texts
+"""
+VACUOUS_SYMLINK = """
+def test_a_protected_path_that_resolves_outside_the_checkout_is_refused(tmp_path) -> None:
+    assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == []
+    try:
+        (checkout / "data").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        return
+    assert gates.outside_checkout(checkout, ["src/score.py", "data/"]) == ["data/"]
+"""
+VACUOUS_LOOP = """
+def test_named_scripts_exist() -> None:
+    for script in set(re.findall(r"scripts/([a-z]+)", README)):
+        assert (REPO_ROOT / "scripts" / script).is_file()
+"""
+CHECKED = """
+def test_fine(case) -> None:
+    if case:
+        assert case == 1
+        return
+    with pytest.raises(ValueError):
+        f()
+    for x in (1, 2):
+        assert x
+    found = g()
+    assert found
+    assert not [y for y in found if y]
+"""
+
+
+def test_the_vacuous_test_rule_catches_the_past_mistakes() -> None:
+    assert vacuous_paths(VACUOUS_WORDING) == [
+        "<test>:2 test_an_ablation_proposal_never_claims_a_component_was_switched_off:"
+        " line 5 passes when `texts` is empty; assert it isn't"
+    ]
+    assert vacuous_paths(VACUOUS_SYMLINK) == [
+        "<test>:2 test_a_protected_path_that_resolves_outside_the_checkout_is_refused:"
+        " returns at line 7 before any check"
+    ]
+    assert vacuous_paths(VACUOUS_LOOP) == [
+        "<test>:2 test_named_scripts_exist: every assert is in a loop that may run zero times"
+    ]
+    assert vacuous_paths(CHECKED) == []
+
+
+@pytest.mark.scenario("The mutant run reports each mutant's time and names the slowest")
+def test_the_mutant_run_reports_each_mutants_time_and_names_the_slowest() -> None:
+    """Steering's item 2c: the mutant shards are the longest jobs, so a run reports each
+    mutant's time (set-up, call and tear-down, as pytest measured them) and names the
+    slowest first, in the output CI keeps. Other tests are left out; a run with no mutant
+    reports nothing. It reads pytest's own durations, never a clock."""
+    from types import SimpleNamespace
+
+    from shards import mutant_times
+
+    def rep(name: str, when: str, seconds: float) -> SimpleNamespace:
+        node = f"tests/test_mutants.py::test_mutant_is_caught[{name}]"
+        return SimpleNamespace(nodeid=node, when=when, duration=seconds)
+
+    other = SimpleNamespace(nodeid="tests/test_x.py::test_y", when="call", duration=99.0)
+    reports = [
+        rep("a", "setup", 1.0), rep("a", "call", 2.0), rep("a", "teardown", 0.5),
+        rep("b", "call", 12.25), other,
+    ]  # fmt: skip
+    assert mutant_times(reports) == [
+        "slowest mutant: b (12.2 s); 2 mutants, 15.8 s in all",
+        "  12.2 s  call   12.2 s  b",
+        "   3.5 s  call    2.0 s  a",
+    ]
+    assert mutant_times([other]) == []
+
+
+TIMED_RUN_CONFTEST = """
+import importlib.util
+import sys
+
+import pytest
+
+TESTS = {tests!r}
+sys.path.insert(0, TESTS)
+spec = importlib.util.spec_from_file_location("repo_conftest", TESTS + "/conftest.py")
+repo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repo)
+pytest_terminal_summary = repo.pytest_terminal_summary  # the hook CI runs, unchanged
+
+SECONDS = {{"a": {{"setup": 1.0, "call": 2.0, "teardown": 0.5}}, "b": {{"call": 12.0}}}}
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    rep.duration = SECONDS[item.callspec.params["mutant"]].get(rep.when, 0.0)
+"""
+TIMED_RUN_TESTS = """
+import pytest
+
+
+@pytest.fixture
+def prepared():
+    yield
+
+
+@pytest.mark.parametrize("mutant", ["a", "b"])
+def test_mutant_is_caught(prepared, mutant):
+    assert mutant
+"""
+
+
+def test_a_real_run_reports_each_mutants_set_up_call_and_tear_down(tmp_path: Path) -> None:
+    """Codex's second round on PR 5, row 6: the hook read pytest's "passed", "failed" and
+    "error" reports, and pytest files a passed set-up or tear-down under none of them, so a
+    mutant's time was its call alone (the harness's 650 s baseline, a set-up, never showed).
+    A real pytest run, through tests/conftest.py's own hook, with each phase's duration set
+    by a hook instead of a clock: mutant a's line is its three phases added up."""
+    (tmp_path / "tests").mkdir()
+    tests = str(Path(__file__).parent)
+    (tmp_path / "conftest.py").write_text(TIMED_RUN_CONFTEST.format(tests=tests))
+    (tmp_path / "tests" / "test_mutants.py").write_text(TIMED_RUN_TESTS)
+    env = {k: v for k, v in os.environ.items() if k not in ("TEST_SHARD", "PYTEST_ADDOPTS")}
+    res = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "tests/test_mutants.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    assert res.returncode == 0, res.stdout[-2000:]
+    lines = res.stdout.splitlines()
+    assert "slowest mutant: b (12.0 s); 2 mutants, 15.5 s in all" in lines, res.stdout[-1500:]
+    assert "   3.5 s  call    2.0 s  a" in lines, res.stdout[-1500:]
+
+
+CONFIRMED = "openspec/changes/archive/2026-12-09-graph-foundation/notes.md"
+
+
+def confirmation_problems(text: str, root: Path) -> list[str]:
+    """What's wrong with a notes file's `## Confirmations by test id` table: a correction
+    (a `- [class]` line under `## Corrections`) with no row, a row for a line that is no
+    correction, a row that names no test and doesn't say "none", or a test that doesn't
+    exist (none pytest collects by that name: `governance._missing_test`, codex row 7 of
+    bbf9dc2..995264c and row 1 of 995264c..77fb5b5). It
+    can't see whether a named test holds the fix: that was read, and the row says so."""
+    lines = text.split("\n")
+    if "## Corrections" not in lines:
+        return ["the notes have no `## Corrections`"]
+    wanted: set[int] = set()
+    for n, x in enumerate(lines, 1):
+        if n > lines.index("## Corrections") + 1 and x.startswith("## "):
+            break
+        if n > lines.index("## Corrections") + 1 and x.startswith("- ["):
+            wanted.add(n)
+    table = text.partition("## Confirmations by test id\n")[2].partition("\n## ")[0]
+    rows = [x for x in table.splitlines() if re.match(r"\| \d+ \|", x)]
+    if not rows:
+        return ["the notes have no `## Confirmations by test id` rows"]
+    problems: list[str] = []
+    seen = set()
+    for row in rows:
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        line = int(cells[0])
+        seen.add(line)
+        if line not in wanted:
+            problems.append(f"line {line} is no correction under `## Corrections`")
+        ids = re.findall(r"`(tests/[^`:]+)::(\w+)`", cells[2])
+        if not ids and cells[2] != "none":
+            problems.append(f"line {line}: names no test and doesn't say none")
+        for file, name in ids:
+            if governance._missing_test(root, f"{file}::{name}"):
+                problems.append(f"line {line}: {file}::{name} doesn't exist")
+    problems += [f"line {n}: a correction with no row" for n in sorted(wanted - seen)]
+    return problems
+
+
+def test_every_correction_is_confirmed_by_a_test_that_exists() -> None:
+    """Steering's item 5h: each correction in the graph-foundation notes has a row naming the
+    tests that fail if its fix is undone (or saying none does), and each test named exists."""
+    root = Path(__file__).resolve().parent.parent
+    text = (root / CONFIRMED).read_text(encoding="utf-8")
+    assert confirmation_problems(text, root) == []
+
+
+def test_the_confirmation_check_catches_a_gone_test_and_a_missing_row(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_here():\n    pass\n", "utf-8")
+    head = "# Notes\n\n## Corrections\n\n- [platform] one\n- [config] two\n- [config] three\n"
+    table = (
+        "\n## Confirmations by test id\n\n| Line | Class | Tests | Held |\n|---|---|---|---|\n"
+        "| 5 | platform | `tests/test_a.py::test_here` | whole |\n"
+        "| 6 | config | `tests/test_a.py::test_gone` | whole |\n"
+        "| 9 | config | none | prose |\n"
+        "\n## Proofs that checks fail\n"
+    )
+    assert confirmation_problems(head + table, tmp_path) == [
+        "line 6: tests/test_a.py::test_gone doesn't exist",
+        "line 9 is no correction under `## Corrections`",
+        "line 7: a correction with no row",
+    ]
+    assert confirmation_problems(head, tmp_path) == [
+        "the notes have no `## Confirmations by test id` rows"
+    ]
+    # Codex, row 7's sweep: a name held only in a string is no test.
+    (tmp_path / "tests" / "test_a.py").write_text(
+        'X = """\ndef test_gone():\n    pass\n"""\ndef test_here():\n    pass\n', "utf-8"
+    )
+    assert "line 6: tests/test_a.py::test_gone doesn't exist" in confirmation_problems(
+        head + table, tmp_path
+    )
+
+
+# LLM SDKs by module: the template makes no LLM API call itself (steering's audit, item 3).
+# A module counts as the SDK when it is one of these or under one; `langchain_*` too.
+LLM_SDKS = (
+    "anthropic", "openai", "google.genai", "google.generativeai", "mistralai", "cohere",
+    "ollama", "langchain", "litellm", "groq", "claude_agent_sdk", "vertexai", "together",
+)  # fmt: skip
+# The same SDKs by the distribution name a pyproject.toml depends on (normalised).
+LLM_DISTS = (
+    "anthropic", "openai", "google-genai", "google-generativeai", "mistralai", "cohere",
+    "ollama", "langchain", "litellm", "groq", "claude-agent-sdk", "google-cloud-aiplatform",
+    "together",
+)  # fmt: skip
+SDK_FLOOR = 150  # Python files the rule reads at least (184 tracked when it was written)
+
+
+def _is_sdk(module: str) -> bool:
+    top = module.split(".")[0]
+    return top.startswith("langchain_") or any(
+        module == sdk or module.startswith(sdk + ".") for sdk in LLM_SDKS
+    )
+
+
+def llm_sdk_imports(source: str) -> list[str]:
+    """`<line>: <module>` for each LLM SDK the source imports: `import`, an absolute
+    `from ... import` (`from google import genai` is `google.genai`), and
+    `importlib.import_module` or `__import__` with a literal first argument."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+        elif isinstance(node, ast.Call) and node.args:
+            f, first = node.func, node.args[0]
+            loads = (isinstance(f, ast.Name) and f.id == "__import__") or (
+                isinstance(f, ast.Attribute) and f.attr == "import_module"
+            )
+            if loads and isinstance(first, ast.Constant) and isinstance(first.value, str):
+                names = [first.value]
+        hit = next((n for n in names if _is_sdk(n)), None)
+        if hit:
+            found.append((getattr(node, "lineno", 0), hit))
+    return [f"{line}: {name}" for line, name in sorted(found)]
+
+
+def llm_sdk_dependencies(pyproject: str) -> list[str]:
+    """Each requirement in `[project]` `dependencies` or `optional-dependencies` whose
+    distribution is an LLM SDK, as written."""
+    import tomllib
+
+    project = tomllib.loads(pyproject).get("project", {})
+    reqs = list(project.get("dependencies", []))
+    for group in project.get("optional-dependencies", {}).values():
+        reqs += group
+    found = []
+    for req in reqs:
+        name = re.match(r"[A-Za-z0-9._-]*", req)
+        dist = re.sub(r"[._-]+", "-", name.group(0) if name else "").lower()
+        if dist.startswith("langchain-") or dist in LLM_DISTS:
+            found.append(req)
+    return found
+
+
+def _tracked(root: Path) -> list[str]:
+    """The paths git tracks under root."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True
+    ).stdout.decode("utf-8")
+    return [p for p in out.split("\0") if p]
+
+
+PLANTED_SDK = """
+import anthropic
+import openai as oa, json
+from google import genai
+from google.generativeai import types
+from langchain_openai import ChatOpenAI
+import importlib
+mod = importlib.import_module("mistralai")
+other = __import__("cohere")
+from claude_agent_sdk import query
+text = "import anthropic"  # a string: no import
+from . import openai  # relative: the package's own module
+"""
+
+PLANTED_DEPENDENCY = """
+[project]
+dependencies = ["requests", "anthropic>=0.40"]
+[project.optional-dependencies]
+dev = ["pytest", "OpenAI"]
+"""
+
+
+@pytest.mark.scenario("A planted SDK import fails the rule")
+def test_the_llm_sdk_rule_catches_a_planted_import() -> None:
+    """Steering's audit, item 3: nothing checked that the template makes no LLM API call
+    itself. Each spelling of an SDK import is named with its line; a string is not an
+    import, nor is a relative one; a dependency on one is named by distribution."""
+    assert llm_sdk_imports(PLANTED_SDK) == [
+        "2: anthropic",
+        "3: openai",
+        "4: google.genai",
+        "5: google.generativeai",
+        "6: langchain_openai",
+        "8: mistralai",
+        "9: cohere",
+        "10: claude_agent_sdk",
+    ]
+    assert llm_sdk_dependencies(PLANTED_DEPENDENCY) == ["anthropic>=0.40", "OpenAI"]
+
+
+def test_the_template_imports_no_llm_sdk() -> None:
+    """Steering's audit, item 3: no tracked Python file imports an LLM SDK and no tracked
+    `pyproject.toml` depends on one. Can't see: an API called over HTTP without an SDK, or
+    a module named only at run time."""
+    files = _tracked(REPO_ROOT)
+    sources = [f for f in files if f.endswith(".py")]
+    assert len(sources) >= SDK_FLOOR, f"read {len(sources)} Python files, under {SDK_FLOOR}"
+    found = [
+        f"{f}:{hit}"
+        for f in sources
+        for hit in llm_sdk_imports((REPO_ROOT / f).read_text(encoding="utf-8"))
+    ]
+    found += [
+        f"{f}: depends on {dep}"
+        for f in files
+        if f.endswith("pyproject.toml")
+        for dep in llm_sdk_dependencies((REPO_ROOT / f).read_text(encoding="utf-8"))
+    ]
+    assert not found, (
+        f"the template imports an LLM SDK: {found}; it makes no LLM API call itself (the "
+        "graph drives agent CLIs): remove the import or the dependency"
+    )

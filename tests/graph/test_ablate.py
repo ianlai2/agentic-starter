@@ -149,6 +149,39 @@ def test_a_signed_run_missing_from_the_routing_table_is_reported(tmp_path: Path)
     assert c.mismatched == (normal,) and c.strata == ()
 
 
+@pytest.mark.scenario("Ablation means only over ended pairs")
+def test_ablation_means_only_over_ended_counted_pairs(tmp_path: Path) -> None:
+    """Codex, PR 4 row 4: the mean paired difference took every pair with two gate
+    results, so a pair whose arm run never ended moved it. Only counted pairs (both runs
+    ended and counted) enter the mean."""
+    db = tmp_path / "runs.db"
+    open_run = FakeRun(implementer=A, gate="pass", mean_improvement=5.0, ended=False)
+    _pairs(db, "no-skill-x", [*_runs(5, 0, gain=0.25), open_run], _runs(6, 0, gain=0.30))
+    (stratum,) = compare(db).strata
+    assert (stratum.pairs, stratum.counted) == (6, 5), stratum
+    assert stratum.differences == 5, stratum
+    assert stratum.mean_difference == pytest.approx(-0.05), stratum
+
+
+@pytest.mark.scenario("Deleted routing rows block the proposal")
+def test_deleted_routing_rows_block_the_proposal(tmp_path: Path) -> None:
+    """Codex, PR 4 row 5: deleting an unfavourable run's unsigned routing rows left it out
+    of the pairs, and the proposal was still written with enough pairs. A run the ledger
+    planned that the routing table doesn't match blocks the proposal, naming it."""
+    repo, db = _repo(tmp_path), tmp_path / "runs.db"
+    _pairs(db, "no-skill-x", _runs(6, 0, gain=0.25), _runs(6, 0, gain=0.30))
+    with sqlite3.connect(db) as con:
+        (gone,) = con.execute(
+            "SELECT run_id FROM routing WHERE arm = 'no-skill-x' ORDER BY run_id LIMIT 1"
+        ).fetchone()
+        con.execute("DELETE FROM routing WHERE run_id = ?", (gone,))
+    con.close()
+    result = run_ablate(repo, db)
+    assert result.proposal is None, result.message
+    assert gone in result.message and "routing table" in result.message, result.message
+    assert _status(repo) == []
+
+
 def test_stage_rules_decide_counted_pairs(tmp_path: Path) -> None:
     """A pair counts only when both runs count by routing.outcome (signed rows)."""
     db = tmp_path / "runs.db"
@@ -183,8 +216,10 @@ def test_a_forged_row_refuses_the_comparison(tmp_path: Path) -> None:
 def test_a_run_planned_twice_is_refused(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
     (run_id,) = write_planned(db, _runs(1, 0))
-    with pytest.raises(routing.RoutingError, match="already has a routing plan"):
+    with pytest.raises(Exception) as second:  # the refusal names the fix, not the index
         record_plan(db, run_id, A, "no-skill-x")
+    assert isinstance(second.value, routing.RoutingError), repr(second.value)
+    assert "already has a routing plan" in str(second.value), second.value
     hand = (
         "INSERT INTO routing(run_id, role, vendor, model, arm, reason, seed, code_sha,"
         " config_digest, ts) VALUES(?, 'implementer', 'A', 'a1', 'no-skill-x', 'hand',"
