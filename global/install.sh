@@ -64,7 +64,10 @@ if [ -e "$settings" ]; then
     || die "$settings is not a JSON object with an object .hooks and an array .hooks.Stop"
 fi
 # Lines are compared without a trailing CR, so a CLAUDE.md with Windows line endings works.
+# Text is only ever copied byte for byte (head, tail, cat), never through awk: Git for
+# Windows's awk reads in text mode and would drop the CRs it copies.
 lines() { tr -d '\r' < "$1"; }
+marker_line() { lines "$1" | grep -nxF "$2" | head -n 1 | cut -d: -f1; }
 if [ -e "$claude_md" ]; then
   starts=$(lines "$claude_md" | grep -cxF "$START" || true)
   ends=$(lines "$claude_md" | grep -cxF "$END" || true)
@@ -132,11 +135,9 @@ if [ "$mode" = install ]; then
   if [ ! -e "$claude_md" ]; then
     cp "$section_src" "$tmp/claude.md"
   elif lines "$claude_md" | grep -qxF "$START"; then
-    awk -v s="$START" -v e="$END" -v f="$section_src" '
-      { l = $0; sub(/\r$/, "", l) }
-      l == s { while ((getline line < f) > 0) print line; skip = 1; next }
-      skip && l == e { skip = 0; next }
-      !skip { print }' "$claude_md" > "$tmp/claude.md"
+    s=$(marker_line "$claude_md" "$START"); e=$(marker_line "$claude_md" "$END")
+    { head -n "$((s - 1))" "$claude_md"; cat "$section_src"; tail -n "+$((e + 1))" "$claude_md"; } \
+      > "$tmp/claude.md"
   else
     { cat "$claude_md"; [ -z "$(tail -c1 "$claude_md")" ] || echo; echo; cat "$section_src"; } > "$tmp/claude.md"
   fi
@@ -166,14 +167,12 @@ done
 
 if [ -e "$claude_md" ] && lines "$claude_md" | grep -qxF "$START"; then
   # Drop the block, and the one blank line install.sh put before it.
-  awk -v s="$START" -v e="$END" '
-    { l = $0; sub(/\r$/, "", l) }
-    l == s { held = 0; skip = 1; next }
-    skip { if (l == e) skip = 0; next }
-    { if (held) print blank; held = 0 }
-    l == "" { held = 1; blank = $0; next }
-    { print }
-    END { if (held) print blank }' "$claude_md" > "$tmp/claude.md"
+  s=$(marker_line "$claude_md" "$START"); e=$(marker_line "$claude_md" "$END")
+  from=$s
+  if [ "$s" -gt 1 ] && [ -z "$(lines "$claude_md" | sed -n "$((s - 1))p")" ]; then
+    from=$((s - 1))
+  fi
+  { head -n "$((from - 1))" "$claude_md"; tail -n "+$((e + 1))" "$claude_md"; } > "$tmp/claude.md"
   if [ -z "$(tr -d '[:space:]' < "$tmp/claude.md")" ] && [ ! -e "$claude_md$BAK" ]; then
     [ "$dry" = 1 ] || rm -f "$claude_md"
     say "removed $claude_md (it held only the section)"

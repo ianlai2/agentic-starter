@@ -205,6 +205,55 @@ def test_a_claude_md_with_windows_line_endings_is_recognised(tmp_path: Path) -> 
     assert left == MINE + "\n# After\n"
 
 
+TEXT_MODE_AWK = r"""#!/bin/sh
+# Stand-in for Git for Windows's awk, which reads files in text mode: each CR LF reaches
+# the program as LF. Every file argument, and a -v f=<file>, is read with its CRs dropped.
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -)
+real=$(command -v awk)
+d=$(mktemp -d)
+n=0
+for a in "$@"; do
+  n=$((n + 1))
+  case "$a" in
+    f=*) [ -f "${a#f=}" ] && { tr -d '\r' < "${a#f=}" > "$d/$n"; a="f=$d/$n"; } ;;
+    *) [ -f "$a" ] && { tr -d '\r' < "$a" > "$d/$n"; a="$d/$n"; } ;;
+  esac
+  set -- "$@" "$a"
+  shift
+done
+exec "$real" "$@"
+"""
+
+
+@pytest.mark.scenario("A second install changes nothing")
+def test_install_keeps_a_files_line_endings_where_awk_reads_in_text_mode(
+    tmp_path: Path,
+) -> None:
+    """CI on Windows: Git for Windows's awk dropped the CRs of a CRLF CLAUDE.md, so the
+    second install rewrote the file the first had appended to. Install and uninstall copy
+    text byte for byte, never through awk."""
+    home = _home_with_files(tmp_path)
+    md = home / ".claude" / "CLAUDE.md"
+    original = MINE.replace("\n", "\r\n").encode("utf-8")
+    md.write_bytes(original)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "awk").write_text(TEXT_MODE_AWK, encoding="utf-8", newline="\n")
+    (shim / "awk").chmod(0o755)
+    path = str(shim) + os.pathsep + os.environ.get("PATH", "")
+    if shutil.which("jq") is None:
+        assert _refuses_without_jq(home)
+        return
+    assert _install(home, PATH=path).returncode == 0
+    once = _snapshot(home)
+    assert md.read_bytes().startswith(original)
+    assert _install(home, PATH=path).returncode == 0
+    assert _snapshot(home) == once, "a second install rewrote a file"
+    assert _install(home, "--uninstall", PATH=path).returncode == 0
+    assert md.read_bytes() == original
+
+
 @pytest.mark.scenario("Install refuses before writing anything")
 @pytest.mark.parametrize(
     ("settings", "claude_md", "extra", "says"),
