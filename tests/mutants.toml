@@ -1798,3 +1798,24 @@ file = "tests/mutant_child/sitecustomize.py"
 find = "        if not entry or Path(entry).resolve().name == HERE.name:\n"
 replace = "        if not entry or Path(entry).resolve() == HERE:\n"
 test = "tests/test_mutants.py::test_a_child_under_two_harnesses_records_its_failure_once"
+
+[[mutant]]
+name = "adopt.sh deletes a user's skill folder instead of moving it aside"
+file = "scripts/adopt.sh"
+find = """      move_aside "$entry"\n    done"""
+replace = """      rm -rf "$entry"\n    done"""
+test = "tests/test_proof_models.py::test_adopt_sh_follows_the_dafny_decision"
+
+[[mutant]]
+name = "the evidence summary's sd divides by n, not n - 1"
+file = "kits/ml/ml_checks/verify.py"
+find = '            "std": statistics.stdev(values) if len(values) > 1 else 0.0,'
+replace = '            "std": statistics.pstdev(values) if len(values) > 1 else 0.0,'
+test = "tests/test_proof_models.py::test_the_evidence_summary_is_the_defined_statistics"
+
+[[mutant]]
+name = "the exact sign-flip p counts only sums strictly above the observed one"
+file = "kits/ml/ml_checks/stats.py"
+find = "        return float(np.mean(sums >= observed - tie))"
+replace = "        return float(np.mean(sums > observed + tie))"
+test = "tests/test_proof_models.py::test_the_exact_sign_flip_p_value_is_the_proved_one"

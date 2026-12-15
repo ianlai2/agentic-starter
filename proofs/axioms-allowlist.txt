@@ -1,0 +1,3 @@
+# Lean axioms a proof here may rest on beyond propext, Classical.choice and Quot.sound,
+# one name per line. Reviewed: a change to this file is a statement change and needs the
+# owner's accept under "## Spec review" (docs/proof-verification-spec.md, rule 5).

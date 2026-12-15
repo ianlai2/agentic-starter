@@ -1,0 +1,17 @@
+[
+  {"step": "CopyIfAbsent", "found": "Absent", "action": "Write"},
+  {"step": "CopyIfAbsent", "found": "Link", "action": "Leave"},
+  {"step": "CopyIfAbsent", "found": "OpenSpecSkill", "action": "Leave"},
+  {"step": "CopyIfAbsent", "found": "BackupName", "action": "Leave"},
+  {"step": "CopyIfAbsent", "found": "UserData", "action": "Leave"},
+  {"step": "ProtectSkills", "found": "Absent", "action": "Leave"},
+  {"step": "ProtectSkills", "found": "Link", "action": "Leave"},
+  {"step": "ProtectSkills", "found": "OpenSpecSkill", "action": "Leave"},
+  {"step": "ProtectSkills", "found": "BackupName", "action": "Leave"},
+  {"step": "ProtectSkills", "found": "UserData", "action": "MoveAside"},
+  {"step": "Materialize", "found": "Absent", "action": "Leave"},
+  {"step": "Materialize", "found": "Link", "action": "RemoveLink"},
+  {"step": "Materialize", "found": "OpenSpecSkill", "action": "Leave"},
+  {"step": "Materialize", "found": "BackupName", "action": "Leave"},
+  {"step": "Materialize", "found": "UserData", "action": "MoveAside"}
+]
