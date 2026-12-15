@@ -104,15 +104,17 @@ anything is done, and show the command output as evidence.
 ## Review
 
 A change is judged by machine-checked proofs, not by an agent's verdict
-(`docs/proof-verification-spec.md`). State each correctness claim as a property in
-`proofs/`: TLA+ (`proofs/tla/*.tla` with a `.cfg`, checked by TLC) for protocols, state
+(`docs/proof-verification-spec.md` in agentic-starter, the template this file comes from).
+State each correctness claim as a property in `proofs/`: TLA+ (`proofs/tla/*.tla` with a `.cfg`, checked by TLC) for protocols, state
 machines and agent communication; Dafny (`proofs/dafny`, `dafny verify`) for core logic that
 ships; Lean 4 with Mathlib (`proofs/lean`, a lake project, `lake build`) for math and
 statistics claims. `proofs/PROPERTIES.md` lists every property: its id (`P-<area>-<n>`), a
 one-line reading in English, its file, tool, the code it covers and the test that checks the
 code follows the model.
 
-`python scripts/check_proofs.py` gives the verdict. The pass rule is checked by that script,
+`python scripts/check_proofs.py` gives the verdict; a project adopted from the template, which
+doesn't get that script, runs the copy agentic-starter's `global/install.sh` installs
+(`python ~/.claude/proof-gate/check_proofs.py`). The pass rule is checked by that script,
 never by an agent:
 
 1. Every checker with files exits 0 (`lake build`, `dafny verify`, TLC); a checker that is

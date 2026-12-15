@@ -182,6 +182,28 @@ def test_a_new_section_replaces_the_marked_block_in_place(tmp_path: Path) -> Non
     assert backup.read_bytes() == first, "the backup is the file before the first install"
 
 
+@pytest.mark.scenario("A second install changes nothing")
+def test_a_claude_md_with_windows_line_endings_is_recognised(tmp_path: Path) -> None:
+    """A CLAUDE.md with CRLF lines (a Windows editor, or the section checked out with CRLF
+    on Windows): the markers are found, so the section is replaced, never added twice, and
+    uninstall takes it out."""
+    home = _home_with_files(tmp_path)
+    md = home / ".claude" / "CLAUDE.md"
+    crlf = (MINE + "\n" + SECTION + "\n# After\n").replace("\n", "\r\n")
+    md.write_bytes(crlf.encode("utf-8"))
+    if shutil.which("jq") is None:
+        assert _refuses_without_jq(home)
+        return
+    assert _install(home).returncode == 0
+    once = md.read_bytes()
+    assert once.count(START.encode()) == 1
+    assert _install(home).returncode == 0
+    assert md.read_bytes() == once
+    assert _install(home, "--uninstall").returncode == 0
+    left = md.read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    assert left == MINE + "\n# After\n"
+
+
 @pytest.mark.scenario("Install refuses before writing anything")
 @pytest.mark.parametrize(
     ("settings", "claude_md", "extra", "says"),

@@ -88,6 +88,11 @@ Limits:
   timeout does not block, so keep proofs that fast or raise the timeout.
 - It runs the checkers at every stop; an unchanged Lean project rebuilds in seconds, but Dafny
   and TLC run again.
+- On a fresh clone of a Lean project that uses Mathlib, `lake build` compiles Mathlib unless
+  its cache is there: run `lake exe cache get` in the project first, or the first stop will
+  hit the checker's time limit and block.
+- Markers in `CLAUDE.md` are matched with or without a trailing CR, so Windows line endings
+  work; a line that differs otherwise (spaces around the marker) is not a marker.
 - `--any-layout` can't see a TLA+ property its `.cfg` leaves out or an axiom only
   `#print axioms` would show: those need `proofs/PROPERTIES.md`.
 

@@ -63,13 +63,15 @@ if [ -e "$settings" ]; then
     and ((.hooks.Stop // []) | type == "array")' "$settings" >/dev/null 2>&1 \
     || die "$settings is not a JSON object with an object .hooks and an array .hooks.Stop"
 fi
+# Lines are compared without a trailing CR, so a CLAUDE.md with Windows line endings works.
+lines() { tr -d '\r' < "$1"; }
 if [ -e "$claude_md" ]; then
-  starts=$(grep -cxF "$START" "$claude_md" || true)
-  ends=$(grep -cxF "$END" "$claude_md" || true)
+  starts=$(lines "$claude_md" | grep -cxF "$START" || true)
+  ends=$(lines "$claude_md" | grep -cxF "$END" || true)
   if [ "$starts" != "$ends" ] || [ "$starts" -gt 1 ]; then
     die "$claude_md has $starts start and $ends end proof-verification markers (want both once or neither)"
   fi
-  if [ "$starts" = 1 ] && [ "$(grep -nxF "$START" "$claude_md" | cut -d: -f1)" -gt "$(grep -nxF "$END" "$claude_md" | cut -d: -f1)" ]; then
+  if [ "$starts" = 1 ] && [ "$(lines "$claude_md" | grep -nxF "$START" | cut -d: -f1)" -gt "$(lines "$claude_md" | grep -nxF "$END" | cut -d: -f1)" ]; then
     die "$claude_md has the end marker before the start marker"
   fi
 fi
@@ -129,10 +131,11 @@ if [ "$mode" = install ]; then
 
   if [ ! -e "$claude_md" ]; then
     cp "$section_src" "$tmp/claude.md"
-  elif grep -qxF "$START" "$claude_md"; then
+  elif lines "$claude_md" | grep -qxF "$START"; then
     awk -v s="$START" -v e="$END" -v f="$section_src" '
-      $0 == s { while ((getline line < f) > 0) print line; skip = 1; next }
-      skip && $0 == e { skip = 0; next }
+      { l = $0; sub(/\r$/, "", l) }
+      l == s { while ((getline line < f) > 0) print line; skip = 1; next }
+      skip && l == e { skip = 0; next }
       !skip { print }' "$claude_md" > "$tmp/claude.md"
   else
     { cat "$claude_md"; [ -z "$(tail -c1 "$claude_md")" ] || echo; echo; cat "$section_src"; } > "$tmp/claude.md"
@@ -161,14 +164,16 @@ for d in "$claude/skills/prove" "$claude/proof-gate"; do
   [ "$dry" = 1 ] || rmdir "$d" 2>/dev/null || true
 done
 
-if [ -e "$claude_md" ] && grep -qxF "$START" "$claude_md"; then
+if [ -e "$claude_md" ] && lines "$claude_md" | grep -qxF "$START"; then
+  # Drop the block, and the one blank line install.sh put before it.
   awk -v s="$START" -v e="$END" '
-    $0 == s { if (held) held = 0; skip = 1; next }
-    skip { if ($0 == e) skip = 0; next }
-    { if (held) print ""; held = 0 }
-    $0 == "" { held = 1; next }
+    { l = $0; sub(/\r$/, "", l) }
+    l == s { held = 0; skip = 1; next }
+    skip { if (l == e) skip = 0; next }
+    { if (held) print blank; held = 0 }
+    l == "" { held = 1; blank = $0; next }
     { print }
-    END { if (held) print "" }' "$claude_md" > "$tmp/claude.md"
+    END { if (held) print blank }' "$claude_md" > "$tmp/claude.md"
   if [ -z "$(tr -d '[:space:]' < "$tmp/claude.md")" ] && [ ! -e "$claude_md$BAK" ]; then
     [ "$dry" = 1 ] || rm -f "$claude_md"
     say "removed $claude_md (it held only the section)"

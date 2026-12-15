@@ -44,9 +44,9 @@ try:
     v = json.load(sys.stdin).get(sys.argv[1])
 except Exception:
     v = None
-print("" if v is None else (str(v).lower() if isinstance(v, bool) else v))' "$1" 2>/dev/null
+sys.stdout.write("" if v is None else (str(v).lower() if isinstance(v, bool) else str(v)))' "$1" 2>/dev/null
   elif command -v jq >/dev/null 2>&1; then
-    printf '%s' "$input" | jq -r --arg k "$1" '.[$k] // empty' 2>/dev/null
+    printf '%s' "$input" | jq -r --arg k "$1" '.[$k] // empty' 2>/dev/null | tr -d '\r'
   fi
 }
 
@@ -101,6 +101,7 @@ args=(--root "$root" --checker-timeout "${PROOF_GATE_CHECKER_TIMEOUT:-900}" --tl
 [ -f "$root/proofs/PROPERTIES.md" ] || args+=(--any-layout)
 out=$(cd "$root" && "$py" -I "$checker" "${args[@]}" 2>&1)
 code=$?
+out=${out//$'\r'/}  # Python on Windows ends its lines with CRLF
 [ "$code" -eq 0 ] && exit 0
 
 problems=$(printf '%s\n' "$out" | grep -E '^    \[rule ' || true)
