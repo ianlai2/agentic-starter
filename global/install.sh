@@ -68,6 +68,8 @@ fi
 # Windows's awk reads in text mode and would drop the CRs it copies.
 lines() { tr -d '\r' < "$1"; }
 marker_line() { lines "$1" | grep -nxF "$2" | head -n 1 | cut -d: -f1; }
+# The first $1 lines of $2, byte for byte; none when $1 is 0 (an older BSD head refuses -n 0).
+first_lines() { [ "$1" -gt 0 ] || return 0; head -n "$1" "$2"; }
 if [ -e "$claude_md" ]; then
   starts=$(lines "$claude_md" | grep -cxF "$START" || true)
   ends=$(lines "$claude_md" | grep -cxF "$END" || true)
@@ -136,7 +138,7 @@ if [ "$mode" = install ]; then
     cp "$section_src" "$tmp/claude.md"
   elif lines "$claude_md" | grep -qxF "$START"; then
     s=$(marker_line "$claude_md" "$START"); e=$(marker_line "$claude_md" "$END")
-    { head -n "$((s - 1))" "$claude_md"; cat "$section_src"; tail -n "+$((e + 1))" "$claude_md"; } \
+    { first_lines "$((s - 1))" "$claude_md"; cat "$section_src"; tail -n "+$((e + 1))" "$claude_md"; } \
       > "$tmp/claude.md"
   else
     { cat "$claude_md"; [ -z "$(tail -c1 "$claude_md")" ] || echo; echo; cat "$section_src"; } > "$tmp/claude.md"
@@ -172,7 +174,7 @@ if [ -e "$claude_md" ] && lines "$claude_md" | grep -qxF "$START"; then
   if [ "$s" -gt 1 ] && [ -z "$(lines "$claude_md" | sed -n "$((s - 1))p")" ]; then
     from=$((s - 1))
   fi
-  { head -n "$((from - 1))" "$claude_md"; tail -n "+$((e + 1))" "$claude_md"; } > "$tmp/claude.md"
+  { first_lines "$((from - 1))" "$claude_md"; tail -n "+$((e + 1))" "$claude_md"; } > "$tmp/claude.md"
   if [ -z "$(tr -d '[:space:]' < "$tmp/claude.md")" ] && [ ! -e "$claude_md$BAK" ]; then
     [ "$dry" = 1 ] || rm -f "$claude_md"
     say "removed $claude_md (it held only the section)"

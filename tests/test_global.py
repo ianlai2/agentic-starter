@@ -254,6 +254,45 @@ def test_install_keeps_a_files_line_endings_where_awk_reads_in_text_mode(
     assert md.read_bytes() == original
 
 
+STRICT_HEAD = r"""#!/bin/sh
+# Stand-in for a head (older BSD and macOS) that refuses a count of 0.
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -)
+for a in "$@"; do
+  case "$a" in 0|-n0) echo "head: illegal line count -- 0" >&2; exit 1 ;; esac
+done
+exec "$(command -v head)" "$@"
+"""
+
+
+@pytest.mark.scenario("A second install changes nothing")
+@pytest.mark.scenario("Uninstall removes only what install added")
+def test_a_section_on_the_first_line_needs_no_zero_line_head(tmp_path: Path) -> None:
+    """A CLAUDE.md that install.sh created starts with the marker, so the lines before it
+    are none; a head that refuses `-n 0` must not stop a second install or the uninstall."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "head").write_text(STRICT_HEAD, encoding="utf-8", newline="\n")
+    (shim / "head").chmod(0o755)
+    path = str(shim) + os.pathsep + os.environ.get("PATH", "")
+    if shutil.which("jq") is None:
+        assert _refuses_without_jq(home)
+        return
+    assert _install(home, PATH=path).returncode == 0
+    md = home / ".claude" / "CLAUDE.md"
+    assert md.read_text("utf-8").startswith(START)
+    once = _snapshot(home)
+    again = _install(home, PATH=path)
+    assert again.returncode == 0, again.stderr
+    assert _snapshot(home) == once
+    gone = _install(home, "--uninstall", PATH=path)
+    assert gone.returncode == 0, gone.stderr
+    assert not md.exists()
+    assert _ours(json.loads((home / ".claude" / "settings.json").read_text("utf-8"))) == []
+
+
 @pytest.mark.scenario("Install refuses before writing anything")
 @pytest.mark.parametrize(
     ("settings", "claude_md", "extra", "says"),

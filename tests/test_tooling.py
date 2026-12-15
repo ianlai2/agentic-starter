@@ -225,7 +225,7 @@ MEASURED: dict[str, float | dict[str, float]] = {
     "lint": 0.7,
     "graph": 10.7,
     "test": largest(TEST_RUNS),
-    "proofs": 6.0,  # estimated: Mathlib cache and build 1.4 min locally, plus downloads
+    "proofs": 1.6,  # runs 49496036765 (1.5), 49502680596 (1.6); room for a slow Mathlib cache
 }
 
 
