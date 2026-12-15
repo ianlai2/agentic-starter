@@ -168,12 +168,18 @@ verdict is not read.
 - `global/skills/prove/SKILL.md` is the workflow: state, map, prove, check, ask for
   review.
 - `global/hooks/proof-gate.sh` is a Stop hook. In a repository with `proofs/`, a
-  lakefile, a `*.tla` with its `.cfg`, or a `*.dfy`, it runs the checkers and the scan and
-  exits 2 with the checker's last lines when they fail. It lets a repository with no proofs
-  pass, and it reports a missing tool as a failure rather than passing it.
+  lakefile, a `*.tla` with its `.cfg`, or a `*.dfy`, it runs its own installed copy of
+  `scripts/check_proofs.py` (never the repository's, which the agent could edit): the full
+  check where `proofs/PROPERTIES.md` exists, and `--any-layout` elsewhere (every checker on
+  what it finds, and the scan; that passes as "checked", never proved). Unless the checker
+  passes it exits 2 with the checker's last lines. It lets a repository with no proofs pass,
+  and it reports a missing tool as a failure rather than passing it: the first stop is
+  blocked; when Claude stops again straight after and a missing tool is the only problem, it
+  lets the turn end and tells the user nothing was checked. Rule 5 is the PR's, not the hook's.
 - `global/install.sh` installs these idempotently, backs up each file it changes, merges
   the hook into `~/.claude/settings.json` with `jq` without dropping existing hooks, and
-  takes `--uninstall`. It is tested only against a temporary `HOME`.
+  takes `--uninstall`. It is tested only against a temporary `HOME`
+  (`tests/test_global.py`). `global/README.md` has the install steps and the limits.
 
 ## 7. CI
 

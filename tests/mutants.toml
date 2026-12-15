@@ -1830,15 +1830,15 @@ test = "tests/test_check_proofs.py::test_rule_1_a_checker_that_fails_or_is_missi
 [[mutant]]
 name = "check_proofs lets a Dafny {:axiom} through, which dafny verify itself accepts"
 file = "scripts/check_proofs.py"
-find = '''                (r"\{:\s*axiom\b", "{:axiom}"),'''
-replace = '''                (r"\{:\s*axiom_never\b", "{:axiom}"),'''
+find = '''            (r"\{:\s*axiom\b", "{:axiom}"),'''
+replace = '''            (r"\{:\s*axiom_never\b", "{:axiom}"),'''
 test = "tests/test_check_proofs.py::test_rule_2_an_escape_hatch_fails_the_verdict"
 
 [[mutant]]
 name = "check_proofs reports TLC stopped at its time limit as an ordinary failure, not rule 3"
 file = "scripts/check_proofs.py"
-find = """        if ran.timed_out:\n            got.problems.append(\n                Problem(\n                    "3",\n                    where,\n                    f"TLC stopped at the time limit"""
-replace = """        if False:\n            got.problems.append(\n                Problem(\n                    "3",\n                    where,\n                    f"TLC stopped at the time limit"""
+find = """    if ran.timed_out:\n        got.problems.append(\n            Problem(\n                "3",\n                where,\n                f"TLC stopped at the time limit"""
+replace = """    if False:\n        got.problems.append(\n            Problem(\n                "3",\n                where,\n                f"TLC stopped at the time limit"""
 test = "tests/test_check_proofs.py::test_rule_3_tlc_that_does_not_finish_fails"
 
 [[mutant]]
@@ -1875,3 +1875,59 @@ file = ".github/workflows/ci.yml"
 find = "        run: python scripts/check_proofs.py --tlc-timeout 600"
 replace = "        run: echo proofs not checked"
 test = "tests/test_check_proofs.py::test_rule_6_ci_runs_the_proofs_beside_the_tests"
+
+[[mutant]]
+name = "global install adds its Stop hook again on every run"
+file = "global/install.sh"
+find = """  if has_entry; then\n    say "unchanged $settings"""
+replace = """  if false; then\n    say "unchanged $settings"""
+test = "tests/test_global.py::test_install_keeps_other_hooks_runs_twice_unchanged_and_uninstalls_cleanly"
+
+[[mutant]]
+name = "global install overwrites its backup at each change"
+file = "global/install.sh"
+find = '''  if [ -e "$1" ] && [ ! -e "$1$BAK" ]; then'''
+replace = '''  if [ -e "$1" ]; then'''
+test = "tests/test_global.py::test_a_new_section_replaces_the_marked_block_in_place"
+
+[[mutant]]
+name = "the proof gate runs the checker in a repository without proofs"
+file = "global/hooks/proof-gate.sh"
+find = "has_proofs || exit 0"
+replace = "true || exit 0"
+test = "tests/test_global.py::test_the_gate_passes_a_repository_with_no_proofs_without_checking"
+
+[[mutant]]
+name = "the proof gate runs --any-layout beside proofs/PROPERTIES.md"
+file = "global/hooks/proof-gate.sh"
+find = '''[ -f "$root/proofs/PROPERTIES.md" ] || args+=(--any-layout)'''
+replace = '''args+=(--any-layout)'''
+test = "tests/test_global.py::test_the_gate_runs_the_checker_on_the_repository_top_and_blocks_on_failure"
+
+[[mutant]]
+name = "the proof gate passes a failed check"
+file = "global/hooks/proof-gate.sh"
+find = '''[ "$code" -eq 0 ] && exit 0'''
+replace = '''exit 0'''
+test = "tests/test_global.py::test_the_gate_runs_the_checker_on_the_repository_top_and_blocks_on_failure"
+
+[[mutant]]
+name = "the proof gate lets a turn end on a missing tool beside a real failure"
+file = "global/hooks/proof-gate.sh"
+find = '''if [ "$again" = "true" ] && [ -n "$problems" ] && ! printf '%s\n' "$problems" | grep -vq '^    \[rule missing tool\]'; then'''
+replace = '''if [ "$again" = "true" ] && [ -n "$problems" ]; then'''
+test = "tests/test_global.py::test_a_missing_tool_blocks_first_then_tells_the_user_nothing_was_checked"
+
+[[mutant]]
+name = "check_proofs --any-layout runs TLC on a spec with no .cfg"
+file = "scripts/check_proofs.py"
+find = '''            elif name.endswith(".tla") and (folder / name).with_suffix(".cfg").is_file():'''
+replace = '''            elif name.endswith(".tla"):'''
+test = "tests/test_check_proofs.py::test_any_layout_checks_and_scans_what_it_finds_and_never_says_proved"
+
+[[mutant]]
+name = "check_proofs --any-layout reads node_modules and .lake"
+file = "scripts/check_proofs.py"
+find = "        dirs[:] = sorted(d for d in dirs if d not in PRUNE)\n        folder = Path(here)"
+replace = "        dirs[:] = sorted(dirs)\n        folder = Path(here)"
+test = "tests/test_check_proofs.py::test_any_layout_checks_and_scans_what_it_finds_and_never_says_proved"

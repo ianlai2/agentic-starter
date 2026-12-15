@@ -3,6 +3,7 @@
     python scripts/check_proofs.py [--root DIR] [--json]
         [--base REV] [--pr-body FILE] [--review-only]
         [--tlc-timeout S] [--checker-timeout S]
+    python scripts/check_proofs.py --any-layout [--root DIR] [--json]
 
 Runs every checker that has files (`lake build` in proofs/lean, `dafny verify` on
 proofs/dafny, TLC on each proofs/tla spec with a .cfg and on each seeded bug), the
@@ -13,6 +14,13 @@ With --base, each property's statement fingerprint is compared with the base's; 
 one needs `- Accepted: <id> <fingerprint>` under `## Spec review` in --pr-body, or the
 verdict is unreviewed. --review-only does that comparison alone and runs no checker (the
 PR-body workflow, which reruns on every edit of the body, runs it so).
+
+--any-layout is for a repository without proofs/PROPERTIES.md (the global Stop hook,
+global/hooks/proof-gate.sh, runs it there): every Lean project (a folder with a lakefile),
+Dafny file and TLA+ spec with a .cfg found under the root is checked, and the Lean and Dafny
+files are scanned for escape hatches. Nothing maps or reviews the properties, so it says
+"checked", never proved, and it can't see a TLA+ property its .cfg leaves out, or an axiom
+only `#print axioms` would show.
 
 Tools: `lake` (elan), `dafny`, and `java` with tla2tools.jar named by TLA2TOOLS_JAR. A
 tool that is needed and missing is a failure, never a pass.
@@ -540,45 +548,64 @@ def scan(root: Path, rows: list[Row]) -> list[Problem]:
     allowed = allowlist(root)
     files = proof_files(root)
     for path in files["lean"]:
-        stripped = strip_lean(path.read_text(encoding="utf-8"))
-        for n, line in enumerate(stripped.splitlines(), 1):
-            where = f"{_rel(root, path)}:{n}"
-            for word in ("sorry", "admit", "native_decide"):
-                if re.search(rf"(?<![\w.']){word}(?![\w'])", line):
-                    problems.append(Problem("2", where, f"`{word}` is an escape hatch"))
-            m = re.match(
-                r"^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable)\s+)*"
-                r"axiom\s+([^\s:({\[]+)",
-                line,
-            )
-            if m and m.group(1).rsplit(".", 1)[-1] not in allowed and m.group(1) not in allowed:
-                problems.append(
-                    Problem("2", where, f"axiom {m.group(1)} is not in proofs/axioms-allowlist.txt")
-                )
+        problems += scan_lean(root, path, allowed)
     for path in files["dafny"]:
-        stripped = strip_dafny(path.read_text(encoding="utf-8"))
-        for n, line in enumerate(stripped.splitlines(), 1):
-            where = f"{_rel(root, path)}:{n}"
-            if re.search(r"(?<![\w'])assume(?![\w'])", line):
-                problems.append(Problem("2", where, "`assume` is an escape hatch"))
-            for pat, what in (
-                (r"\{:\s*axiom\b", "{:axiom}"),
-                (r"\{:\s*verify\s+false\s*\}", "{:verify false}"),
-                (r"\{:\s*extern\b", "{:extern}"),
-            ):
-                if re.search(pat, line):
-                    problems.append(Problem("2", where, f"`{what}` is an escape hatch"))
-        for kind, name, line_no, text in _dafny_decls(stripped):
-            if kind in ("lemma", "method", "function", "predicate") and (
-                _dafny_body_start(text) is None
-            ):
-                problems.append(
-                    Problem(
-                        "2",
-                        f"{_rel(root, path)}:{line_no}",
-                        f"{kind} {name} has no body: it is assumed, not proved",
-                    )
+        problems += scan_dafny(root, path)
+    return problems + _scan_tla_cfgs(root, rows)
+
+
+def scan_lean(root: Path, path: Path, allowed: set[str]) -> list[Problem]:
+    """Rule 2 in one Lean file, comments and strings aside."""
+    problems: list[Problem] = []
+    stripped = strip_lean(path.read_text(encoding="utf-8"))
+    for n, line in enumerate(stripped.splitlines(), 1):
+        where = f"{_rel(root, path)}:{n}"
+        for word in ("sorry", "admit", "native_decide"):
+            if re.search(rf"(?<![\w.']){word}(?![\w'])", line):
+                problems.append(Problem("2", where, f"`{word}` is an escape hatch"))
+        m = re.match(
+            r"^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable)\s+)*"
+            r"axiom\s+([^\s:({\[]+)",
+            line,
+        )
+        if m and m.group(1).rsplit(".", 1)[-1] not in allowed and m.group(1) not in allowed:
+            problems.append(
+                Problem("2", where, f"axiom {m.group(1)} is not in proofs/axioms-allowlist.txt")
+            )
+    return problems
+
+
+def scan_dafny(root: Path, path: Path) -> list[Problem]:
+    """Rule 2 in one Dafny file, comments and strings aside."""
+    problems: list[Problem] = []
+    stripped = strip_dafny(path.read_text(encoding="utf-8"))
+    for n, line in enumerate(stripped.splitlines(), 1):
+        where = f"{_rel(root, path)}:{n}"
+        if re.search(r"(?<![\w'])assume(?![\w'])", line):
+            problems.append(Problem("2", where, "`assume` is an escape hatch"))
+        for pat, what in (
+            (r"\{:\s*axiom\b", "{:axiom}"),
+            (r"\{:\s*verify\s+false\s*\}", "{:verify false}"),
+            (r"\{:\s*extern\b", "{:extern}"),
+        ):
+            if re.search(pat, line):
+                problems.append(Problem("2", where, f"`{what}` is an escape hatch"))
+    for kind, name, line_no, text in _dafny_decls(stripped):
+        if kind in ("lemma", "method", "function", "predicate") and (
+            _dafny_body_start(text) is None
+        ):
+            problems.append(
+                Problem(
+                    "2",
+                    f"{_rel(root, path)}:{line_no}",
+                    f"{kind} {name} has no body: it is assumed, not proved",
                 )
+            )
+    return problems
+
+
+def _scan_tla_cfgs(root: Path, rows: list[Row]) -> list[Problem]:
+    problems: list[Problem] = []
     for row in rows:
         if row.tool != "tla":
             continue
@@ -753,37 +780,12 @@ def _tail(output: str, k: int = 12) -> str:
 
 
 def run_lean(root: Path, tools: Tools, stmts: list[Statement], timeout: float) -> Checked:
-    got = Checked()
     project = root / "proofs" / "lean"
     if not project.is_dir():
+        return Checked()
+    got, lake = lake_build(project, "proofs/lean", tools, timeout)
+    if lake is None or got.problems:
         return got
-    if not ((project / "lakefile.toml").is_file() or (project / "lakefile.lean").is_file()):
-        got.problems.append(Problem("1", "proofs/lean", "no lakefile.toml or lakefile.lean"))
-        return got
-    lake = tools.which("lake")
-    if lake is None:
-        got.problems.append(
-            Problem(
-                "missing tool",
-                "proofs/lean",
-                "lake (elan) is not installed: the Lean proofs can't be checked",
-            )
-        )
-        return got
-    ran = tools.run([lake, "build"], project, timeout)
-    if ran.timed_out:
-        got.problems.append(Problem("1", "proofs/lean", f"lake build stopped at {timeout:g} s"))
-        return got
-    if ran.code != 0:
-        got.problems.append(
-            Problem("1", "proofs/lean", "lake build failed:\n      " + _tail(ran.output))
-        )
-        return got
-    if "declaration uses 'sorry'" in ran.output:
-        got.problems.append(
-            Problem("2", "proofs/lean", "lake build reports a declaration that uses 'sorry'")
-        )
-    got.notes.append("lean: lake build exited 0")
     lean_stmts = [s for s in stmts if s.tool == "lean"]
     if lean_stmts:
         got.problems += _lean_axioms(root, project, lake, tools, lean_stmts, timeout)
@@ -791,6 +793,40 @@ def run_lean(root: Path, tools: Tools, stmts: list[Statement], timeout: float) -
     got.versions["lean"] = _first_version(ver.output)
     got.versions["mathlib"] = _mathlib_rev(project)
     return got
+
+
+def lake_build(
+    project: Path, where: str, tools: Tools, timeout: float
+) -> tuple[Checked, str | None]:
+    """`lake build` in one Lean project (rules 1 and 2): the problems, and lake's path once
+    the build passed."""
+    got = Checked()
+    if not ((project / "lakefile.toml").is_file() or (project / "lakefile.lean").is_file()):
+        got.problems.append(Problem("1", where, "no lakefile.toml or lakefile.lean"))
+        return got, None
+    lake = tools.which("lake")
+    if lake is None:
+        got.problems.append(
+            Problem(
+                "missing tool",
+                where,
+                "lake (elan) is not installed: the Lean proofs can't be checked",
+            )
+        )
+        return got, None
+    ran = tools.run([lake, "build"], project, timeout)
+    if ran.timed_out:
+        got.problems.append(Problem("1", where, f"lake build stopped at {timeout:g} s"))
+        return got, None
+    if ran.code != 0:
+        got.problems.append(Problem("1", where, "lake build failed:\n      " + _tail(ran.output)))
+        return got, None
+    if "declaration uses 'sorry'" in ran.output:
+        got.problems.append(
+            Problem("2", where, "lake build reports a declaration that uses 'sorry'")
+        )
+    got.notes.append(f"lean: lake build exited 0 in {where}")
+    return got, lake
 
 
 def _lean_axioms(
@@ -873,8 +909,14 @@ def _first_version(text: str) -> str:
 
 
 def run_dafny(root: Path, tools: Tools, timeout: float) -> Checked:
+    return dafny_verify(root, proof_files(root)["dafny"], "proofs/dafny", tools, timeout)
+
+
+def dafny_verify(
+    root: Path, files: list[Path], where: str, tools: Tools, timeout: float
+) -> Checked:
+    """`dafny verify` on `files`, run from `root` (rule 1)."""
     got = Checked()
-    files = proof_files(root)["dafny"]
     if not files:
         return got
     dafny = tools.which("dafny")
@@ -882,7 +924,7 @@ def run_dafny(root: Path, tools: Tools, timeout: float) -> Checked:
         got.problems.append(
             Problem(
                 "missing tool",
-                "proofs/dafny",
+                where,
                 "dafny is not installed: the Dafny proofs can't be checked",
             )
         )
@@ -890,14 +932,12 @@ def run_dafny(root: Path, tools: Tools, timeout: float) -> Checked:
     cmd = [dafny, "verify", *(_rel(root, f) for f in files)]
     ran = tools.run(cmd, root, timeout)
     if ran.timed_out:
-        got.problems.append(Problem("1", "proofs/dafny", f"dafny verify stopped at {timeout:g} s"))
+        got.problems.append(Problem("1", where, f"dafny verify stopped at {timeout:g} s"))
         return got
     done = re.search(r"finished with \d+ verified, 0 errors", ran.output)
     if ran.code != 0 or done is None:
         got.problems.append(
-            Problem(
-                "1", "proofs/dafny", f"dafny verify exited {ran.code}:\n      " + _tail(ran.output)
-            )
+            Problem("1", where, f"dafny verify exited {ran.code}:\n      " + _tail(ran.output))
         )
         return got
     got.notes.append("dafny: " + done.group(0))
@@ -925,12 +965,7 @@ def _tlc(tools: Tools, java: str, jar: str, spec: Path, timeout: float) -> Ran:
         return tools.run(cmd, spec.parent, timeout)
 
 
-def run_tla(root: Path, tools: Tools, timeout: float) -> Checked:
-    got = Checked()
-    specs = proof_files(root)["tla"]
-    bugs = bug_files(root)
-    if not specs and not bugs:
-        return got
+def _tla_tools(tools: Tools, where: str, got: Checked) -> tuple[str | None, str | None]:
     java = tools.which("java")
     jar = tools.tla2tools
     if java is None or not jar or not Path(jar).is_file():
@@ -938,10 +973,48 @@ def run_tla(root: Path, tools: Tools, timeout: float) -> Checked:
         got.problems.append(
             Problem(
                 "missing tool",
-                "proofs/tla",
+                where,
                 f"{what} is not installed: the TLA+ specs can't be checked",
             )
         )
+        return None, None
+    return java, jar
+
+
+def tlc_spec(
+    tools: Tools, java: str, jar: str, spec: Path, where: str, timeout: float, got: Checked
+) -> None:
+    """TLC on one spec with its .cfg (rules 1 and 3): only a finished search passes."""
+    ran = _tlc(tools, java, jar, spec, timeout)
+    if ran.timed_out:
+        got.problems.append(
+            Problem(
+                "3",
+                where,
+                f"TLC stopped at the time limit ({timeout:g} "
+                "s): an unfinished search proves nothing",
+            )
+        )
+    elif any(s in ran.output for s in TLC_LIMITS) and TLC_DONE not in ran.output:
+        got.problems.append(
+            Problem("3", where, "TLC hit a limit before it finished:\n      " + _tail(ran.output))
+        )
+    elif ran.code != 0 or TLC_DONE not in ran.output:
+        got.problems.append(
+            Problem("1", where, f"TLC exited {ran.code}:\n      " + _tail(ran.output))
+        )
+    else:
+        got.notes.append(f"tla: {where}: {TLC_DONE}")
+
+
+def run_tla(root: Path, tools: Tools, timeout: float) -> Checked:
+    got = Checked()
+    specs = proof_files(root)["tla"]
+    bugs = bug_files(root)
+    if not specs and not bugs:
+        return got
+    java, jar = _tla_tools(tools, "proofs/tla", got)
+    if java is None or jar is None:
         return got
     invariants: dict[str, set[str]] = {}
     for spec in specs:
@@ -951,28 +1024,7 @@ def run_tla(root: Path, tools: Tools, timeout: float) -> Checked:
             got.problems.append(Problem("1", where, "has no .cfg, so TLC checks nothing in it"))
             continue
         invariants[spec.stem] = cfg_properties(cfg, ("INVARIANT", "INVARIANTS"))
-        ran = _tlc(tools, java, jar, spec, timeout)
-        if ran.timed_out:
-            got.problems.append(
-                Problem(
-                    "3",
-                    where,
-                    f"TLC stopped at the time limit ({timeout:g} "
-                    "s): an unfinished search proves nothing",
-                )
-            )
-        elif any(s in ran.output for s in TLC_LIMITS) and TLC_DONE not in ran.output:
-            got.problems.append(
-                Problem(
-                    "3", where, "TLC hit a limit before it finished:\n      " + _tail(ran.output)
-                )
-            )
-        elif ran.code != 0 or TLC_DONE not in ran.output:
-            got.problems.append(
-                Problem("1", where, f"TLC exited {ran.code}:\n      " + _tail(ran.output))
-            )
-        else:
-            got.notes.append(f"tla: {where}: {TLC_DONE}")
+        tlc_spec(tools, java, jar, spec, where, timeout, got)
     seeded: dict[tuple[str, str], int] = {}
     for bug in bugs:
         where = _rel(root, bug)
@@ -1222,6 +1274,94 @@ def check(
     return Verdict(verdict, problems, notes, versions, props, diff, unaccepted)
 
 
+# ------------------------------------------------- any layout: the global Stop hook's check
+
+PRUNE = frozenset(
+    {".git", ".lake", "lake-packages", "node_modules", ".venv", "venv", ".worktrees", ".tox"}
+)
+CHECKED = "checked"
+
+
+@dataclasses.dataclass(frozen=True)
+class Found:
+    """Proof files anywhere under a root: Lean projects (folders with a lakefile), Dafny
+    files, and TLA+ specs with a .cfg beside them."""
+
+    lean: list[Path]
+    dafny: list[Path]
+    tla: list[Path]
+
+    def __bool__(self) -> bool:
+        return bool(self.lean or self.dafny or self.tla)
+
+
+def find_proofs(root: Path) -> Found:
+    lean: list[Path] = []
+    dafny: list[Path] = []
+    tla: list[Path] = []
+    for here, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in PRUNE)
+        folder = Path(here)
+        if "lakefile.toml" in files or "lakefile.lean" in files:
+            lean.append(folder)
+        for name in sorted(files):
+            if name.endswith(".dfy"):
+                dafny.append(folder / name)
+            elif name.endswith(".tla") and (folder / name).with_suffix(".cfg").is_file():
+                tla.append(folder / name)
+    return Found(lean, dafny, tla)
+
+
+def _lean_sources(project: Path) -> list[Path]:
+    out = []
+    for here, dirs, files in os.walk(project):
+        dirs[:] = sorted(d for d in dirs if d not in PRUNE)
+        out += [Path(here) / f for f in sorted(files) if f.endswith(".lean")]
+    return out
+
+
+def check_any_layout(
+    root: Path,
+    *,
+    tools: Tools | None = None,
+    tlc_timeout: float = 600,
+    checker_timeout: float = 3600,
+) -> Verdict:
+    """For a repository without proofs/PROPERTIES.md: every checker on what it finds (rules
+    1 and 3) and the escape-hatch scan (rule 2). With no property list nothing is mapped or
+    reviewed, so the best this gives is "checked", never proved."""
+    tools = tools or Tools()
+    found = find_proofs(root)
+    problems: list[Problem] = []
+    notes: list[str] = ["no proofs/PROPERTIES.md: no property is mapped, so this is not proved"]
+    versions: dict[str, str] = {}
+    if not found:
+        notes.append("no proof files found")
+        return Verdict(CHECKED, problems, notes, versions, [], None, [])
+    allowed = allowlist(root)
+    for project in found.lean:
+        where = _rel(root, project) if project != root else "."
+        for src in _lean_sources(project):
+            problems += scan_lean(root, src, allowed)
+        got, _ = lake_build(project, where, tools, checker_timeout)
+        problems += got.problems
+        notes += got.notes
+    for path in found.dafny:
+        problems += scan_dafny(root, path)
+    got = dafny_verify(root, found.dafny, "dafny", tools, checker_timeout)
+    problems += got.problems
+    notes += got.notes
+    if found.tla:
+        tla_got = Checked()
+        java, jar = _tla_tools(tools, "tla", tla_got)
+        if java is not None and jar is not None:
+            for spec in found.tla:
+                tlc_spec(tools, java, jar, spec, _rel(root, spec), tlc_timeout, tla_got)
+        problems += tla_got.problems
+        notes += tla_got.notes
+    return Verdict(FAILED if problems else CHECKED, problems, notes, versions, [], None, [])
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="check_proofs", description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", type=Path, default=Path.cwd())
@@ -1232,6 +1372,12 @@ def main(argv: list[str] | None = None) -> int:
         "--review-only",
         action="store_true",
         help="only compare statements with --base and the accepts; run no checker",
+    )
+    ap.add_argument(
+        "--any-layout",
+        action="store_true",
+        help="no proofs/PROPERTIES.md: run the checkers on what is found anywhere, and the"
+        " scan; passes as checked, never proved",
     )
     ap.add_argument("--tlc-timeout", type=float, default=600)
     ap.add_argument("--checker-timeout", type=float, default=3600)
@@ -1246,6 +1392,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"check_proofs: can't read the PR body: {e}", file=sys.stderr)
             return 2
     root = args.root.resolve()
+    if args.any_layout:
+        found = check_any_layout(
+            root, tlc_timeout=args.tlc_timeout, checker_timeout=args.checker_timeout
+        )
+        print(json.dumps(found.as_json(), indent=1) if args.json else found.text())
+        return 0 if found.verdict == CHECKED else 1
     v = check(
         root,
         base=args.base,

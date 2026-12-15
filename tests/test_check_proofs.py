@@ -458,3 +458,49 @@ def test_the_command_line_prints_the_verdict_and_exits_by_it(
     assert '"verdict": "failed"' in out
     with pytest.raises(SystemExit):
         cp.main(["--root", str(tmp_path), "--review-only"])
+
+
+@pytest.mark.scenario("The proof gate checks proofs kept outside proofs/")
+def test_any_layout_checks_and_scans_what_it_finds_and_never_says_proved(tmp_path: Path) -> None:
+    """--any-layout (the global hook's check where there is no proofs/PROPERTIES.md): every
+    Lean project, Dafny file and TLA+ spec with a .cfg found is checked and scanned; folders
+    like .lake and node_modules are not read; a pass is "checked", never proved."""
+    root = tmp_path
+    _write(root, "math/lakefile.toml", 'name = "m"\n')
+    _write(root, "math/M/A.lean", LEAN)
+    _write(root, "core/D.dfy", DAFNY)
+    _write(root, "spec/Counter.tla", TLA)
+    _write(root, "spec/Counter.cfg", CFG)
+    _write(root, "spec/NoCfg.tla", TLA)
+    _write(root, "node_modules/x/Bad.dfy", "lemma B() ensures false { assume false; }\n")
+    _write(root, "math/.lake/packages/dep/Dep.lean", "theorem t : False := sorry\n")
+    fake = Fake(root)
+    v = cp.check_any_layout(root, tools=fake.tools)
+    assert v.verdict == cp.CHECKED and v.problems == [], v.text()
+    found = cp.find_proofs(root)
+    assert found.lean == [root / "math"]
+    assert found.dafny == [root / "core" / "D.dfy"]
+    assert found.tla == [root / "spec" / "Counter.tla"]
+    ran = [(Path(c[0]).name, c[-1]) for c in fake.calls]
+    assert ("lake", "build") in ran and ("dafny", "core/D.dfy") in ran
+    assert ("java", "Counter.tla") in ran and ("java", "NoCfg.tla") not in ran
+
+    _write(root, "core/D.dfy", DAFNY.replace("{\n}", "{ assume false; }"))
+    _write(root, "math/M/A.lean", LEAN.replace("omega", "sorry"))
+    hatches = cp.check_any_layout(root, tools=fake.tools)
+    assert hatches.verdict == cp.FAILED
+    assert {(p.rule, p.where) for p in hatches.problems} >= {
+        ("2", "core/D.dfy:6"),
+        ("2", "math/M/A.lean:8"),
+    }
+
+    for tool in ("lake", "dafny", "java"):
+        missing = cp.check_any_layout(root, tools=Fake(root, missing=(tool,)).tools)
+        assert missing.verdict == cp.FAILED
+        assert "missing tool" in {p.rule for p in missing.problems}, tool
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    nothing = cp.check_any_layout(empty, tools=Fake(empty).tools)
+    assert nothing.verdict == cp.CHECKED and "no proof files found" in nothing.notes
+    assert cp.main(["--any-layout", "--root", str(empty)]) == 0

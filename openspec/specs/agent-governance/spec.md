@@ -88,6 +88,49 @@ AGENTS.md SHALL require that a change's correctness claims are machine-checked p
 - **WHEN** CI's `proofs` job runs at the head
 - **THEN** `check_proofs` exits 0, and the table `tests/test_proof_models.py` reads is the one the Dafny model prints
 
+### Requirement: Proof verification is global Claude Code behaviour
+`global/` SHALL package proof verification for every repository a user works in: a CLAUDE.md section between `<!-- proof-verification:start -->` and `<!-- proof-verification:end -->` (state correctness claims as theorems or invariants, prove them, never weaken a statement to make a proof pass, not done until the checker passes with no escape hatch, ask the human to review statements), the `prove` skill, and the `proof-gate` Stop hook with its own copy of the checker. `global/install.sh` SHALL check everything before it writes, back up a file once before first changing it, merge the hook into `settings.json` with jq keeping every other hook, change nothing on a second run, and `--uninstall` SHALL remove only what it added. The hook SHALL pass a repository with no proofs, run the checker (the full check with `proofs/PROPERTIES.md`, `--any-layout` without) and exit 2 with the checker's last lines unless it passes, and report a missing tool, never pass it.
+
+#### Scenario: Install merges the proof gate and keeps what was there
+- **GIVEN** a HOME whose `~/.claude` has no files, or a `settings.json` with other hooks and a `CLAUDE.md` with the user's text
+- **WHEN** `global/install.sh` runs
+- **THEN** it installs the hook, the checker, the skill and the section, adds exactly one Stop entry, keeps every other hook, setting and line, and backs up each file it changed that existed
+
+#### Scenario: A second install changes nothing
+- **GIVEN** an installed HOME, or a `CLAUDE.md` with an older marked section
+- **WHEN** `global/install.sh` runs again
+- **THEN** no file changes and no backup is written, and an older section is replaced in place, the text around it kept
+
+#### Scenario: Install refuses before writing anything
+- **GIVEN** no jq, a `settings.json` that is not a JSON object with a list of Stop hooks, or a `CLAUDE.md` with broken markers
+- **WHEN** `global/install.sh` runs
+- **THEN** it exits non-zero, says why and that nothing was changed, and no file under HOME changed
+
+#### Scenario: Uninstall removes only what install added
+- **GIVEN** an installed HOME
+- **WHEN** `global/install.sh --uninstall` runs
+- **THEN** `settings.json` and `CLAUDE.md` are as they were before install, the installed files are gone, a file the user changed since is left and named, and `--dry-run` writes nothing
+
+#### Scenario: The proof gate passes a repository with no proofs
+- **GIVEN** a repository with no `proofs/`, lakefile, `.dfy`, or `.tla` with a `.cfg` (outside `.git`, `.lake`, `node_modules` and similar)
+- **WHEN** the Stop hook runs
+- **THEN** it exits 0 without running the checker
+
+#### Scenario: The proof gate blocks until the checker passes
+- **GIVEN** a repository with proofs, the hook started in a folder below its top
+- **WHEN** the Stop hook runs
+- **THEN** it runs the checker on the repository's top (the full check with `proofs/PROPERTIES.md`, `--any-layout` without), exits 0 when it passes, and otherwise exits 2 with the checker's last lines on stderr, also when Claude is stopping again
+
+#### Scenario: A missing checker is reported, never passed
+- **GIVEN** a repository with proofs and a checker, Python or the installed checker file missing
+- **WHEN** the Stop hook runs
+- **THEN** it exits 2 naming what is missing; when Claude stops again straight after and a missing tool is the only problem, it lets the turn end with a message to the user that the proofs were not checked
+
+#### Scenario: The proof gate checks proofs kept outside proofs/
+- **GIVEN** a repository without `proofs/PROPERTIES.md` holding a Lean project, Dafny files and a TLA+ spec with a `.cfg` in folders of its own
+- **WHEN** `check_proofs.py --any-layout` runs
+- **THEN** each checker runs on what was found and the Lean and Dafny files are scanned for escape hatches (pruned folders not read), a missing tool fails, and a pass says checked, never proved
+
 ### Requirement: Each CI shard runs its share and nothing narrows it
 The test job SHALL choose each shard by `TEST_SHARD` alone; the CI check SHALL refuse a pytest step any of whose arguments is not one the allow-list (`PYTEST_ALLOWED`) names, in its allowed form: a path, a node id, a filter in any spelling (`-kgraph`, `-qx`, `--last-failed`), `-o` or `--override-ini`, `-p` and an option the list doesn't know are all refused, and the message names the allowed forms; a step or job that sets `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` is refused too, since pytest reads arguments from them. A run of the mutant shards SHALL report each mutant's time and name the slowest in its output, so the time the longest jobs spend is seen where CI keeps it.
 
