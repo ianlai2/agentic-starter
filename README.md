@@ -64,6 +64,8 @@ This also installs:
 | `scripts/` | The per-computer installer, `adopt.sh`, and the governance checks (`governance.py`, `corrections.py`, `correction-classes.txt`) |
 | `kits/ml/` | The opt-in ML kit that `adopt.sh --with-graph` installs |
 | `skills/verify-experiment/` | The experiment verification skill (installed by `--with-graph`) |
+| `proofs/`, `scripts/check_proofs.py` | This template's machine-checked properties (Lean, Dafny, TLA+), listed in `proofs/PROPERTIES.md`, and the script that gives the proof verdict (`docs/proof-verification-spec.md`) |
+| `global/` | Proof verification as Claude Code behaviour in every repository: a CLAUDE.md section, the `prove` skill and the `proof-gate` Stop hook, installed by `global/install.sh` (see `global/README.md`) |
 | `tests/`, `pyproject.toml`, `.github/` | This template's own tests and CI. Not copied into projects |
 
 The OpenSpec skills are project-scoped, so they're committed with the repo. Cloud agents (Jules, Claude Code on the web, Copilot's coding agent) get them without any setup.

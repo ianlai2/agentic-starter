@@ -8,8 +8,8 @@
   comment in a CI workflow, and every such marker names a real scenario. Changes
   with unticked tasks are skipped until they claim to be done.
 
-* A PR body (``--pr-body FILE``) answers every item of ``PR_CHECKLIST`` with
-  evidence, and has a retro and a value for each per-phase metric.
+* A PR body (``--pr-body FILE``) records the proof verdict and the spec review
+  (docs/proof-verification-spec.md), and has a retro and a value for each per-phase metric.
 
 Usage: ``python scripts/governance.py [repo-root]`` or
 ``python scripts/governance.py --pr-body FILE``; exits 1 on problems.
@@ -41,53 +41,9 @@ CI_MARKER = re.compile(r"#\s*scenario:\s*(.+?)\s*$", re.M)
 UNTICKED = re.compile(r"^\s*- \[ \]", re.M)
 
 
-# The merge plan's checklist (section 5, with the three items the user approved on
-# 2026-12-09, items 31 to 34 plus the sentences ending items 16 and 19 approved on
-# 2026-12-10, and item 35 and item 34's last sentence decided on 2026-12-12), word for
-# word. This copy is the canonical text for both repos. Every PR body answers each item
-# on its own line: `- <item> | Answer: <word> | Evidence: <text>`.
-PR_CHECKLIST = tuple(
-    line[2:]
-    for line in """
-- Each test is shown failing on a broken variant.
-- CI is green, and a CI rule (not review) blocks API SDK imports.
-- `final` is rejected without valid evidence (SHA, seeds, baseline, threshold, leakage) — test.
-- Handoff is branch plus SHA, the verifier uses a fresh read-only checkout, and cleanup stops only what it started.
-- The vendor-difference check is on by default, and the override is documented.
-- Human gate before compute. No auto-merge. `--force-with-lease` only on the session's own branch.
-- Leases heartbeat during long jobs, and GPU-hour budgets are enforced.
-- The verification skill ran end to end, with evidence attached.
-- `adopt.sh` stays non-destructive, and the template works with the graph off.
-- Everything untested is listed (CLIs missing in the container, nested auth, GPU and Slurm backends).
-- The phase ran as an OpenSpec change: proposal approved, `tasks.md` ticked, `notes.md` has handoffs plus a Corrections log.
-- Every correction class seen twice has a check, proven to fail on the past mistake, with a row in the rule table.
-- The retro is done. Changed skills were evaluated (rubric, 3 replicates, cross-vendor judge) and the ablation results are in the PR.
-- Per-phase improvement metrics are reported, and recurring classes are trending down.
-- The `reflect` node exists. Its proposals are human-gated OpenSpec changes, and a test proves it never applies anything automatically.
-- Every check fails on empty input and on input it can't parse. A meta-test covers every public check and parser, and its list is derived from the code, not written by hand. A prevention test has a control that fails when the test observed nothing.
-- No gate, judge or reward reads anything the gated agent can write: baseline code, scoring code, eval config, data, thresholds, evidence, registries. A test lists every such file and database and fails if an implementer worktree can write one.
-- Gate and check processes start from a trusted tree, never with the agent's checkout on the import path.
-- Pre-registration is committed strictly before the runs it governs, the check compares the committed files (and fails if it compared none), and the threshold states the metric's direction. The seed list is part of the pre-registration. A seed added after a result on any listed seed has been seen is not pre-registered, and a result that uses it is reported as exploratory, not as meeting the threshold.
-- A significance claim is refused when the sample is too small to support it (3 paired seeds can't go below p = 0.125 one-sided).
-- Every runner permission rule has a path or subcommand scope. A CLI with no probe evidence is refused above read-only by default, and the probe names the CLI version.
-- Spawned agents get an allowlisted environment, don't load settings or instruction files from a checkout another agent wrote, and can't reach the network or the user's credentials through an allowed command.
-- Anything that runs agent-written code (a test gate, a job) says so, needs an explicit opt-in, and its output is treated as untrusted text by whoever reads it.
-- Retries are bounded on every path, including a worker that dies without reporting failure.
-- Each "this check fails on the mistake" claim is rerun in CI by a harness that fails when a patch doesn't apply.
-- A flaky test is treated as a finding: fixed clock or event, not a sleep.
-- Results state where they were verified (CI run, local, which OS). A red check with zero steps is "not run", not a failure.
-- A pre-registered seed list has no repeated seed; a list with a repeat is refused.
-- Host-side file operations on a handed-off tree (permission changes, cleanup, copies) never follow a symbolic link or junction out of that tree.
-- A PR is called ready only when a full CI run, Windows job included, is green on attempt 1 at its head SHA and is linked in the PR body; a green that needed a re-run never counts: a red that turned green on a re-run is a flake, recorded under the failure protocol with its fix pushed, and the new head must be green on attempt 1.
-- A check counts as green only when its job ran every required step at the head SHA and ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later run never replaces a failed check of the same name unless it ran the same jobs.
-- Any rule that decides which jobs to skip compares the head with the PR's base, never with the previous push; when the comparison cannot be made, every job runs.
-- Every prevention test states, in the test and in the PR, what it cannot observe (for example other processes, another operating system, code outside the tests).
-- A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree, registry, evidence or scoring code; no user credentials in its environment or home; no network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate not isolated)' and the human gate decides. In agentgraph's own dogfood in the cloud container behind `--allow-full`, a test gate that is not isolated is accepted for dogfood only and reports 'inconclusive (gate not isolated), accepted for dogfood', never 'pass'.
-- A mutant counts as caught only when the unchanged target test passes in the same copy of the repository and the mutant makes that test fail by an assertion (or `pytest.raises`/`pytest.fail`, or an exception the mutant names as expected), never by a name, import or syntax error, a set-up error or a wait that runs out; the harness that decides this is itself under test.
-""".splitlines()  # noqa: E501
-    if line.startswith("- ")
-)
-ANSWERS = ("pass", "fail", "inconclusive", "n/a")
+# The proof verdict (docs/proof-verification-spec.md) replaced the checklist and the
+# different-vendor Review section: what a body records about the change's correctness is
+# check_proofs' verdict at the head and the owner's review of changed statements.
 PR_METRICS = (
     "Review comments",
     "CI failures by class",
@@ -492,7 +448,7 @@ READY = re.compile(r"^[ \t>*_-]*Ready to merge[*_]*\s*:[*_\s]*(\w+)(.*)$", re.I 
 FULL_SHA = re.compile(r"\b[0-9a-f]{40}\b")
 RUN_LINK = re.compile(r"/actions/runs/(\d+)")
 TEST_OSES = ("ubuntu-latest", "windows-latest")
-# Checklist item 34: False until gate isolation lands (the owner, 10 Dec: isolation and its
+# False until gate isolation lands (the owner, 10 Dec: isolation and its
 # canary probe green on both systems at agentgraph's top head, a different-vendor review
 # there with nothing open against them, and that commit re-vendored here). Until then the
 # only allowed status line is NOT_ISOLATED_LINE, and "Ready to merge: yes" is refused.
@@ -500,12 +456,17 @@ TEST_GATE_ISOLATED = False
 NOT_ISOLATED_LINE = "Ready to merge: no (test gate not isolated)"
 JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
 MATRIX_KEY = re.compile(r"^        ([A-Za-z_][\w-]*):\s*\[([^\]]*)\]\s*(?:#.*)?$")
-REVIEW_FIELDS = ("Implementing vendor", "Reviewing vendor", "Verdict (PASS/FAIL)", "Head SHA")
-# A verdict is one of these, compared whole after trimming spaces and emphasis; "none"
-# says no different-vendor verdict is at this head yet.
-VERDICTS = ("PASS", "FAIL", "none")
+PROOF_FIELDS = ("Verdict", "Checker versions", "Head SHA")
+# A proof verdict is one of these (check_proofs' words), compared whole after trimming
+# spaces and emphasis.
+PROOF_VERDICTS = ("proved", "failed", "unreviewed")
+NO_PROOFS = "none: no proofs"
+CHECKER = re.compile(r"(?:lean|mathlib|dafny|tla2tools) v?\d+(?:\.\d+)+")
+PROPERTY_ID = re.compile(r"P-[a-z]+-[1-9][0-9]*|axioms")
+FINGERPRINT = re.compile(r"[0-9a-f]{8}|removed")
 TRIM = " \t*_`"
 # Names that mean one vendor, so "Claude" reviewing "Anthropic"'s work is the same vendor.
+# scripts/vendor_graph.py reads the vendor of a re-vendored commit's verdict through it.
 VENDOR_NAMES = {
     "anthropic": "anthropic", "claude": "anthropic",
     "openai": "openai", "codex": "openai", "chatgpt": "openai", "gpt": "openai",
@@ -515,7 +476,7 @@ VENDOR_NAMES = {
 
 
 def vendor_of(text: str) -> str:
-    """The one vendor a Review line names, by the known names in VENDOR_NAMES. A line with
+    """The one vendor a line names, by the known names in VENDOR_NAMES. A line with
     no word ("", "—") names no vendor; a line whose words name no known vendor ("Pending")
     or more than one ("OpenAI, reviewing Claude's work") is refused too, each a ValueError:
     read by its first word, "Pending" was a vendor of its own, unequal to every
@@ -580,7 +541,7 @@ def check_ready_run(
     jobs: Any,
     required: list[str] | None = None,
 ) -> list[str]:
-    """Checklist items 30 and 31: a PR is ready only beside a full CI run green at its head
+    """A PR is ready only beside a full CI run green at its head
     SHA: every job of the CI workflow (`required`, by default `ci_jobs` of this repo) ran
     and succeeded, Windows included, and every step of each job ran green; a skipped job
     or step is 'not run'. `run` and `jobs` are the
@@ -654,43 +615,87 @@ def _field(section: str, name: str) -> str:
     return found.group(1).strip() if found else ""
 
 
-def check_review(body: str, claim: dict[str, Any] | None, head: str | None) -> list[str]:
-    """The Review section names the implementing and reviewing vendors, the verdict and the
-    head it read; for "Ready to merge: yes", a PASS at the head from a vendor other than the
-    implementing one. Both vendor lines are as the body declares them."""
-    review = _section(body, "Review")
+def check_proof_sections(body: str, claim: dict[str, Any] | None, head: str | None) -> list[str]:
+    """`## Proof verdict` gives check_proofs' verdict, the checkers' versions and the head it
+    ran at; `## Spec review` lists the statements changed since the base and holds the
+    owner's Accepted line. Each value is read whole: a verdict word alone, each checker as
+    `<name> <version>`, the head as the full SHA alone. A body that says proved lists an
+    accept with a fingerprint for each changed statement; a "Ready to merge: yes" needs the
+    verdict proved at the head. Whether the accepts match the fingerprints, and who wrote
+    them, this can't see: the PR-body workflow's `check_proofs --review-only` compares the
+    fingerprints, and the Accepted line is text anyone with edit rights can write."""
+    proof, review = _section(body, "Proof verdict"), _section(body, "Spec review")
+    problems = []
+    if proof is None:
+        problems.append(
+            "the PR body needs a `## Proof verdict` section (verdict, checker versions, head SHA)"
+        )
     if review is None:
-        return ["the PR body needs a `## Review` section (vendor, verdict, head SHA)"]
-    values = {name: _field(review, name) for name in REVIEW_FIELDS}
-    problems = [f"`## Review` has no value for '{n}'" for n, v in values.items() if not v]
+        problems.append(
+            "the PR body needs a `## Spec review` section (statements changed, accepted)"
+        )
+    if proof is None or review is None:
+        return problems
+    values = {name: _field(proof, name).strip(TRIM) for name in PROOF_FIELDS}
+    problems += [f"`## Proof verdict` has no value for '{n}'" for n, v in values.items() if not v]
+    changed = _field(review, "Statements changed").strip(TRIM)
+    if not changed:
+        problems.append(
+            "`## Spec review` has no value for 'Statements changed': the ids check_proofs"
+            " lists as changed since the base, or none"
+        )
+    if not re.search(r"^[ \t]*[-*]?[ \t]*Accepted[ \t]*:", review, re.M):
+        problems.append("`## Spec review` has no 'Accepted' line (the owner's; leave it 'none')")
     if problems:
         return problems
-    verdict = values["Verdict (PASS/FAIL)"].strip(TRIM)
-    if verdict not in VERDICTS:
+    verdict = values["Verdict"]
+    if verdict not in PROOF_VERDICTS:
         problems.append(
-            f"`## Review`: the verdict must be {', '.join(VERDICTS[:-1])} or {VERDICTS[-1]}"
-            f" (no verdict at this head yet), written alone, not {verdict!r}"
+            f"`## Proof verdict`: the verdict must be {', '.join(PROOF_VERDICTS[:-1])} or"
+            f" {PROOF_VERDICTS[-1]}, written alone, not {verdict!r}"
         )
-    if claim is None:
-        return problems
-    if verdict != "PASS":
-        problems.append("'Ready to merge: yes' but the review's verdict is not PASS")
-    # AGENTS.md's wording for a review by the implementer's own vendor: refused as such,
-    # before its words are read as a vendor's name.
-    same = "same vendor" in values["Reviewing vendor"].lower()
-    try:
-        implementer = vendor_of(values[REVIEW_FIELDS[0]])
-        reviewer = implementer if same else vendor_of(values[REVIEW_FIELDS[1]])
-    except ValueError as e:
-        return [*problems, f"`## Review`: {e}"]
-    if same or implementer == reviewer:
+    versions = values["Checker versions"]
+    if versions != NO_PROOFS:
+        bad = [v.strip() for v in versions.split(",") if not CHECKER.fullmatch(v.strip())]
+        if bad:
+            problems.append(
+                "`## Proof verdict`: name each checker with its version (lean 4.20.0, mathlib"
+                f" v4.20.0, dafny 4.11.0, tla2tools 1.7.4), or '{NO_PROOFS}'; not"
+                f" {', '.join(repr(b) for b in bad)}"
+            )
+    sha = values["Head SHA"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        problems.append("`## Proof verdict`: the head SHA is the full 40-character SHA, alone")
+    elif head is not None and sha != head:
         problems.append(
-            "'Ready to merge: yes' needs a review by a different vendor (implementing:"
-            f" {implementer or '?'}, reviewing: {reviewer or '?'})"
+            f"`## Proof verdict` is for {sha}, but the head is {head}: run check_proofs at the"
+            " head and record its verdict"
         )
-    want = head or claim["sha"]
-    if not want or values["Head SHA"].strip(TRIM) != want:
-        problems.append("'Ready to merge: yes' but the reviewed head is not the head")
+    ids = [] if changed.lower() == "none" else [i.strip(TRIM) for i in changed.split(",")]
+    bad_ids = [i for i in ids if not PROPERTY_ID.fullmatch(i)]
+    if bad_ids:
+        problems.append(
+            "`## Spec review`: 'Statements changed' lists property ids (P-<area>-<n>, or"
+            f" axioms) separated by commas, or none; not {', '.join(repr(i) for i in bad_ids)}"
+        )
+    accepted = {}
+    for item in _field(review, "Accepted").split(","):
+        words = item.strip(TRIM).split()
+        if len(words) == 2 and FINGERPRINT.fullmatch(words[1].strip(TRIM)):
+            accepted[words[0].strip(TRIM)] = words[1].strip(TRIM)
+    if verdict == "proved":
+        problems += [
+            f"`## Proof verdict` says proved, but {i} changed and the owner's Accepted line"
+            " has no `<id> <fingerprint>` for it"
+            for i in ids
+            if i not in accepted
+        ]
+    if claim is not None:
+        if verdict != "proved":
+            problems.append(f"'Ready to merge: yes' but the proof verdict is {verdict!r}")
+        want = head or claim["sha"]
+        if not want or sha != want:
+            problems.append("'Ready to merge: yes' but the proof verdict is not for the head")
     return problems
 
 
@@ -702,6 +707,7 @@ JUDGING = (
     "scripts/corrections.py",
     "scripts/correction-classes.txt",
     "scripts/notes_evidence.py",
+    "scripts/check_proofs.py",
     "tests/fail_on_skip.py",
     ".github/workflows/",
     ".github/pull_request_template.md",
@@ -777,35 +783,12 @@ def check_pr_body(
     isolated: bool = TEST_GATE_ISOLATED,
     changed: list[str] | None = None,
 ) -> list[str]:
-    """What a PR body lacks: an answer with evidence for each checklist item, a retro,
-    and a value for each per-phase metric; each changed file that judges the PR named
-    under its heading (`changed`: the PR's changed paths); and, when it says "Ready to
-    merge: yes", the head SHA and a green CI run at it on both systems (`run`, `jobs`:
-    the API's JSON)."""
+    """What a PR body lacks: a proof verdict and spec review, a retro, and a value for each
+    per-phase metric; each changed file that judges the PR named under its heading
+    (`changed`: the PR's changed paths); and, when it says "Ready to merge: yes", the head
+    SHA, a proved verdict at it and a green CI run at it on both systems (`run`, `jobs`: the
+    API's JSON)."""
     problems = _judging_problems(body, changed or [])
-    lines = body.splitlines()
-    for n, item in enumerate(PR_CHECKLIST, 1):
-        line = next((x for x in lines if x.lstrip("- ").startswith(item)), None)
-        if line is None:
-            problems.append(f"checklist item {n} is missing (keep its wording): {item}")
-            continue
-        parts = dict(
-            (k.strip().lower(), v.strip())
-            for k, _, v in (
-                p.partition(":") for p in line[line.index(item) + len(item) :].split("|")
-            )
-            if k.strip()
-        )
-        if parts.get("answer", "").lower() not in ANSWERS:
-            problems.append(
-                f"checklist item {n} is not answered: write `| Answer: "
-                f"{'/'.join(ANSWERS)} | Evidence: ...` after it: {item}"
-            )
-        elif not parts.get("evidence"):
-            problems.append(
-                f"checklist item {n} has no evidence (a link, a test id, or for n/a the"
-                f" reason): {item}"
-            )
     retro = _section(body, "Retro")
     if retro is None or not retro.strip():
         problems.append("the PR body needs a `## Retro` section with the retro in it")
@@ -819,11 +802,11 @@ def check_pr_body(
                 f"per-phase metric '{metric}' has no value under `## Per-phase metrics`"
             )
     claim = ready_claim(body)
-    problems += check_review(body, claim, head)
+    problems += check_proof_sections(body, claim, head)
     if not isolated:
         if claim is not None:
             problems.append(
-                f"the test gate is not isolated (checklist item 34): the only allowed status"
+                f"the test gate is not isolated: the only allowed status"
                 f" is '{NOT_ISOLATED_LINE}', not 'Ready to merge: yes'"
             )
         elif not any(

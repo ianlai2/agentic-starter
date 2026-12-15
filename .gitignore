@@ -15,3 +15,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+
+# Proof checker build output (Lake packages and builds)
+proofs/lean/.lake/

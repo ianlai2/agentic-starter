@@ -543,9 +543,11 @@ CASES: dict[str, dict[str, Case]] = {
             )
         ),
     },
-    "governance.check_review": {
-        "empty": reports(lambda t: governance.check_review("", None, None)),
-        "unparseable": reports(lambda t: governance.check_review("## Review\n\x00 |", None, None)),
+    "governance.check_proof_sections": {
+        "empty": reports(lambda t: governance.check_proof_sections("", None, None)),
+        "unparseable": reports(
+            lambda t: governance.check_proof_sections("## Proof verdict\n\x00 |", None, None)
+        ),
     },
     "governance.vendor_of": {
         "empty": raises(ValueError, "names no vendor", lambda t: governance.vendor_of("")),

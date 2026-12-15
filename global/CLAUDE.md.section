@@ -1,0 +1,19 @@
+<!-- proof-verification:start -->
+## Proof verification (installed by agentic-starter's global/install.sh)
+
+- State each correctness claim you make about code as a theorem or an invariant: Lean 4 with
+  Mathlib for math and statistics, Dafny for core logic that ships, TLA+ (with a `.cfg`, checked
+  by TLC) for protocols, state machines and agent communication. Use the `prove` skill.
+- Prove it with the checker, and test that the code follows the proved model.
+- Never weaken a statement, a `requires`/`ensures`, an invariant or a definition a statement
+  uses to make a proof pass. If the claim is false, say so and fix the code or ask the human.
+- Nothing is done, verified or correct until the checker passes with no escape hatch: no
+  `sorry`, `admit`, `native_decide` or unlisted `axiom` in Lean; no `assume`, `{:axiom}`,
+  `{:verify false}`, `{:extern}` or body-less lemma in Dafny; no TLA+ property its `.cfg`
+  leaves out; TLC stopped at a limit is a failure. A missing checker is a failure, not a pass:
+  report it.
+- Ask the human to review each statement you add or change, in plain English beside the
+  formal text. Proof bodies need no review; statements do. Never write the human's accept.
+- The Stop hook `proof-gate` runs the checker when a repository has proofs; don't work
+  around it, and don't edit its checker.
+<!-- proof-verification:end -->

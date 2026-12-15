@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -182,11 +183,14 @@ def test_repo_has_no_uncovered_repeated_class() -> None:
     assert g.check_repeated(REPO_ROOT) == []
 
 
-@pytest.mark.scenario("PR template asks for the verdict")
-def test_pr_template_has_review_fields() -> None:
+@pytest.mark.scenario("PR template asks for the proof verdict and spec review")
+def test_pr_template_has_the_proof_verdict_and_spec_review() -> None:
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
-    for field in ["Implementing vendor:", "Reviewing vendor:", "Verdict (PASS/FAIL):", "Head SHA:"]:
+    for field in ["## Proof verdict", "- Verdict:", "- Checker versions:", "- Head SHA:",
+                  "## Spec review", "- Statements changed:", "- Accepted:"]:  # fmt: skip
         assert field in text, f"PR template is missing '{field}'"
+    for gone in ["Reviewing vendor", "Verdict (PASS/FAIL)", "## Checklist", "| Answer:"]:
+        assert gone not in text, f"PR template still has '{gone}'"
 
 
 # --- every spec scenario names its test ---------------------------------------------
@@ -322,97 +326,44 @@ def test_scenarios_at_any_heading_level_count(tmp_path: Path) -> None:
     assert len(g.check_scenarios(root)) == 1
 
 
-# --- the PR body answers the checklist, and has a retro and per-phase metrics -------
+# --- the PR body records the proof verdict, a retro and per-phase metrics ----------
 
 
-def _answered(answer: str = "pass", evidence: str = "tests/test_x.py::test_y") -> str:
-    items = "".join(
-        f"- {item} | Answer: {answer} | Evidence: {evidence}\n" for item in g.PR_CHECKLIST
-    )
+def _answered(proof: str | None = None) -> str:
     metrics = "".join(f"- {m}: 0\n" for m in g.PR_METRICS)
     return (
-        f"## Summary\n\nx\n\n{NOT_READY}\n\n{REVIEW}\n## Retro\n\nWhat went well, what"
-        f" didn't.\n\n## Per-phase metrics\n\n{metrics}\n## Checklist\n\n{items}"
+        f"## Summary\n\nx\n\n{NOT_READY}\n\n{PROOF if proof is None else proof}\n"
+        f"## Retro\n\nWhat went well, what didn't.\n\n## Per-phase metrics\n\n{metrics}"
     )
 
 
 NOT_READY = "**Ready to merge: no (test gate not isolated)**"
-REVIEW = (
-    "## Review\n\n- Implementing vendor: Anthropic (Claude Code)\n"
-    "- Reviewing vendor: OpenAI (codex)\n- Verdict (PASS/FAIL): FAIL\n"
-    "- Head SHA: `" + "c" * 40 + "`\n"
+VERSIONS = "lean 4.20.0, mathlib v4.20.0, dafny 4.11.0, tla2tools 1.7.4"
+PROOF = (
+    f"## Proof verdict\n\n- Verdict: unreviewed\n- Checker versions: {VERSIONS}\n"
+    "- Head SHA: `" + "c" * 40 + "`\n\n## Spec review\n\n"
+    "- Statements changed: P-exp-1, P-tpl-1\n- Accepted: none\n"
+)
+PROVED = PROOF.replace(": unreviewed", ": proved").replace(
+    "- Accepted: none", "- Accepted: P-exp-1 3f2a9c1e, P-tpl-1 9b0d44a7"
 )
 
 
 def test_a_fully_answered_pr_body_passes() -> None:
     assert g.check_pr_body(_answered()) == []
-    assert g.check_pr_body(_answered("n/a", "no GPU backend in this change")) == []
-
-
-ITEM_16 = (
-    "Every check fails on empty input and on input it can't parse. A meta-test covers every"
-    " public check and parser, and its list is derived from the code, not written by hand."
-    " A prevention test has a control that fails when the test observed nothing."
-)
-ITEM_19 = (
-    "Pre-registration is committed strictly before the runs it governs, the check compares the"
-    " committed files (and fails if it compared none), and the threshold states the metric's"
-    " direction. The seed list is part of the pre-registration. A seed added after a result on"
-    " any listed seed has been seen is not pre-registered, and a result that uses it is reported"
-    " as exploratory, not as meeting the threshold."
-)
-ITEMS_31_TO_34 = (
-    "A check counts as green only when its job ran every required step at the head SHA and"
-    " ended in success. A skipped, cancelled, timed-out or superseded job is 'not run'. A later"
-    " run never replaces a failed check of the same name unless it ran the same jobs.",
-    "Any rule that decides which jobs to skip compares the head with the PR's base, never with"
-    " the previous push; when the comparison cannot be made, every job runs.",
-    "Every prevention test states, in the test and in the PR, what it cannot observe (for"
-    " example other processes, another operating system, code outside the tests).",
-    "A test gate gives pass or fail only when it is isolated (it cannot write the trusted tree,"
-    " registry, evidence or scoring code; no user credentials in its environment or home; no"
-    " network), and a probe with canaries proves it. Otherwise it reports 'inconclusive (gate"
-    " not isolated)' and the human gate decides. In agentgraph's own dogfood in the cloud"
-    " container behind `--allow-full`, a test gate that is not isolated is accepted for dogfood"
-    " only and reports 'inconclusive (gate not isolated), accepted for dogfood', never 'pass'.",
-)
-ITEM_35 = (
-    "A mutant counts as caught only when the unchanged target test passes in the same copy of"
-    " the repository and the mutant makes that test fail by an assertion (or"
-    " `pytest.raises`/`pytest.fail`, or an exception the mutant names as expected), never by a"
-    " name, import or syntax error, a set-up error or a wait that runs out; the harness that"
-    " decides this is itself under test."
-)
-
-
-def test_the_checklist_has_the_35_items_word_for_word() -> None:
-    """The owner's list as approved on 2026-12-10 (items 31 to 34 and the sentences added to
-    items 16 and 19), item 30 as decided on 2026-12-11, and item 35 and item 34's last
-    sentence as decided on 2026-12-12; both repos pin this text."""
-    assert len(g.PR_CHECKLIST) == 35
-    assert len(set(g.PR_CHECKLIST)) == 35
-    assert g.PR_CHECKLIST[0] == "Each test is shown failing on a broken variant."
-    assert g.PR_CHECKLIST[15] == ITEM_16
-    assert g.PR_CHECKLIST[18] == ITEM_19
-    assert g.PR_CHECKLIST[26] == (
-        "Results state where they were verified (CI run, local, which OS). A red check with"
-        ' zero steps is "not run", not a failure.'
-    )
-    assert g.PR_CHECKLIST[29] == (  # item 30 as the owner decided it on 2026-12-11
-        "A PR is called ready only when a full CI run, Windows job included, is green on"
-        " attempt 1 at its head SHA and is linked in the PR body; a green that needed a re-run"
-        " never counts: a red that turned green on a re-run is a flake, recorded under the"
-        " failure protocol with its fix pushed, and the new head must be green on attempt 1."
-    )
-    assert g.PR_CHECKLIST[30:34] == ITEMS_31_TO_34
-    assert g.PR_CHECKLIST[34] == ITEM_35
+    assert g.check_pr_body(_answered(PROVED)) == []
+    no_proofs = PROOF.replace(VERSIONS, "none: no proofs").replace("P-exp-1, P-tpl-1", "none")
+    assert g.check_pr_body(_answered(no_proofs)) == []
 
 
 def test_the_template_as_written_fails() -> None:
-    """The template itself, not filled in, must fail: every item is unanswered."""
+    """The template itself, not filled in, must fail: no verdict, versions, head or changed
+    statements, no retro, no metric."""
     text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     problems = g.check_pr_body(text)
-    assert sum("not answered" in p for p in problems) == 35, problems
+    for name in g.PROOF_FIELDS:
+        assert any(f"no value for '{name}'" in p for p in problems), problems
+    assert any("Statements changed" in p for p in problems), problems
     assert any("Retro" in p for p in problems)
     assert sum(p.startswith("per-phase metric") for p in problems) == len(g.PR_METRICS)
 
@@ -420,16 +371,13 @@ def test_the_template_as_written_fails() -> None:
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        (_answered().replace("| Answer: pass", "| Answer: maybe", 1), "not answered"),
-        (_answered().replace("| Evidence: tests/test_x.py::test_y", "| Evidence:", 1),
-         "no evidence"),
-        (_answered().replace(f"- {g.PR_CHECKLIST[3]}", "- something else", 1), "missing"),
         (_answered().replace("What went well, what didn't.", "<!-- write it -->"), "Retro"),
         (_answered().replace("## Retro", "## Notes"), "Retro"),
         (_answered().replace(f"- {g.PR_METRICS[1]}: 0", f"- {g.PR_METRICS[1]}:"), "metric"),
-        ("", "missing"),
+        ("", "## Proof verdict"),
+        ("", "## Spec review"),
     ],
-)  # fmt: skip
+)
 def test_each_gap_in_the_pr_body_is_reported(body: str, expected: str) -> None:
     assert any(expected in p for p in g.check_pr_body(body)), g.check_pr_body(body)
 
@@ -438,11 +386,8 @@ HEAD = "c" * 40
 RUN_URL = "https://github.com/o/r/actions/runs/123"
 
 
-def _ready(line: str, review: str = REVIEW) -> str:
-    return _answered().replace(NOT_READY, line).replace(REVIEW, review)
-
-
-PASSED = REVIEW.replace(": FAIL", ": PASS")
+def _ready(line: str, proof: str = PROOF) -> str:
+    return _answered(proof).replace(NOT_READY, line)
 
 
 def _all_jobs(**conclusions: str) -> dict[str, object]:
@@ -485,7 +430,7 @@ def test_a_job_is_green_only_when_every_step_ran_green(steps: object, expected: 
     listed = jobs["jobs"]
     assert isinstance(listed, list)
     listed[0] = {**listed[0], "steps": steps}
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PROVED)
     problems = g.check_pr_body(body, HEAD, _run_json(), jobs, isolated=True)
     assert any(expected in p for p in problems), problems
 
@@ -510,49 +455,65 @@ def test_only_not_ready_is_allowed_while_the_test_gate_is_not_isolated(
 ) -> None:
     """Owner's decision of 10 Dec: until gate isolation lands, every PR ends "Ready to
     merge: no (test gate not isolated)"; a green run doesn't change that."""
-    body = _ready(line, PASSED)
+    body = _ready(line, PROVED)
     problems = g.check_pr_body(body, head=HEAD, run=_run_json(), jobs=_all_jobs())
     assert any(expected in p for p in problems), problems
     assert not g.TEST_GATE_ISOLATED
 
 
-@pytest.mark.scenario("A PR body without a review record")
+@pytest.mark.scenario("A PR body without a proof verdict or spec review")
 @pytest.mark.parametrize(
-    ("review", "expected"),
+    ("proof", "expected"),
     [
-        ("", "## Review"),
-        (REVIEW.replace("OpenAI (codex)", ""), "Reviewing vendor"),
-        (REVIEW.replace("Anthropic (Claude Code)", ""), "Implementing vendor"),
-        (REVIEW.replace(": FAIL", ":"), "Verdict"),
-        (REVIEW.replace("`" + "c" * 40 + "`", ""), "Head SHA"),
+        ("", "## Proof verdict"),
+        (PROOF.replace("## Spec review", "## Review"), "## Spec review"),
+        (PROOF.replace(": unreviewed", ":"), "'Verdict'"),
+        (PROOF.replace(VERSIONS, ""), "'Checker versions'"),
+        (PROOF.replace("`" + "c" * 40 + "`", ""), "'Head SHA'"),
+        (PROOF.replace("P-exp-1, P-tpl-1", ""), "Statements changed"),
+        (PROOF.replace("- Accepted: none\n", ""), "'Accepted' line"),
     ],
-    ids=["no-section", "no-vendor", "no-implementer", "no-verdict", "no-sha"],
-)
-def test_the_review_section_names_vendor_verdict_and_head(review: str, expected: str) -> None:
-    """Codex round 3, row 7 on PR 1: the body check never read the Review section."""
-    problems = g.check_pr_body(_ready(NOT_READY, review))
+    ids=["no-proof", "no-spec-review", "no-verdict", "no-versions", "no-sha", "no-changes",
+         "no-accepted"],
+)  # fmt: skip
+def test_the_proof_sections_name_verdict_versions_head_and_changes(
+    proof: str, expected: str
+) -> None:
+    """The body records check_proofs' verdict at the head and the statements it found
+    changed, with a line for the owner's accept (docs/proof-verification-spec.md, section 5)."""
+    problems = g.check_pr_body(_ready(NOT_READY, proof))
     assert any(expected in p for p in problems), problems
 
 
 @pytest.mark.parametrize(
-    ("review", "expected"),
+    ("proof", "expected"),
     [
-        (REVIEW, "verdict is not PASS"),
-        (PASSED.replace("OpenAI (codex)", "same vendor (override), cross-vendor review pending"),
-         "different vendor"),
-        (PASSED.replace("c" * 40, "d" * 40), "reviewed head is not the head"),
+        (PROOF, "the proof verdict is 'unreviewed'"),
+        (PROOF.replace(": unreviewed", ": failed"), "the proof verdict is 'failed'"),
+        (PROVED.replace("c" * 40, "d" * 40), "but the head is"),
     ],
-    ids=["fail-verdict", "same-vendor", "stale-review"],
-)  # fmt: skip
-def test_ready_to_merge_yes_needs_a_different_vendor_pass_at_the_head(
-    review: str, expected: str
-) -> None:
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
-    assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) != []
+    ids=["unreviewed", "failed", "stale-verdict"],
+)
+def test_ready_to_merge_yes_needs_proved_at_the_head(proof: str, expected: str) -> None:
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", proof)
     problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
     assert any(expected in p for p in problems), problems
-    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PROVED)
     assert g.check_pr_body(good, HEAD, _run_json(), _all_jobs(), isolated=True) == []
+
+
+@pytest.mark.scenario("A proved verdict lists an accept for each changed statement")
+def test_a_proved_verdict_lists_an_accept_for_each_changed_statement() -> None:
+    """A body can't call a change proved while a changed statement has no owner's accept:
+    the accept is `<id> <fingerprint>` on the Accepted line. Whether the fingerprint is the
+    statement's, and who wrote the line, the PR-body workflow's check_proofs --review-only
+    and the owner see; this sees only that it is there."""
+    missing = PROVED.replace("P-exp-1 3f2a9c1e, ", "")
+    problems = g.check_pr_body(_ready(NOT_READY, missing))
+    assert any("P-exp-1 changed" in p for p in problems), problems
+    no_print = PROVED.replace("P-exp-1 3f2a9c1e", "P-exp-1 looks-good")
+    assert any("P-exp-1 changed" in p for p in g.check_pr_body(_ready(NOT_READY, no_print)))
+    assert g.check_pr_body(_ready(NOT_READY, PROVED)) == []
 
 
 @pytest.mark.scenario("A skipped or missing CI job is not run")
@@ -573,7 +534,7 @@ def test_a_skipped_or_missing_job_is_not_run(jobs: object, expected: str) -> Non
         jobs = {"jobs": [j for j in listed if j["name"] != "openspec"]}
     else:
         jobs = _all_jobs(**{"lint": "skipped"})
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PROVED)
     problems = g.check_pr_body(body, HEAD, _run_json(), jobs, isolated=True)
     assert any(expected in p for p in problems), problems
 
@@ -607,7 +568,7 @@ def test_ready_to_merge_yes_names_the_head_and_a_run(line: str, expected: str) -
     """Codex round 2: "Ready to merge" beside an old or cancelled run passed, since the
     check never saw CI state. Checklist item 30 is now enforced by the PR-body workflow."""
     problems = g.check_pr_body(
-        _ready(line, PASSED), head=HEAD, run=_run_json(), jobs=_all_jobs(), isolated=True
+        _ready(line, PROVED), head=HEAD, run=_run_json(), jobs=_all_jobs(), isolated=True
     )
     assert any(expected in p for p in problems), problems
 
@@ -631,7 +592,7 @@ def test_ready_to_merge_yes_names_the_head_and_a_run(line: str, expected: str) -
 def test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head(
     run: dict[str, object] | None, jobs: dict[str, object] | None, expected: str
 ) -> None:
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PROVED)
     assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
     problems = g.check_pr_body(body, head=HEAD, run=run, jobs=jobs, isolated=True)
     assert any(expected in p for p in problems), problems
@@ -651,7 +612,7 @@ def test_ready_to_merge_yes_needs_a_green_run_on_both_oses_at_the_head(
 def test_a_green_that_needed_a_re_run_never_counts(run: dict[str, object], expected: str) -> None:
     """Item 30 as decided on 2026-12-11: a red that turned green on a re-run is a flake.
     The run cited for "yes" must be green on attempt 1 at the head."""
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PROVED)
     assert g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True) == []
     problems = g.check_pr_body(body, head=HEAD, run=run, jobs=_all_jobs(), isolated=True)
     assert any(expected in p and "flake" in p for p in problems), problems
@@ -697,62 +658,58 @@ def test_ci_checks_the_pr_body_on_every_edit() -> None:
     assert "${{" not in run["run"], "the body reaches the shell only through the env"
 
 
-@pytest.mark.scenario("A review by the implementer's own vendor is not cross-vendor")
 @pytest.mark.parametrize(
-    "reviewer", ["Anthropic", "anthropic (another session)", "Claude", "—", "?"]
-)
-def test_a_yes_needs_a_reviewer_from_another_vendor(reviewer: str) -> None:
-    """Codex round 3, row 6 on PR 1: no implementing vendor was compared, so a reviewer of
-    the same vendor passed unless its line said "same vendor". A line that names no vendor
-    at all ("—") is no reviewer from another vendor either: it read as a vendor of its own,
-    the empty one, unequal to the implementer's."""
-    review = PASSED.replace("OpenAI (codex)", reviewer)
-    body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
-    problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
-    assert any("different vendor" in p or "names no vendor" in p for p in problems), problems
-    assert not [
-        p
-        for p in g.check_pr_body(
-            _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED),
-            HEAD, _run_json(), _all_jobs(), isolated=True,
-        )
-        if "vendor" in p
-    ]  # fmt: skip
-
-
-@pytest.mark.scenario("A verdict, vendor, head or status counts only when exact")
-@pytest.mark.parametrize(
-    ("review", "status", "expected"),
+    ("line", "expected"),
     [
-        (PASSED.replace(": PASS", ": PASSING REVIEW, NOT APPROVED"), "yes", "verdict must be"),
-        (PASSED.replace(": PASS", ": pass?"), "yes", "verdict must be"),
-        (REVIEW.replace(": FAIL", ": PASSING REVIEW, NOT APPROVED"), "no", "verdict must be"),
-        (PASSED.replace("OpenAI (codex)", "Pending"), "yes", "names no known vendor"),
-        (PASSED.replace("OpenAI (codex)", "OpenAI (codex), reviewing Claude's work"), "yes",
-         "names more than one vendor"),
-        (PASSED.replace("`" + "c" * 40 + "`", "not `" + "c" * 40 + "`"), "yes",
-         "reviewed head is not the head"),
-        (REVIEW, "Ready to merge: no (test gate not isolated), but ready in spirit",
+        ("", "names no vendor"),
+        ("—", "names no vendor"),
+        ("Pending", "names no known vendor"),
+        ("OpenAI (codex), reviewing Claude's work", "names more than one vendor"),
+    ],
+)
+def test_a_vendor_line_names_exactly_one_known_vendor(line: str, expected: str) -> None:
+    """scripts/vendor_graph.py reads the vendor of a re-vendored commit's verdict through
+    `vendor_of`: one known vendor under any of its names, or a ValueError naming the fix."""
+    assert g.vendor_of("Anthropic (Claude Code)") == g.vendor_of("claude") == "anthropic"
+    assert g.vendor_of("OpenAI (codex)") == "openai"
+    with pytest.raises(ValueError, match=re.escape(expected)):
+        g.vendor_of(line)
+
+
+@pytest.mark.scenario("A proof verdict, checker, head or status counts only when exact")
+@pytest.mark.parametrize(
+    ("proof", "status", "expected"),
+    [
+        (PROVED.replace(": proved", ": proved, mostly"), "yes", "verdict must be"),
+        (PROVED.replace(": proved", ": Proved?"), "yes", "verdict must be"),
+        (PROOF.replace(": unreviewed", ": proved (pending review)"), "no", "verdict must be"),
+        (PROOF.replace(VERSIONS, "lean, dafny"), "no", "name each checker with its version"),
+        (PROOF.replace(VERSIONS, "lean latest"), "no", "name each checker with its version"),
+        (PROVED.replace("`" + "c" * 40 + "`", "not `" + "c" * 40 + "`"), "yes",
+         "full 40-character SHA"),
+        (PROOF.replace("P-exp-1, P-tpl-1", "the stats theorems"), "no", "lists property ids"),
+        (PROOF, "Ready to merge: no (test gate not isolated), but ready in spirit",
          "needs the status line"),
     ],
-    ids=["passing-review", "pass-question", "passing-not-ready", "unknown-vendor",
-         "two-vendors", "head-in-a-sentence", "status-with-more"],
+    ids=["proved-mostly", "proved-question", "proved-pending", "checker-no-version",
+         "checker-latest", "head-in-a-sentence", "changes-in-words", "status-with-more"],
 )  # fmt: skip
-def test_a_verdict_vendor_head_or_status_counts_only_when_exact(
-    review: str, status: str, expected: str
+def test_a_verdict_head_or_status_counts_only_when_exact(
+    proof: str, status: str, expected: str
 ) -> None:
-    """Codex's second round on PR 5, row 5: the verdict was read by its first letters, so
-    "PASSING REVIEW, NOT APPROVED" was a pass. A verdict is one of PASS, FAIL or none,
-    compared whole after trimming; a vendor line names exactly one known vendor; the head
-    is the head's full SHA alone; the status line is the not-isolated one, whole."""
+    """Each value is read whole, never by a prefix or a substring (the lesson of codex's
+    second round on PR 5, row 5, where "PASSING REVIEW, NOT APPROVED" read as a pass): the
+    verdict is proved, failed or unreviewed alone; each checker is `<name> <version>`; the
+    head is the full SHA alone; the changed statements are ids; the status line is the
+    not-isolated one, whole."""
     if status == "yes":
-        body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", review)
+        body = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", proof)
         problems = g.check_pr_body(body, HEAD, _run_json(), _all_jobs(), isolated=True)
     else:
         line = NOT_READY if status == "no" else status
-        problems = g.check_pr_body(_ready(line, review))
+        problems = g.check_pr_body(_ready(line, proof))
     assert any(expected in p for p in problems), problems
-    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PASSED)
+    good = _ready(f"Ready to merge: yes, at {HEAD}, {RUN_URL}", PROVED)
     assert g.check_pr_body(good, HEAD, _run_json(), _all_jobs(), isolated=True) == []
 
 
@@ -782,6 +739,7 @@ JUDGES = "## Changes to what judges this PR"
         ".github/workflows/pr-body.yml",
         ".github/workflows/ci.yml",
         "tests/fail_on_skip.py",
+        "scripts/check_proofs.py",
     ],
 )
 def test_a_change_to_what_judges_the_pr_must_be_named(path: str) -> None:
