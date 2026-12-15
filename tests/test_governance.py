@@ -739,6 +739,7 @@ JUDGES = "## Changes to what judges this PR"
         ".github/workflows/pr-body.yml",
         ".github/workflows/ci.yml",
         "tests/fail_on_skip.py",
+        "scripts/check_proofs.py",
     ],
 )
 def test_a_change_to_what_judges_the_pr_must_be_named(path: str) -> None:

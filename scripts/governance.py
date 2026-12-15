@@ -707,6 +707,7 @@ JUDGING = (
     "scripts/corrections.py",
     "scripts/correction-classes.txt",
     "scripts/notes_evidence.py",
+    "scripts/check_proofs.py",
     "tests/fail_on_skip.py",
     ".github/workflows/",
     ".github/pull_request_template.md",
