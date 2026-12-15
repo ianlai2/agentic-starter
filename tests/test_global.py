@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -57,15 +58,15 @@ def _snapshot(home: Path) -> dict[str, bytes]:
     }
 
 
-def _stop_commands(settings: dict) -> list[str]:
+def _stop_commands(settings: dict[str, Any]) -> list[str]:
     return [h["command"] for g in settings.get("hooks", {}).get("Stop", []) for h in g["hooks"]]
 
 
-def _ours(settings: dict) -> list[str]:
+def _ours(settings: dict[str, Any]) -> list[str]:
     return [c for c in _stop_commands(settings) if "proof-gate.sh" in c]
 
 
-EXISTING = {
+EXISTING: dict[str, Any] = {
     "model": "something",
     "hooks": {
         "Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}],
