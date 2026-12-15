@@ -151,7 +151,7 @@
   "tests/test_governance.py::test_a_banned_entry_naming_a_test_that_doesnt_exist_fails": 1.4,
   "tests/test_governance.py::test_a_change_to_what_judges_the_pr_must_be_named": 1.0,
   "tests/test_governance.py::test_a_run_and_its_test_jobs_count_only_by_their_exact_names": 0.5,
-  "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact": 0.9,
+  "tests/test_governance.py::test_a_verdict_head_or_status_counts_only_when_exact": 0.9,
   "tests/test_mutants.py::test_a_session_that_did_not_end_normally_counts_for_nothing": 3.5,
   "tests/test_mutants.py::test_a_target_that_fails_unchanged_is_shown_with_its_own_failure": 0.8,
   "tests/test_mutants.py::test_the_copy_of_a_shallow_checkout_can_be_cloned": 1.1,

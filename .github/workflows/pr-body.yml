@@ -1,8 +1,8 @@
 name: PR body
 
-# The PR body answers every checklist item with evidence and has a retro and per-phase
-# metrics, and a "Ready to merge: yes" names the head and a green CI run at it on both
-# systems (scripts/governance.py --pr-body). A workflow of its own, so editing the body
+# The PR body records the proof verdict and the spec review and has a retro and per-phase
+# metrics, and a "Ready to merge: yes" names the head, a proved verdict at it and a green CI
+# run at it on both systems (scripts/governance.py --pr-body). A workflow of its own, so editing the body
 # re-checks it without cancelling the code jobs in ci.yml.
 on:
   pull_request:
@@ -37,7 +37,7 @@ jobs:
         run: |
           printf '%s\n' "$BODY" > "$RUNNER_TEMP/body.md"
           # A body that calls the PR ready must link a CI run: fetch it and its jobs, so
-          # the check sees CI's state, not the body's word for it (checklist item 30).
+          # the check sees CI's state, not the body's word for it.
           run=$(python scripts/governance.py --ready-run-id "$RUNNER_TEMP/body.md")
           args=()
           if [ -n "$run" ]; then

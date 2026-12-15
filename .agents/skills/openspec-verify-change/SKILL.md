@@ -11,6 +11,8 @@ metadata:
 
 Verify that an implementation matches the change artifacts (specs, tasks, design).
 
+**Proof check (this repository, edited by hand: `openspec update` would drop it, so keep it):** correctness is judged by machine-checked proofs, not by this review. Before the final assessment, run `python scripts/check_proofs.py` (add `--base <base commit> --pr-body <file with the PR body>` for the spec-review part) and report its verdict exactly as it prints it: **proved**, **failed** or **unreviewed** (see `docs/proof-verification-spec.md` and AGENTS.md `## Review`). Only proved counts as done. A failed or unreviewed verdict is a CRITICAL issue, named with the script's own lines; never weaken a statement to make a proof pass and never write the owner's accept line. What this skill checks besides (tasks, spec coverage, coherence) is advisory.
+
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store <id>` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `lifecycle actions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store <id>` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
 **Project check:** These steps expect a project that already uses OpenSpec. Before the first step that writes anything (`new change`, `archive`, `sync specs`, or authoring an artifact file), confirm the project has a root: run `openspec list --json` (with `--store <id>` when a store is selected, since the store is then the root) and read `root`. A root object means the project is set up. `"root": null` means it is not - there is no `openspec/` directory here, and a write such as `openspec new change` would create one as a side effect. The command also exits non-zero, which is that answer rather than a broken CLI, so read the JSON instead of retrying or working around it.
@@ -197,6 +199,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
       - Each with specific recommendation
 
    **Final Assessment**:
+   - First, the proof verdict from `python scripts/check_proofs.py`, as printed. Unless it is proved, the assessment is "Not ready: proof verdict <verdict>", whatever else passed.
    - If CRITICAL issues: "X critical issue(s) found. Fix before archiving." If any check was skipped, also name every skipped check and its reason.
    - If no CRITICAL issues, one or more warnings, and no checks were skipped: "No critical issues. Y warning(s) to consider. Ready for archive (with noted improvements)."
    - If only suggestions and no checks were skipped: "No critical issues or warnings. Z suggestion(s) to consider. Ready for archive (with noted improvements)."

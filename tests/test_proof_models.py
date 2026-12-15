@@ -153,6 +153,7 @@ def test_the_evidence_summary_is_the_defined_statistics() -> None:
     against `verify._summary`, on 200 drawn cases of 5 to 20 distinct seeds in a random
     order, within 1e-9 relative. Can't see: other values than those drawn."""
     rng = random.Random(20261215)
+    checked = 0
     for _ in range(200):
         seeds = rng.sample(range(1000), rng.randint(5, 20))
         values = {s: rng.uniform(-50, 50) for s in seeds}
@@ -161,6 +162,8 @@ def test_the_evidence_summary_is_the_defined_statistics() -> None:
         assert got["n"] == len(seeds)
         assert math.isclose(got["mean"], _defined_mean(values), rel_tol=1e-9, abs_tol=1e-12)
         assert math.isclose(got["std"], _defined_sd(values), rel_tol=1e-9, abs_tol=1e-12)
+        checked += 1
+    assert checked == 200
 
 
 def _proved_p(d: list[float]) -> float:

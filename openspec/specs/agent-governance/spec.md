@@ -43,12 +43,50 @@ Every correction class SHALL appear in `scripts/correction-classes.txt`, and CI 
 - **WHEN** CI runs
 - **THEN** the governance test fails and says to reuse an existing class or add `leak` to `scripts/correction-classes.txt`
 
-### Requirement: Different-vendor review
-AGENTS.md SHALL require that the final review of a change is done by a model from a different vendor than the one that implemented it, recorded in the PR as vendor, verdict (PASS or FAIL) and head SHA.
+### Requirement: Proof verification
+AGENTS.md SHALL require that a change's correctness claims are machine-checked proofs, judged by `scripts/check_proofs.py` and never by an agent (docs/proof-verification-spec.md): TLA+ for protocols, state machines and agent communication, Dafny for core logic that ships, Lean 4 with Mathlib for math and statistics claims, each property listed in `proofs/PROPERTIES.md`. The verdict SHALL be proved only when every checker with files exits 0 (a needed checker that is missing fails), no escape hatch is found outside comments and strings, TLC finished, PROPERTIES.md and the files map both ways, each TLA+ invariant has a seeded bug TLC rejects, and every statement changed since the base has the owner's accept of its fingerprint under `## Spec review`; it SHALL be unreviewed when only an accept is missing, and failed otherwise. Tests and CI SHALL stay green beside it. A cross-vendor review MAY run and SHALL be advisory only. The PR template SHALL hold `## Proof verdict` (verdict, checker versions, head SHA) and `## Spec review` (statements changed, the owner's Accepted line).
 
-#### Scenario: PR template asks for the verdict
+#### Scenario: PR template asks for the proof verdict and spec review
 - **WHEN** a pull request is opened
-- **THEN** the PR template contains a field for the reviewing vendor, the PASS/FAIL verdict and the head SHA
+- **THEN** the PR template has `## Proof verdict` with fields for the verdict, the checker versions and the head SHA, and `## Spec review` with the statements changed and an Accepted line, and no reviewer vendor, PASS/FAIL verdict or checklist
+
+#### Scenario: Rule 1: every checker with files exits 0, and a missing one fails
+- **GIVEN** a project whose `lake build`, `dafny verify` or TLC fails, whose Dafny run reports an error, or where lake, dafny or java is not installed
+- **WHEN** `check_proofs` runs
+- **THEN** the verdict is failed, naming the checker, or "missing tool" with the tool's name
+
+#### Scenario: Rule 2: no escape hatch, outside comments and strings
+- **GIVEN** a proof with Lean `sorry`, `admit`, `native_decide` or an axiom not in the allowlist, a build that reports "declaration uses 'sorry'" or `#print axioms` naming `sorryAx`, a Dafny `assume`, `{:axiom}`, `{:verify false}`, `{:extern}` or body-less lemma, or a TLA+ property its `.cfg` doesn't check
+- **WHEN** `check_proofs` runs, its checkers all saying yes
+- **THEN** the verdict is failed, naming the hatch and where; the same words in a comment or a string, and an allowlisted axiom, pass
+
+#### Scenario: Rule 3: TLC stopped at a limit or the time limit is a FAIL
+- **GIVEN** a TLC run stopped at `--tlc-timeout`, or out of memory
+- **WHEN** `check_proofs` runs
+- **THEN** the verdict is failed under rule 3: an unfinished search proves nothing
+
+#### Scenario: Rule 4: PROPERTIES.md and the proof files map both ways
+- **GIVEN** a row naming a file, code or test that doesn't exist, an id comment with no row, an id on two rows or two statements, a proof file with no property, or an id comment not on the line before a statement
+- **WHEN** `check_proofs` runs
+- **THEN** the verdict is failed, naming each; and a repository with no proofs at all is failed, never proved
+
+#### Scenario: Rule 5: a changed statement needs the owner's accept of its fingerprint
+- **GIVEN** a statement, a definition it uses, a PROPERTIES.md row or the axiom allowlist changed since the base
+- **WHEN** `check_proofs --base <base> --pr-body <body>` runs
+- **THEN** the verdict is unreviewed until `## Spec review` holds `- Accepted: <id> <fingerprint>` with the statement's current fingerprint; an accept outside that section or of an older fingerprint counts for nothing, and a new proof of the same statement changes no fingerprint
+
+#### Scenario: Each TLA+ invariant has a seeded bug TLC rejects
+- **GIVEN** an invariant with no bug spec in `proofs/tla/bugs/`, a bug spec TLC accepts, or one TLC rejects for another reason
+- **WHEN** `check_proofs` runs
+- **THEN** the verdict is failed, naming the invariant or the bug spec
+
+#### Scenario: Rule 6: the proofs are added to CI's gates, not put in their place
+- **WHEN** CI's workflow is read
+- **THEN** it has both the test jobs and a `proofs` job that runs `check_proofs` with lake, Dafny and tla2tools pinned by sha256, and a "yes" needs every job green
+
+#### Scenario: The repository's proofs check with the pinned tools
+- **WHEN** CI's `proofs` job runs at the head
+- **THEN** `check_proofs` exits 0, and the table `tests/test_proof_models.py` reads is the one the Dafny model prints
 
 ### Requirement: Each CI shard runs its share and nothing narrows it
 The test job SHALL choose each shard by `TEST_SHARD` alone; the CI check SHALL refuse a pytest step any of whose arguments is not one the allow-list (`PYTEST_ALLOWED`) names, in its allowed form: a path, a node id, a filter in any spelling (`-kgraph`, `-qx`, `--last-failed`), `-o` or `--override-ini`, `-p` and an option the list doesn't know are all refused, and the message names the allowed forms; a step or job that sets `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` is refused too, since pytest reads arguments from them. A run of the mutant shards SHALL report each mutant's time and name the slowest in its output, so the time the longest jobs spend is seen where CI keeps it.
@@ -80,22 +118,27 @@ The run before a push SHALL be `scripts/prepush.py run`, which runs every shard 
 - **THEN** the record is not green and names the shard, and the push is refused with the command that makes a record; once a fixed commit's record is green, its push goes through
 
 ### Requirement: The PR body check holds the merge line
-The PR-body workflow SHALL fail a body whose `## Review` section lacks the reviewing vendor, the verdict or the head SHA, and SHALL read each whole, never by a prefix or a substring: a verdict SHALL be PASS, FAIL or none alone, a vendor line SHALL name exactly one known vendor, the head SHALL be the full SHA alone, the status line SHALL be the not-isolated one whole, a run SHALL count as CI's only at the workflow's own path, and a test job only by its whole name. While the test gate is not isolated (checklist item 34) the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a PASS from a different vendor at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
+The PR-body workflow SHALL fail a body whose `## Proof verdict` lacks the verdict, the checker versions or the head SHA, or whose `## Spec review` lacks the statements changed or the Accepted line, and SHALL read each whole, never by a prefix or a substring: a verdict SHALL be proved, failed or unreviewed alone, each checker SHALL be named with its version, the head SHALL be the full SHA alone, the statements changed SHALL be ids or none, the status line SHALL be the not-isolated one whole, a run SHALL count as CI's only at the workflow's own path, and a test job only by its whole name. A body that says proved SHALL hold an accept with a fingerprint for each changed statement. While the test gate is not isolated the only allowed status SHALL be "Ready to merge: no (test gate not isolated)", and "Ready to merge: yes" SHALL be refused whatever CI says. Once it is isolated, "yes" SHALL need a proved verdict at the head and a run of the CI workflow at the head, on attempt 1, in which every job ran and succeeded; a skipped job SHALL count as not run, and a run green only on a re-run SHALL never count. The workflow SHALL also fail when the PR's added lines (vendored code aside) or its body carry a local home-directory path, an email address outside the reserved example and no-reply domains, or a phrase saying whose machine something ran on (the list is in `scripts/public_text.py`).
 
-#### Scenario: A verdict, vendor, head or status counts only when exact
-- **GIVEN** a Review section whose verdict reads "PASSING REVIEW, NOT APPROVED" or "PASS?", a vendor line naming no known vendor or two, a head SHA inside a sentence, or a status line with words after it
+#### Scenario: A proof verdict, checker, head or status counts only when exact
+- **GIVEN** a proof verdict reading "proved, mostly" or "Proved?", a checker named without a version, a head SHA inside a sentence, changed statements in words, or a status line with words after it
 - **WHEN** the PR-body check reads it
-- **THEN** each is refused with the form it must take, and the same section written exactly passes
+- **THEN** each is refused with the form it must take, and the same sections written exactly pass
 
 #### Scenario: Ready to merge while the test gate is not isolated
-- **GIVEN** a body saying "Ready to merge: yes" beside a green run and a PASS, or "Ready to merge: no" without the reason, or no status line
+- **GIVEN** a body saying "Ready to merge: yes" beside a green run and a proved verdict, or "Ready to merge: no" without the reason, or no status line
 - **WHEN** the PR-body check runs while the test gate is not isolated
 - **THEN** it fails, naming the one allowed line
 
-#### Scenario: A PR body without a review record
-- **GIVEN** a body with no `## Review` section, or one missing the vendor, the verdict or the head SHA
+#### Scenario: A PR body without a proof verdict or spec review
+- **GIVEN** a body with no `## Proof verdict` or `## Spec review`, or one missing the verdict, the checker versions, the head SHA, the statements changed or the Accepted line
 - **WHEN** the PR-body check runs
-- **THEN** it fails naming the missing field; and a "yes" fails on a FAIL verdict, a same-vendor review or a review of another head
+- **THEN** it fails naming the missing field; and a "yes" fails on a verdict other than proved, or one for another head
+
+#### Scenario: A proved verdict lists an accept for each changed statement
+- **GIVEN** a body whose verdict is proved and whose Accepted line has no `<id> <fingerprint>` for a statement it lists as changed
+- **WHEN** the PR-body check runs
+- **THEN** it fails, naming the statement
 
 #### Scenario: A skipped or missing CI job is not run
 - **GIVEN** a "yes" whose linked run skipped `lint`, or lacks the `openspec` job
@@ -111,11 +154,6 @@ The PR-body workflow SHALL fail a body whose `## Review` section lacks the revie
 - **GIVEN** added lines or a body with a user's home directory (under home, Users or root's home), an email address, or a phrase saying whose machine something ran on
 - **WHEN** the public-text check runs
 - **THEN** it fails naming the line and what it found; reserved example addresses, decorators and vendored code pass
-
-#### Scenario: A review by the implementer's own vendor is not cross-vendor
-- **GIVEN** a "Ready to merge: yes" whose Review section names the same vendor as implementing and reviewing, under any of its names (Anthropic or Claude, OpenAI or codex)
-- **WHEN** the PR body check runs with the gate isolated
-- **THEN** it fails, naming both vendors; a Review section with no implementing vendor fails too
 
 #### Scenario: A job is green only when every step ran green
 - **GIVEN** a "Ready to merge: yes" whose run lists every CI job as a success, but one job's test step was skipped or the job lists no steps

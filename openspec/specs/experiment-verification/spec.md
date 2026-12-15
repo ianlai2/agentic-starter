@@ -128,3 +128,16 @@ In a project using the `ml-experiment` schema, a change SHALL have an `experimen
 - **GIVEN** a gitignored dataset, runs and evidence recorded, and then an edit to the dataset
 - **WHEN** `verify check-evidence` runs
 - **THEN** it refuses and says the data changed since the evidence was recorded
+
+### Requirement: The evidence statistics and the significance test are proved
+Verifying an experiment SHALL include the proof check (`python scripts/check_proofs.py`, docs/proof-verification-spec.md), and only its verdict proved SHALL count as done. The evidence summary's mean and standard deviation over 5 or more distinct seeds SHALL be the defined sample mean and sample standard deviation (P-exp-1, proved in Lean), and the exact sign-flip test SHALL reject with probability at most alpha when every sign pattern of the differences is equally likely (P-exp-2, proved in Lean, the exact path only). Tests SHALL check that `verify._summary` and `stats.paired_permutation_test` compute what the proved models define.
+
+#### Scenario: The evidence summary is the defined statistics
+- **GIVEN** per-seed metrics over 5 to 20 distinct seeds, in any order
+- **WHEN** `verify._summary` summarises them
+- **THEN** its mean and std equal the defined sample mean and sample standard deviation (divisor n - 1) within 1e-9 relative
+
+#### Scenario: The exact sign-flip p-value is the proved one
+- **GIVEN** 2 to 12 paired differences, ties included
+- **WHEN** `stats.paired_permutation_test` runs on its exact path
+- **THEN** its p-value is the share of sign patterns whose sum is at least the observed one (less the tie tolerance), as `pval` in the Lean model defines it, and the verdict calls the result not significant exactly when p > alpha

@@ -73,3 +73,11 @@ When the target has no `AGENTS.md`, `adopt.sh` SHALL write one without the templ
 - **WHEN** `adopt.sh <repo>` runs
 - **THEN** the rule → enforcement table in the new `AGENTS.md` has no rows
 - **AND** the template's own `AGENTS.md` still has its rows
+
+### Requirement: Adoption's merge decision is proved
+`adopt.sh`'s decision of what to do with an entry it finds where it writes SHALL be modelled in Dafny (`Decide` in `proofs/dafny/AdoptMerge.dfy`), and P-tpl-1 SHALL prove that for each merge step it never writes over or removes a user's file or folder, and that anything written at that path afterwards follows moving the entry aside to a `.bak` name. A test SHALL run `adopt.sh`'s own functions on each kind of entry and check they act as `Decide` says, from the table CI regenerates from the Dafny model.
+
+#### Scenario: adopt.sh follows the proved merge decision
+- **GIVEN** each of the three merge steps (copy if absent, protect the user's skills, replace skill links with copies) and each kind of entry (none, a link, an OpenSpec skill, a backup, the user's own data)
+- **WHEN** `adopt.sh`'s function for that step runs on that entry
+- **THEN** it writes, leaves, moves aside or removes the link exactly as `Decide` says; on Windows, where a test can't make a link, the link rows are not run and the test still runs at least twelve

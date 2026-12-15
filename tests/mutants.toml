@@ -1245,30 +1245,30 @@ test = "tests/test_tooling.py::test_the_measured_times_come_from_a_runs_log"
 [[mutant]]
 name = "a verdict is read by its first letters (codex, PR 5 second round, row 5)"
 file = "scripts/governance.py"
-find = "    if verdict not in VERDICTS:\n"
-replace = "    if not any(verdict.upper().startswith(v.upper()) for v in VERDICTS):\n"
-test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+find = "    if verdict not in PROOF_VERDICTS:\n"
+replace = "    if not any(verdict.lower().startswith(v) for v in PROOF_VERDICTS):\n"
+test = "tests/test_governance.py::test_a_verdict_head_or_status_counts_only_when_exact"
 
 [[mutant]]
 name = "a vendor line with no known name reads as its first word (codex, PR 5 second round, row 5)"
 file = "scripts/governance.py"
 find = "    if not known:\n        raise ValueError(\n"
 replace = "    if not known:\n        return words[0]\n        raise ValueError(\n"
-test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+test = "tests/test_governance.py::test_a_vendor_line_names_exactly_one_known_vendor"
 
 [[mutant]]
-name = "the reviewed head is found anywhere in its line (codex, PR 5 second round, row 5)"
+name = "the verdict's head is found anywhere in its line (codex, PR 5 second round, row 5)"
 file = "scripts/governance.py"
-find = "    if not want or values[\"Head SHA\"].strip(TRIM) != want:\n"
-replace = "    if not want or want not in values[\"Head SHA\"]:\n"
-test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+find = "    if not re.fullmatch(r\"[0-9a-f]{40}\", sha):\n"
+replace = "    if not re.search(r\"[0-9a-f]{40}\", sha):\n"
+test = "tests/test_governance.py::test_a_verdict_head_or_status_counts_only_when_exact"
 
 [[mutant]]
 name = "the not-isolated status line is read by its start (codex, PR 5 second round, row 5)"
 file = "scripts/governance.py"
 find = 'm.group(1).lower() == "no" and m.group(2).strip(TRIM) == "(test gate not isolated)"'
 replace = 'm.group(1).lower() == "no" and m.group(2).strip(TRIM).startswith("(test gate not isolated)")'
-test = "tests/test_governance.py::test_a_verdict_vendor_head_or_status_counts_only_when_exact"
+test = "tests/test_governance.py::test_a_verdict_head_or_status_counts_only_when_exact"
 
 [[mutant]]
 name = "a judging file counts as named inside a longer name (codex, PR 5 second round, row 5)"
