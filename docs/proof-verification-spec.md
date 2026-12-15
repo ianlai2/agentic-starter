@@ -140,11 +140,18 @@ The PR template has two sections in place of the Review fields and the checklist
 
 `scripts/governance.py --pr-body` checks that both sections are present and well formed:
 a verdict word alone, each checker named with a version, the head SHA alone and equal to
-the PR's head. It also checks that a body claiming "proved" lists the changed statements
-and an accept for each. CI's `proofs` job runs `check_proofs --base <base> --pr-body
-<body>` at the head and fails unless the verdict is proved. A "Ready to merge: yes" also
-needs that job green at the head, with every other CI job and step green on attempt 1,
-as before.
+the PR's head, and the changed statements listed. The verdict is split between two
+workflows, so that editing the body re-checks the part that reads the body:
+
+- CI's `proofs` job runs `check_proofs` at the head (rules 1 to 4 and the seeded bugs,
+  with the real checkers) and fails unless they hold.
+- The PR-body workflow, which reruns on every edit of the body, runs `check_proofs
+  --review-only --base <base> --pr-body <body>` (rule 5: no checker, only the
+  fingerprints) and fails while a changed statement has no accept.
+
+The verdict is proved only when both pass. A "Ready to merge: yes" also needs the
+`proofs` job green at the head, with every other CI job and step green on attempt 1, as
+before.
 
 An advisory review from another vendor may be recorded under `## Advisory review`. Its
 verdict is not read.

@@ -187,3 +187,72 @@ jobs:
           FAIL_ON_SKIP: "1"
           TEST_SHARD: ${{ matrix.shard }}
         run: pytest -rs --durations=30  # the 30 slowest, to see where the time goes
+
+  proofs:
+    # The proof checkers (docs/proof-verification-spec.md): rules 1 to 4 and the seeded bugs,
+    # run by scripts/check_proofs.py on this repository's proofs, every tool pinned by version
+    # and sha256. Rule 5 (the owner's accept of a changed statement) runs in pr-body.yml,
+    # which reruns on every edit of the body. The tests stay in the test job (rule 6).
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    # Measured: not yet on CI. A cold Mathlib cache and build of proofs/lean took 1.4 min (Mathlib cache 75 s, build 7 s)
+    # here; Dafny and TLC take seconds. The limit is twice the measured time, rounded up,
+    # estimated at 6 min with the downloads until three green runs replace it (MEASURED in tests/test_tooling.py).
+    timeout-minutes: 15
+    env:
+      ELAN_SHA256: f81c2e48c1588d4612cd2c8851947898a45ac8d72748a07dff3a5694f1cf589b
+      LEAN_SHA256: f3b058430f87dd9569c7ebd269f0af1be7b010b754849b543ee6cf9ccc08d4f0
+      DAFNY_SHA256: a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
+      TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: elan 4.1.2 and Lean 4.20.0, pinned by sha256
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o elan.tar.gz \
+            https://github.com/leanprover/elan/releases/download/v4.1.2/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "$ELAN_SHA256  elan.tar.gz" | sha256sum -c -
+          tar xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          curl -sSfL -o lean.tar.zst \
+            https://github.com/leanprover/lean4/releases/download/v4.20.0/lean-4.20.0-linux.tar.zst
+          echo "$LEAN_SHA256  lean.tar.zst" | sha256sum -c -
+          tar --zstd -xf lean.tar.zst
+          "$HOME/.elan/bin/elan" toolchain link lean-pinned "$RUNNER_TEMP/lean-4.20.0-linux"
+          cd "$GITHUB_WORKSPACE/proofs/lean"
+          # the pinned toolchain is the one the project names
+          test "$(cat lean-toolchain)" = "leanprover/lean4:v4.20.0"
+          "$HOME/.elan/bin/elan" override set lean-pinned
+      - name: Mathlib's build cache, at the rev lake-manifest.json pins
+        working-directory: proofs/lean
+        run: lake exe cache get
+      - name: Dafny 4.11.0, pinned by sha256
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o dafny.zip \
+            https://github.com/dafny-lang/dafny/releases/download/v4.11.0/dafny-4.11.0-x64-ubuntu-22.04.zip
+          echo "$DAFNY_SHA256  dafny.zip" | sha256sum -c -
+          unzip -q dafny.zip
+          echo "$RUNNER_TEMP/dafny" >> "$GITHUB_PATH"
+      - name: tla2tools 1.7.4, pinned by sha256
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "$TLA2TOOLS_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+          echo "TLA2TOOLS_JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+      - name: the table adopt.sh's test reads is the one the Dafny model prints
+        run: |
+          gen="$RUNNER_TEMP/dafny-gen"
+          mkdir -p "$gen"
+          cp proofs/dafny/AdoptMerge.dfy "$gen/"
+          (cd "$gen" && dafny run --no-verify --target py AdoptMerge.dfy) \
+            | sed -n '/^\[/,$p' > "$gen/table.json"
+          diff "$gen/table.json" proofs/dafny/adopt_decisions.json
+      - name: check_proofs (rules 1 to 4 and the seeded bugs; exits non-zero unless proved)
+        # scenario: The repository's proofs check with the pinned tools
+        run: python scripts/check_proofs.py --tlc-timeout 600

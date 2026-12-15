@@ -1819,3 +1819,59 @@ file = "kits/ml/ml_checks/stats.py"
 find = "        return float(np.mean(sums >= observed - tie))"
 replace = "        return float(np.mean(sums > observed + tie))"
 test = "tests/test_proof_models.py::test_the_exact_sign_flip_p_value_is_the_proved_one"
+
+[[mutant]]
+name = "check_proofs takes a Dafny run that reports errors with exit 0 as verified"
+file = "scripts/check_proofs.py"
+find = '    done = re.search(r"finished with \d+ verified, 0 errors", ran.output)'
+replace = '    done = re.search(r"finished with \d+ verified, \d+ errors", ran.output)'
+test = "tests/test_check_proofs.py::test_rule_1_a_checker_that_fails_or_is_missing_fails_the_verdict"
+
+[[mutant]]
+name = "check_proofs lets a Dafny {:axiom} through, which dafny verify itself accepts"
+file = "scripts/check_proofs.py"
+find = '''                (r"\{:\s*axiom\b", "{:axiom}"),'''
+replace = '''                (r"\{:\s*axiom_never\b", "{:axiom}"),'''
+test = "tests/test_check_proofs.py::test_rule_2_an_escape_hatch_fails_the_verdict"
+
+[[mutant]]
+name = "check_proofs reports TLC stopped at its time limit as an ordinary failure, not rule 3"
+file = "scripts/check_proofs.py"
+find = """        if ran.timed_out:\n            got.problems.append(\n                Problem(\n                    "3",\n                    where,\n                    f"TLC stopped at the time limit"""
+replace = """        if False:\n            got.problems.append(\n                Problem(\n                    "3",\n                    where,\n                    f"TLC stopped at the time limit"""
+test = "tests/test_check_proofs.py::test_rule_3_tlc_that_does_not_finish_fails"
+
+[[mutant]]
+name = "check_proofs accepts a proved statement that PROPERTIES.md doesn't list"
+file = "scripts/check_proofs.py"
+find = "        if s.id not in row_ids:\n"
+replace = "        if False:\n"
+test = "tests/test_check_proofs.py::test_rule_4_properties_and_files_must_map_both_ways"
+
+[[mutant]]
+name = "check_proofs needs no owner's accept for a changed statement"
+file = "scripts/check_proofs.py"
+find = "    missing = [i for i, f in diff.items() if f not in accepts.get(i, set())]"
+replace = "    missing: list[str] = []"
+test = "tests/test_check_proofs.py::test_rule_5_a_changed_statement_needs_the_owners_accept"
+
+[[mutant]]
+name = "a Lean statement's fingerprint leaves out the definitions it uses"
+file = "scripts/check_proofs.py"
+find = '            text = stmt + "\nuses:\n" + _uses(stmt, lean_defs)'
+replace = '            text = stmt'
+test = "tests/test_check_proofs.py::test_rule_5_a_changed_statement_needs_the_owners_accept"
+
+[[mutant]]
+name = "check_proofs counts a seeded bug TLC accepts as rejected"
+file = "scripts/check_proofs.py"
+find = '        elif f"Invariant {inv} is violated" in ran.output:'
+replace = '        elif f"Invariant {inv} is violated" in ran.output or ran.code == 0:'
+test = "tests/test_check_proofs.py::test_each_invariant_needs_a_seeded_bug_tlc_rejects"
+
+[[mutant]]
+name = "CI's proofs job no longer runs check_proofs"
+file = ".github/workflows/ci.yml"
+find = "        run: python scripts/check_proofs.py --tlc-timeout 600"
+replace = "        run: echo proofs not checked"
+test = "tests/test_check_proofs.py::test_rule_6_ci_runs_the_proofs_beside_the_tests"
