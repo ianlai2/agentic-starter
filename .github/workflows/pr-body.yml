@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
-      - name: the PR body answers the checklist; "Ready to merge yes" links a green run
+      - name: the PR body records the proof verdict and spec review; "Ready to merge yes" links a green run
         env:
           BODY: ${{ github.event.pull_request.body }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -49,15 +49,6 @@ jobs:
           git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
           python scripts/governance.py --pr-body "$RUNNER_TEMP/body.md" --head "$HEAD" \
             --changed "$RUNNER_TEMP/changed.txt" "${args[@]}"
-      - name: each proof statement changed since the base has the owner's accept (rule 5)
-        # scenario: Rule 5: a changed statement needs the owner's accept of its fingerprint
-        env:
-          BODY: ${{ github.event.pull_request.body }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          printf '%s\n' "$BODY" > "$RUNNER_TEMP/review.md"
-          python scripts/check_proofs.py --review-only --base "$BASE" \
-            --pr-body "$RUNNER_TEMP/review.md"
       - name: public text, the PR's added lines and body name no local path, email or whose machine
         # scenario: Public text with a local path, an email or a whose-machine phrase
         env:
@@ -68,3 +59,13 @@ jobs:
           printf '%s\n' "$BODY" > "$RUNNER_TEMP/public.md"
           python scripts/public_text.py --body "$RUNNER_TEMP/public.md"
           python scripts/public_text.py --diff "$BASE...$HEAD"
+      - name: each proof statement changed since the base has the owner's accept (rule 5)
+        # scenario: Rule 5: a changed statement needs the owner's accept of its fingerprint
+        # Last: it is red until the owner accepts, and a failed step skips the ones after it.
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/review.md"
+          python scripts/check_proofs.py --review-only --base "$BASE" \
+            --pr-body "$RUNNER_TEMP/review.md"

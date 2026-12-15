@@ -105,6 +105,13 @@ def test_ci_checks_the_diff_and_the_body() -> None:
     )
     runs = " ".join(str(s.get("run", "")) for j in flow["jobs"].values() for s in j["steps"])
     assert "public_text.py --diff" in runs and "public_text.py --body" in runs
+    # A failed step skips the steps after it. The rule-5 step is red until the owner accepts
+    # each changed statement, so it runs after the public-text check, which it would skip
+    # (it did, on the first run of the proof-verification PR).
+    steps = [str(s.get("run", "")) for s in flow["jobs"]["checklist"]["steps"]]
+    public = [i for i, r in enumerate(steps) if "public_text.py" in r]
+    review = [i for i, r in enumerate(steps) if "--review-only" in r]
+    assert public and review and max(public) < min(review)
 
 
 @pytest.mark.scenario("Text that is not a diff is refused")
